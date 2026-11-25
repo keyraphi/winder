@@ -4,6 +4,7 @@ from .winder_module import (
         WindingNumberEngine,
         GradientEngine,
         PayloadField,
+        PayloadFieldGeometryGradient,
         brute_force_winding_numbers_mesh,
         brute_force_winding_numbers_point_normal,
         brute_force_winding_numbers_triangle_soup,

@@ -1144,6 +1144,7 @@ def _recompute_payload_geometry_gradients(context, obj) -> int:
                 epsilon=props.epsilon,
                 stream=stream,
                 use_fast_engine=use_fast_engine,
+                use_kahan=True
             )
         )
 

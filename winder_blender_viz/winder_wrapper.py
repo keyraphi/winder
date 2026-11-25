@@ -12,16 +12,19 @@ DEFAULT_EPSILON = 0.004
 # ---------------------------------------------------------------------------
 # Indexed by (i%2)*4 + (j%2)*2 + (k%2) for the 3D checkerboard. All entries
 # are high-saturation, so triangles stay visually distinct (no gray averaging).
-CHECKERBOARD_PALETTE = np.array([
-    [1.00, 0.10, 0.10],  # 000: red
-    [0.10, 0.90, 0.10],  # 001: green
-    [0.10, 0.30, 1.00],  # 010: blue
-    [1.00, 1.00, 0.10],  # 011: yellow
-    [1.00, 0.10, 1.00],  # 100: magenta
-    [0.10, 1.00, 1.00],  # 101: cyan
-    [1.00, 0.50, 0.10],  # 110: orange
-    [0.60, 0.10, 0.90],  # 111: purple
-], dtype=np.float32)
+CHECKERBOARD_PALETTE = np.array(
+    [
+        [1.00, 0.10, 0.10],  # 000: red
+        [0.10, 0.90, 0.10],  # 001: green
+        [0.10, 0.30, 1.00],  # 010: blue
+        [1.00, 1.00, 0.10],  # 011: yellow
+        [1.00, 0.10, 1.00],  # 100: magenta
+        [0.10, 1.00, 1.00],  # 101: cyan
+        [1.00, 0.50, 0.10],  # 110: orange
+        [0.60, 0.10, 0.90],  # 111: purple
+    ],
+    dtype=np.float32,
+)
 
 # Cells per axis for the checkerboard. 12 is a good default: each cell holds
 # ~1000 triangles on a benchy-sized mesh, so the pattern reads as big visible
@@ -90,9 +93,13 @@ def extract_geometry_data(obj, mode="Mesh", stream=None):
         v_buf.copy_from_numpy_async(world_verts, stream=stream)
         i_buf.copy_from_numpy_async(tri_indices, stream=stream)
         return {
-            "mode": "Mesh", "vertices": v_buf, "triangle_indices": i_buf,
-            "indices": i_buf, "num_verts": len(world_verts),
-            "num_tris": len(tri_indices), "count": len(tri_indices),
+            "mode": "Mesh",
+            "vertices": v_buf,
+            "triangle_indices": i_buf,
+            "indices": i_buf,
+            "num_verts": len(world_verts),
+            "num_tris": len(tri_indices),
+            "count": len(tri_indices),
             "_host_refs": host_refs,
         }
     elif mode == "PointNormal":
@@ -107,8 +114,11 @@ def extract_geometry_data(obj, mode="Mesh", stream=None):
         pts_buf.copy_from_numpy_async(centroids, stream=stream)
         norm_buf.copy_from_numpy_async(scaled_normals, stream=stream)
         return {
-            "mode": "PointNormal", "points": pts_buf, "normals": norm_buf,
-            "scaled_normals": norm_buf, "count": len(tri_indices),
+            "mode": "PointNormal",
+            "points": pts_buf,
+            "normals": norm_buf,
+            "scaled_normals": norm_buf,
+            "count": len(tri_indices),
             "_host_refs": host_refs,
         }
     elif mode == "Triangle":
@@ -117,8 +127,10 @@ def extract_geometry_data(obj, mode="Mesh", stream=None):
         tri_buf = CudaBuffer(world_tris.shape, dtype=np.float32)
         tri_buf.copy_from_numpy_async(world_tris, stream=stream)
         return {
-            "mode": "Triangle", "triangles": tri_buf,
-            "count": len(world_tris), "_host_refs": host_refs,
+            "mode": "Triangle",
+            "triangles": tri_buf,
+            "count": len(world_tris),
+            "_host_refs": host_refs,
         }
     else:
         raise ValueError(f"Unknown geometry mode: {mode}")
@@ -134,7 +146,9 @@ def extract_combined_geometry_data(objs, mode="Mesh", stream=None):
         for obj in objs:
             world_mat = np.array(obj.matrix_world, dtype=np.float32).T
             raw_verts = extract_bmesh_positions(obj)
-            homo = np.hstack([raw_verts, np.ones((len(raw_verts), 1), dtype=np.float32)])
+            homo = np.hstack(
+                [raw_verts, np.ones((len(raw_verts), 1), dtype=np.float32)]
+            )
             w_verts = (homo @ world_mat)[:, :3].astype(np.float32)
 
             if obj.mode == "EDIT":
@@ -146,7 +160,13 @@ def extract_combined_geometry_data(objs, mode="Mesh", stream=None):
                         tris.append([v.index for v in f.verts])
                     elif len(f.verts) > 3:
                         for i in range(1, len(f.verts) - 1):
-                            tris.append([f.verts[0].index, f.verts[i].index, f.verts[i + 1].index])
+                            tris.append(
+                                [
+                                    f.verts[0].index,
+                                    f.verts[i].index,
+                                    f.verts[i + 1].index,
+                                ]
+                            )
                 t_indices = np.array(tris, dtype=np.uint32)
             else:
                 obj.data.calc_loop_triangles()
@@ -167,9 +187,13 @@ def extract_combined_geometry_data(objs, mode="Mesh", stream=None):
         i_buf.copy_from_numpy_async(cat_indices, stream=stream)
 
         return {
-            "mode": "Mesh", "vertices": v_buf, "triangle_indices": i_buf,
-            "indices": i_buf, "num_verts": len(cat_verts),
-            "num_tris": len(cat_indices), "count": len(cat_indices),
+            "mode": "Mesh",
+            "vertices": v_buf,
+            "triangle_indices": i_buf,
+            "indices": i_buf,
+            "num_verts": len(cat_verts),
+            "num_tris": len(cat_indices),
+            "count": len(cat_indices),
             "_host_refs": host_refs,
         }
     elif mode == "PointNormal":
@@ -177,7 +201,9 @@ def extract_combined_geometry_data(objs, mode="Mesh", stream=None):
         for obj in objs:
             world_mat = np.array(obj.matrix_world, dtype=np.float32).T
             raw_verts = extract_bmesh_positions(obj)
-            homo = np.hstack([raw_verts, np.ones((len(raw_verts), 1), dtype=np.float32)])
+            homo = np.hstack(
+                [raw_verts, np.ones((len(raw_verts), 1), dtype=np.float32)]
+            )
             w_verts = (homo @ world_mat)[:, :3].astype(np.float32)
 
             if obj.mode == "EDIT":
@@ -189,7 +215,13 @@ def extract_combined_geometry_data(objs, mode="Mesh", stream=None):
                         tris.append([v.index for v in f.verts])
                     elif len(f.verts) > 3:
                         for i in range(1, len(f.verts) - 1):
-                            tris.append([f.verts[0].index, f.verts[i].index, f.verts[i + 1].index])
+                            tris.append(
+                                [
+                                    f.verts[0].index,
+                                    f.verts[i].index,
+                                    f.verts[i + 1].index,
+                                ]
+                            )
                 t_indices = np.array(tris, dtype=np.uint32)
             else:
                 obj.data.calc_loop_triangles()
@@ -211,8 +243,11 @@ def extract_combined_geometry_data(objs, mode="Mesh", stream=None):
         pts_buf.copy_from_numpy_async(cat_pts, stream=stream)
         norm_buf.copy_from_numpy_async(cat_norms, stream=stream)
         return {
-            "mode": "PointNormal", "points": pts_buf, "normals": norm_buf,
-            "scaled_normals": norm_buf, "count": len(cat_pts),
+            "mode": "PointNormal",
+            "points": pts_buf,
+            "normals": norm_buf,
+            "scaled_normals": norm_buf,
+            "count": len(cat_pts),
             "_host_refs": host_refs,
         }
     elif mode == "Triangle":
@@ -220,7 +255,9 @@ def extract_combined_geometry_data(objs, mode="Mesh", stream=None):
         for obj in objs:
             world_mat = np.array(obj.matrix_world, dtype=np.float32).T
             raw_verts = extract_bmesh_positions(obj)
-            homo = np.hstack([raw_verts, np.ones((len(raw_verts), 1), dtype=np.float32)])
+            homo = np.hstack(
+                [raw_verts, np.ones((len(raw_verts), 1), dtype=np.float32)]
+            )
             w_verts = (homo @ world_mat)[:, :3].astype(np.float32)
 
             if obj.mode == "EDIT":
@@ -232,7 +269,13 @@ def extract_combined_geometry_data(objs, mode="Mesh", stream=None):
                         tris.append([v.index for v in f.verts])
                     elif len(f.verts) > 3:
                         for i in range(1, len(f.verts) - 1):
-                            tris.append([f.verts[0].index, f.verts[i].index, f.verts[i + 1].index])
+                            tris.append(
+                                [
+                                    f.verts[0].index,
+                                    f.verts[i].index,
+                                    f.verts[i + 1].index,
+                                ]
+                            )
                 t_indices = np.array(tris, dtype=np.uint32)
             else:
                 obj.data.calc_loop_triangles()
@@ -246,8 +289,10 @@ def extract_combined_geometry_data(objs, mode="Mesh", stream=None):
         tri_buf = CudaBuffer(cat_tris.shape, dtype=np.float32)
         tri_buf.copy_from_numpy_async(cat_tris, stream=stream)
         return {
-            "mode": "Triangle", "triangles": tri_buf,
-            "count": len(cat_tris), "_host_refs": host_refs,
+            "mode": "Triangle",
+            "triangles": tri_buf,
+            "count": len(cat_tris),
+            "_host_refs": host_refs,
         }
 
 
@@ -255,8 +300,12 @@ def extract_combined_geometry_data(objs, mode="Mesh", stream=None):
 # Winding / query-gradient / geometry-gradient (unchanged, just uses use_fast_engine)
 # ---------------------------------------------------------------------------
 def compute_winding_field(
-    geom_data, queries_buf, out_buf,
-    epsilon=DEFAULT_EPSILON, beta=-1.0, stream=None,
+    geom_data,
+    queries_buf,
+    out_buf,
+    epsilon=DEFAULT_EPSILON,
+    beta=-1.0,
+    stream=None,
     use_fast_engine=None,
 ):
     mode = geom_data["mode"]
@@ -269,41 +318,63 @@ def compute_winding_field(
             engine = winder.WindingNumberEngine(
                 geom_data["points"], geom_data["scaled_normals"], stream_handle
             )
-            engine.compute(queries_buf, out_buf, float(beta), float(epsilon), stream_handle)
+            engine.compute(
+                queries_buf, out_buf, float(beta), float(epsilon), stream_handle
+            )
             host_refs.append(engine)
         else:
             winder.brute_force_winding_numbers_point_normal(
-                geom_data["points"], geom_data["scaled_normals"],
-                queries_buf, out_buf, float(epsilon), stream_handle,
+                geom_data["points"],
+                geom_data["scaled_normals"],
+                queries_buf,
+                out_buf,
+                float(epsilon),
+                stream_handle,
             )
     elif mode == "Triangle":
         if use_engine:
             engine = winder.WindingNumberEngine(geom_data["triangles"], stream_handle)
-            engine.compute(queries_buf, out_buf, float(beta), float(epsilon), stream_handle)
+            engine.compute(
+                queries_buf, out_buf, float(beta), float(epsilon), stream_handle
+            )
             host_refs.append(engine)
         else:
             winder.brute_force_winding_numbers_triangle_soup(
-                geom_data["triangles"], queries_buf, out_buf,
-                float(epsilon), stream_handle,
+                geom_data["triangles"],
+                queries_buf,
+                out_buf,
+                float(epsilon),
+                stream_handle,
             )
     elif mode == "Mesh":
         if use_engine:
             engine = winder.WindingNumberEngine(
                 geom_data["vertices"], geom_data["triangle_indices"], stream_handle
             )
-            engine.compute(queries_buf, out_buf, float(beta), float(epsilon), stream_handle)
+            engine.compute(
+                queries_buf, out_buf, float(beta), float(epsilon), stream_handle
+            )
             host_refs.append(engine)
         else:
             winder.brute_force_winding_numbers_mesh(
-                geom_data["vertices"], geom_data["triangle_indices"],
-                queries_buf, out_buf, float(epsilon), stream_handle,
+                geom_data["vertices"],
+                geom_data["triangle_indices"],
+                queries_buf,
+                out_buf,
+                float(epsilon),
+                stream_handle,
             )
     return host_refs
 
 
 def compute_geometry_gradients(
-    geom_data, queries_buf, dL_dw_buf, out_grad_buf,
-    epsilon=DEFAULT_EPSILON, beta=-1.0, stream=None,
+    geom_data,
+    queries_buf,
+    dL_dw_buf,
+    out_grad_buf,
+    epsilon=DEFAULT_EPSILON,
+    beta=-1.0,
+    stream=None,
     use_fast_engine=None,
 ):
     mode = geom_data["mode"]
@@ -316,47 +387,83 @@ def compute_geometry_gradients(
         if use_engine:
             engine = winder.GradientEngine(queries_buf, dL_dw_buf, stream_handle)
             engine.compute_point_normal(
-                geom_data["points"], geom_data["scaled_normals"],
-                out_grad_buf, epsilon_grad, float(beta), float(epsilon), stream_handle,
+                geom_data["points"],
+                geom_data["scaled_normals"],
+                out_grad_buf,
+                epsilon_grad,
+                float(beta),
+                float(epsilon),
+                stream_handle,
             )
             host_refs.append(engine)
         else:
             winder.brute_force_gradients_point_normal(
-                dL_dw_buf, geom_data["points"], geom_data["scaled_normals"],
-                queries_buf, out_grad_buf, epsilon_grad, float(epsilon), stream_handle,
+                dL_dw_buf,
+                geom_data["points"],
+                geom_data["scaled_normals"],
+                queries_buf,
+                out_grad_buf,
+                epsilon_grad,
+                float(epsilon),
+                stream_handle,
             )
     elif mode == "Triangle":
         if use_engine:
             engine = winder.GradientEngine(queries_buf, dL_dw_buf, stream_handle)
             engine.compute_triangle_soup(
-                geom_data["triangles"], out_grad_buf, epsilon_grad,
-                float(beta), float(epsilon), stream_handle,
+                geom_data["triangles"],
+                out_grad_buf,
+                epsilon_grad,
+                float(beta),
+                float(epsilon),
+                stream_handle,
             )
             host_refs.append(engine)
         else:
             winder.brute_force_gradients_triangle_soup(
-                dL_dw_buf, geom_data["triangles"], queries_buf,
-                out_grad_buf, epsilon_grad, float(epsilon), stream_handle,
+                dL_dw_buf,
+                geom_data["triangles"],
+                queries_buf,
+                out_grad_buf,
+                epsilon_grad,
+                float(epsilon),
+                stream_handle,
             )
     elif mode == "Mesh":
         if use_engine:
             engine = winder.GradientEngine(queries_buf, dL_dw_buf, stream_handle)
             engine.compute_mesh(
-                geom_data["vertices"], geom_data["triangle_indices"],
-                out_grad_buf, epsilon_grad, float(beta), float(epsilon), stream_handle,
+                geom_data["vertices"],
+                geom_data["triangle_indices"],
+                out_grad_buf,
+                epsilon_grad,
+                float(beta),
+                float(epsilon),
+                stream_handle,
             )
             host_refs.append(engine)
         else:
             winder.brute_force_gradients_mesh(
-                dL_dw_buf, geom_data["vertices"], geom_data["triangle_indices"],
-                queries_buf, out_grad_buf, epsilon_grad, float(epsilon), stream_handle,
+                dL_dw_buf,
+                geom_data["vertices"],
+                geom_data["triangle_indices"],
+                queries_buf,
+                out_grad_buf,
+                epsilon_grad,
+                float(epsilon),
+                stream_handle,
             )
     return host_refs
 
 
 def compute_query_gradients(
-    geom_data, queries_buf, dL_dw_buf, out_grad_buf,
-    epsilon=DEFAULT_EPSILON, beta=-1.0, stream=None,
+    geom_data,
+    queries_buf,
+    dL_dw_buf,
+    out_grad_buf,
+    epsilon=DEFAULT_EPSILON,
+    beta=-1.0,
+    stream=None,
     use_fast_engine=None,
 ):
     mode = geom_data["mode"]
@@ -370,27 +477,44 @@ def compute_query_gradients(
                 geom_data["points"], geom_data["scaled_normals"], stream_handle
             )
             engine.compute_query_gradients(
-                dL_dw_buf, queries_buf, out_grad_buf,
-                float(beta), float(epsilon), stream_handle,
+                dL_dw_buf,
+                queries_buf,
+                out_grad_buf,
+                float(beta),
+                float(epsilon),
+                stream_handle,
             )
             host_refs.append(engine)
         else:
             winder.brute_force_query_gradients_point_normal(
-                dL_dw_buf, geom_data["points"], geom_data["scaled_normals"],
-                queries_buf, out_grad_buf, float(epsilon), stream_handle,
+                dL_dw_buf,
+                geom_data["points"],
+                geom_data["scaled_normals"],
+                queries_buf,
+                out_grad_buf,
+                float(epsilon),
+                stream_handle,
             )
     elif mode == "Triangle":
         if use_engine:
             engine = winder.WindingNumberEngine(geom_data["triangles"], stream_handle)
             engine.compute_query_gradients(
-                dL_dw_buf, queries_buf, out_grad_buf,
-                float(beta), float(epsilon), stream_handle,
+                dL_dw_buf,
+                queries_buf,
+                out_grad_buf,
+                float(beta),
+                float(epsilon),
+                stream_handle,
             )
             host_refs.append(engine)
         else:
             winder.brute_force_query_gradients_triangle_soup(
-                dL_dw_buf, geom_data["triangles"], queries_buf,
-                out_grad_buf, float(epsilon), stream_handle,
+                dL_dw_buf,
+                geom_data["triangles"],
+                queries_buf,
+                out_grad_buf,
+                float(epsilon),
+                stream_handle,
             )
     elif mode == "Mesh":
         if use_engine:
@@ -398,14 +522,23 @@ def compute_query_gradients(
                 geom_data["vertices"], geom_data["triangle_indices"], stream_handle
             )
             engine.compute_query_gradients(
-                dL_dw_buf, queries_buf, out_grad_buf,
-                float(beta), float(epsilon), stream_handle,
+                dL_dw_buf,
+                queries_buf,
+                out_grad_buf,
+                float(beta),
+                float(epsilon),
+                stream_handle,
             )
             host_refs.append(engine)
         else:
             winder.brute_force_query_gradients_mesh(
-                dL_dw_buf, geom_data["vertices"], geom_data["triangle_indices"],
-                queries_buf, out_grad_buf, float(epsilon), stream_handle,
+                dL_dw_buf,
+                geom_data["vertices"],
+                geom_data["triangle_indices"],
+                queries_buf,
+                out_grad_buf,
+                float(epsilon),
+                stream_handle,
             )
     return host_refs
 
@@ -506,7 +639,7 @@ def ensure_vertex_colors(obj, pattern="checkerboard", num_cells=None):
             mesh.color_attributes.active_color = mesh.color_attributes[0]
         return False
 
-    mode_was_edit = (obj.mode == "EDIT")
+    mode_was_edit = obj.mode == "EDIT"
     if mode_was_edit:
         bpy.ops.object.mode_set(mode="OBJECT")
 
@@ -592,9 +725,15 @@ def extract_payload_from_vertex_colors(obj, mode="Mesh"):
 # Payload forward / geometry gradient / query gradient
 # ---------------------------------------------------------------------------
 def compute_payload_field(
-    geom_data, payload_buf, queries_buf, out_buf,
-    epsilon=DEFAULT_EPSILON, beta=-1.0, stream=None,
-    use_fast_engine=None, use_kahan=True,
+    geom_data,
+    payload_buf,
+    queries_buf,
+    out_buf,
+    epsilon=DEFAULT_EPSILON,
+    beta=-1.0,
+    stream=None,
+    use_fast_engine=None,
+    use_kahan=True,
 ):
     mode = geom_data["mode"]
     use_engine = _resolve_use_engine(geom_data, use_fast_engine)
@@ -604,53 +743,99 @@ def compute_payload_field(
     if mode == "PointNormal":
         if use_engine:
             engine = winder.PayloadField(
-                geom_data["points"], geom_data["scaled_normals"],
-                payload_buf, stream_handle,
+                geom_data["points"],
+                geom_data["scaled_normals"],
+                payload_buf,
+                stream_handle,
             )
-            engine.compute(queries_buf, out_buf, float(beta), float(epsilon),
-                           stream_handle, bool(use_kahan))
+            engine.compute(
+                queries_buf,
+                out_buf,
+                float(beta),
+                float(epsilon),
+                stream_handle,
+                bool(use_kahan),
+            )
             host_refs.append(engine)
         else:
             winder.brute_force_winding_payloads_point_normal(
-                geom_data["points"], geom_data["scaled_normals"], payload_buf,
-                queries_buf, out_buf, float(epsilon), stream_handle,
+                geom_data["points"],
+                geom_data["scaled_normals"],
+                payload_buf,
+                queries_buf,
+                out_buf,
+                float(epsilon),
+                stream_handle,
                 bool(use_kahan),
             )
     elif mode == "Triangle":
         if use_engine:
             engine = winder.PayloadField(
-                geom_data["triangles"], payload_buf, stream_handle,
+                geom_data["triangles"],
+                payload_buf,
+                stream_handle,
             )
-            engine.compute(queries_buf, out_buf, float(beta), float(epsilon),
-                           stream_handle, bool(use_kahan))
+            engine.compute(
+                queries_buf,
+                out_buf,
+                float(beta),
+                float(epsilon),
+                stream_handle,
+                bool(use_kahan),
+            )
             host_refs.append(engine)
         else:
             winder.brute_force_winding_payloads_triangle_soup(
-                geom_data["triangles"], payload_buf, queries_buf, out_buf,
-                float(epsilon), stream_handle, bool(use_kahan),
+                geom_data["triangles"],
+                payload_buf,
+                queries_buf,
+                out_buf,
+                float(epsilon),
+                stream_handle,
+                bool(use_kahan),
             )
     elif mode == "Mesh":
         if use_engine:
             engine = winder.PayloadField(
-                geom_data["vertices"], geom_data["triangle_indices"],
-                payload_buf, stream_handle,
+                geom_data["vertices"],
+                geom_data["triangle_indices"],
+                payload_buf,
+                stream_handle,
             )
-            engine.compute(queries_buf, out_buf, float(beta), float(epsilon),
-                           stream_handle, bool(use_kahan))
+            engine.compute(
+                queries_buf,
+                out_buf,
+                float(beta),
+                float(epsilon),
+                stream_handle,
+                bool(use_kahan),
+            )
             host_refs.append(engine)
         else:
             winder.brute_force_winding_payloads_mesh(
-                geom_data["vertices"], geom_data["triangle_indices"],
-                payload_buf, queries_buf, out_buf,
-                float(epsilon), stream_handle, bool(use_kahan),
+                geom_data["vertices"],
+                geom_data["triangle_indices"],
+                payload_buf,
+                queries_buf,
+                out_buf,
+                float(epsilon),
+                stream_handle,
+                bool(use_kahan),
             )
     return host_refs
 
 
 def compute_payload_geometry_gradients(
-    geom_data, payload_buf, queries_buf, dL_dW_buf, out_grad_buf,
-    epsilon=DEFAULT_EPSILON, beta=-1.0, stream=None,
+    geom_data,
+    payload_buf,
+    queries_buf,
+    dL_dW_buf,
+    out_grad_buf,
+    epsilon=DEFAULT_EPSILON,
+    beta=-1.0,
+    stream=None,
     use_fast_engine=None,
+    use_kahan=True,
 ):
     """Payload field loss gradient w.r.t. geometry.
 
@@ -665,36 +850,100 @@ def compute_payload_geometry_gradients(
     epsilon_grad = CudaBuffer([1], np.float32, queries_buf.device_id)
 
     if use_engine:
-        raise NotImplementedError(
-            "Fast (BVH) payload geometry gradients are not yet exposed in "
-            "the winder binding. Set 'Use Fast Engine' off to use the "
-            "brute-force path."
+        engine = winder.PayloadFieldGeometryGradient(
+            queries_buf, dL_dW_buf, stream_handle
         )
+        host_refs.append(engine)
 
     if mode == "PointNormal":
-        winder.brute_force_gradients_with_payload_point_normal(
-            dL_dW_buf, geom_data["points"], geom_data["scaled_normals"],
-            payload_buf, queries_buf, out_grad_buf, epsilon_grad,
-            float(epsilon), stream_handle, False,
-        )
+        if use_engine:
+            engine.compute_point_normal(
+                geom_data["points"],
+                geom_data["scaled_normals"],
+                payload_buf,
+                out_grad_buf,
+                epsilon_grad,
+                beta,
+                epsilon,
+                stream_handle,
+                use_kahan,
+            )
+        else:
+            winder.brute_force_gradients_with_payload_point_normal(
+                dL_dW_buf,
+                geom_data["points"],
+                geom_data["scaled_normals"],
+                payload_buf,
+                queries_buf,
+                out_grad_buf,
+                epsilon_grad,
+                float(epsilon),
+                stream_handle,
+                use_kahan,
+            )
     elif mode == "Triangle":
-        winder.brute_force_gradients_with_payload_triangle_soup(
-            dL_dW_buf, geom_data["triangles"], payload_buf, queries_buf,
-            out_grad_buf, epsilon_grad, float(epsilon), stream_handle, False,
-        )
+        if use_engine:
+            engine.compute_triangle_soup(
+                geom_data["triangles"],
+                payload_buf,
+                out_grad_buf,
+                epsilon_grad,
+                beta,
+                epsilon,
+                stream_handle,
+                use_kahan,
+            )
+        else:
+            winder.brute_force_gradients_with_payload_triangle_soup(
+                dL_dW_buf,
+                geom_data["triangles"],
+                payload_buf,
+                queries_buf,
+                out_grad_buf,
+                epsilon_grad,
+                float(epsilon),
+                stream_handle,
+                use_kahan,
+            )
     elif mode == "Mesh":
-        winder.brute_force_gradients_with_payload_mesh(
-            dL_dW_buf, geom_data["vertices"], geom_data["triangle_indices"],
-            payload_buf, queries_buf, out_grad_buf, epsilon_grad,
-            float(epsilon), stream_handle, False,
-        )
+        if use_engine:
+            engine.compute_mesh(
+                geom_data["vertices"],
+                geom_data["triangle_indices"],
+                payload_buf,
+                out_grad_buf,
+                epsilon_grad,
+                beta,
+                epsilon,
+                stream_handle,
+                use_kahan,
+            )
+        else:
+            winder.brute_force_gradients_with_payload_mesh(
+                dL_dW_buf,
+                geom_data["vertices"],
+                geom_data["triangle_indices"],
+                payload_buf,
+                queries_buf,
+                out_grad_buf,
+                epsilon_grad,
+                float(epsilon),
+                stream_handle,
+                use_kahan,
+            )
     return host_refs
 
 
 def compute_payload_query_gradients_rgb(
-    geom_data, payload_buf, queries_buf, out_rgb_buf,
-    epsilon=DEFAULT_EPSILON, beta=-1.0, stream=None,
-    use_fast_engine=None, use_kahan=True,
+    geom_data,
+    payload_buf,
+    queries_buf,
+    out_rgb_buf,
+    epsilon=DEFAULT_EPSILON,
+    beta=-1.0,
+    stream=None,
+    use_fast_engine=None,
+    use_kahan=True,
 ):
     """Per-channel query-gradient magnitudes of the payload field.
 
@@ -709,9 +958,7 @@ def compute_payload_query_gradients_rgb(
     num_q = queries_buf.shape[0]
     D = payload_buf.shape[1]
     if D < 3:
-        raise ValueError(
-            f"RGB visualization requires D >= 3, got D={D}"
-        )
+        raise ValueError(f"RGB visualization requires D >= 3, got D={D}")
 
     grad_output_np = np.zeros((num_q, D), dtype=np.float32)
     per_channel_grad = np.empty((num_q, 3, 3), dtype=np.float32)
@@ -725,17 +972,23 @@ def compute_payload_query_gradients_rgb(
     if use_engine:
         if mode == "PointNormal":
             engine = winder.PayloadField(
-                geom_data["points"], geom_data["scaled_normals"],
-                payload_buf, stream_handle,
+                geom_data["points"],
+                geom_data["scaled_normals"],
+                payload_buf,
+                stream_handle,
             )
         elif mode == "Triangle":
             engine = winder.PayloadField(
-                geom_data["triangles"], payload_buf, stream_handle,
+                geom_data["triangles"],
+                payload_buf,
+                stream_handle,
             )
         elif mode == "Mesh":
             engine = winder.PayloadField(
-                geom_data["vertices"], geom_data["triangle_indices"],
-                payload_buf, stream_handle,
+                geom_data["vertices"],
+                geom_data["triangle_indices"],
+                payload_buf,
+                stream_handle,
             )
         else:
             raise ValueError(f"Unknown geometry mode: {mode}")
@@ -755,25 +1008,48 @@ def compute_payload_query_gradients_rgb(
 
         if use_engine:
             engine.compute_query_gradients(
-                go_buf, queries_buf, tmp_out,
-                float(beta), float(epsilon), stream_handle, bool(use_kahan),
+                go_buf,
+                queries_buf,
+                tmp_out,
+                float(beta),
+                float(epsilon),
+                stream_handle,
+                bool(use_kahan),
             )
         elif mode == "PointNormal":
             winder.brute_force_query_gradients_with_payload_point_normal(
-                go_buf, geom_data["points"], geom_data["scaled_normals"],
-                payload_buf, queries_buf, tmp_out,
-                float(epsilon), stream_handle, bool(use_kahan),
+                go_buf,
+                geom_data["points"],
+                geom_data["scaled_normals"],
+                payload_buf,
+                queries_buf,
+                tmp_out,
+                float(epsilon),
+                stream_handle,
+                bool(use_kahan),
             )
         elif mode == "Triangle":
             winder.brute_force_query_gradients_with_payload_triangle_soup(
-                go_buf, geom_data["triangles"], payload_buf, queries_buf,
-                tmp_out, float(epsilon), stream_handle, bool(use_kahan),
+                go_buf,
+                geom_data["triangles"],
+                payload_buf,
+                queries_buf,
+                tmp_out,
+                float(epsilon),
+                stream_handle,
+                bool(use_kahan),
             )
         elif mode == "Mesh":
             winder.brute_force_query_gradients_with_payload_mesh(
-                go_buf, geom_data["vertices"], geom_data["triangle_indices"],
-                payload_buf, queries_buf, tmp_out,
-                float(epsilon), stream_handle, bool(use_kahan),
+                go_buf,
+                geom_data["vertices"],
+                geom_data["triangle_indices"],
+                payload_buf,
+                queries_buf,
+                tmp_out,
+                float(epsilon),
+                stream_handle,
+                bool(use_kahan),
             )
 
         tmp_host = np.empty((num_q, 3), dtype=np.float32)
@@ -820,7 +1096,9 @@ def _seed_on_triangles(tris, n_seeds, rng, jitter_scale):
         v[flip] = 1.0 - v[flip]
         w = 1.0 - u - v
         tri = tris[tri_ids]
-        seeds = (tri[:, 0] * w[:, None] + tri[:, 1] * u[:, None] + tri[:, 2] * v[:, None]).astype(np.float32)
+        seeds = (
+            tri[:, 0] * w[:, None] + tri[:, 1] * u[:, None] + tri[:, 2] * v[:, None]
+        ).astype(np.float32)
     if jitter_scale > 0.0:
         jitter = rng.normal(0.0, jitter_scale, size=(n_seeds, 3)).astype(np.float32)
         seeds = seeds + jitter
@@ -828,9 +1106,15 @@ def _seed_on_triangles(tris, n_seeds, rng, jitter_scale):
 
 
 def _trace_lines_impl(
-    n_lines, init_pos, dir_signs,
-    step_size, max_steps, max_length,
-    bounds_min, bounds_max, min_grad_mag,
+    n_lines,
+    init_pos,
+    dir_signs,
+    step_size,
+    max_steps,
+    max_length,
+    bounds_min,
+    bounds_max,
+    min_grad_mag,
     gradient_batch_fn,
 ):
     """Shared RK2 integration loop for field-line tracing.
@@ -870,9 +1154,12 @@ def _trace_lines_impl(
         new_len = line_lengths[active_idx] + step_size
 
         out_of_bounds = (
-            (new_pos[:, 0] < bounds_min[0]) | (new_pos[:, 0] > bounds_max[0])
-            | (new_pos[:, 1] < bounds_min[1]) | (new_pos[:, 1] > bounds_max[1])
-            | (new_pos[:, 2] < bounds_min[2]) | (new_pos[:, 2] > bounds_max[2])
+            (new_pos[:, 0] < bounds_min[0])
+            | (new_pos[:, 0] > bounds_max[0])
+            | (new_pos[:, 1] < bounds_min[1])
+            | (new_pos[:, 1] > bounds_max[1])
+            | (new_pos[:, 2] < bounds_min[2])
+            | (new_pos[:, 2] > bounds_max[2])
         )
         too_long = new_len > max_length
         weak = n2.squeeze(1) < min_grad_mag
@@ -897,9 +1184,9 @@ def _prepare_seeds(seeds, bidirectional):
     n_seeds = len(seeds)
     if bidirectional:
         init_pos = np.concatenate([seeds, seeds], axis=0).astype(np.float32)
-        dir_signs = np.concatenate(
-            [np.ones(n_seeds), -np.ones(n_seeds)]
-        ).astype(np.float32)
+        dir_signs = np.concatenate([np.ones(n_seeds), -np.ones(n_seeds)]).astype(
+            np.float32
+        )
         n_lines = 2 * n_seeds
     else:
         init_pos = seeds.astype(np.float32).copy()
@@ -909,9 +1196,18 @@ def _prepare_seeds(seeds, bidirectional):
 
 
 def trace_query_streamlines(
-    geom_data, seeds, step_size, max_steps, max_length,
-    bounds_min, bounds_max, min_grad_mag,
-    epsilon, beta, bidirectional, stream,
+    geom_data,
+    seeds,
+    step_size,
+    max_steps,
+    max_length,
+    bounds_min,
+    bounds_max,
+    min_grad_mag,
+    epsilon,
+    beta,
+    bidirectional,
+    stream,
     use_fast_engine=None,
 ):
     """Winding-field streamlines of ∇W (unchanged behaviour)."""
@@ -930,13 +1226,17 @@ def trace_query_streamlines(
     if use_engine:
         if mode == "PointNormal":
             engine = winder.WindingNumberEngine(
-                geom_data["points"], geom_data["scaled_normals"], stream_handle,
+                geom_data["points"],
+                geom_data["scaled_normals"],
+                stream_handle,
             )
         elif mode == "Triangle":
             engine = winder.WindingNumberEngine(geom_data["triangles"], stream_handle)
         else:
             engine = winder.WindingNumberEngine(
-                geom_data["vertices"], geom_data["triangle_indices"], stream_handle,
+                geom_data["vertices"],
+                geom_data["triangle_indices"],
+                stream_handle,
             )
         stream.keep_alive(engine)
 
@@ -949,24 +1249,42 @@ def trace_query_streamlines(
 
         if use_engine:
             engine.compute_query_gradients(
-                ones_view, q_view, g_view,
-                float(beta), float(epsilon), stream_handle,
+                ones_view,
+                q_view,
+                g_view,
+                float(beta),
+                float(epsilon),
+                stream_handle,
             )
         else:
             if mode == "PointNormal":
                 winder.brute_force_query_gradients_point_normal(
-                    ones_view, geom_data["points"], geom_data["scaled_normals"],
-                    q_view, g_view, float(epsilon), stream_handle,
+                    ones_view,
+                    geom_data["points"],
+                    geom_data["scaled_normals"],
+                    q_view,
+                    g_view,
+                    float(epsilon),
+                    stream_handle,
                 )
             elif mode == "Triangle":
                 winder.brute_force_query_gradients_triangle_soup(
-                    ones_view, geom_data["triangles"], q_view, g_view,
-                    float(epsilon), stream_handle,
+                    ones_view,
+                    geom_data["triangles"],
+                    q_view,
+                    g_view,
+                    float(epsilon),
+                    stream_handle,
                 )
             else:
                 winder.brute_force_query_gradients_mesh(
-                    ones_view, geom_data["vertices"], geom_data["triangle_indices"],
-                    q_view, g_view, float(epsilon), stream_handle,
+                    ones_view,
+                    geom_data["vertices"],
+                    geom_data["triangle_indices"],
+                    q_view,
+                    g_view,
+                    float(epsilon),
+                    stream_handle,
                 )
 
         g_host = np.empty((n, 3), np.float32)
@@ -975,18 +1293,35 @@ def trace_query_streamlines(
         return g_host
 
     return _trace_lines_impl(
-        n_lines, init_pos, dir_signs,
-        step_size, max_steps, max_length,
-        bounds_min, bounds_max, min_grad_mag,
+        n_lines,
+        init_pos,
+        dir_signs,
+        step_size,
+        max_steps,
+        max_length,
+        bounds_min,
+        bounds_max,
+        min_grad_mag,
         _gradient_batch,
     )
 
 
 def trace_payload_query_streamlines(
-    geom_data, payload_buf, seeds, step_size, max_steps, max_length,
-    bounds_min, bounds_max, min_grad_mag,
-    epsilon, beta, bidirectional, stream,
-    use_fast_engine=None, use_kahan=True,
+    geom_data,
+    payload_buf,
+    seeds,
+    step_size,
+    max_steps,
+    max_length,
+    bounds_min,
+    bounds_max,
+    min_grad_mag,
+    epsilon,
+    beta,
+    bidirectional,
+    stream,
+    use_fast_engine=None,
+    use_kahan=True,
 ):
     """Payload-field streamlines of the summed query-gradient Σ_c ∂W_c/∂x.
 
@@ -1012,17 +1347,23 @@ def trace_payload_query_streamlines(
     if use_engine:
         if mode == "PointNormal":
             engine = winder.PayloadField(
-                geom_data["points"], geom_data["scaled_normals"],
-                payload_buf, stream_handle,
+                geom_data["points"],
+                geom_data["scaled_normals"],
+                payload_buf,
+                stream_handle,
             )
         elif mode == "Triangle":
             engine = winder.PayloadField(
-                geom_data["triangles"], payload_buf, stream_handle,
+                geom_data["triangles"],
+                payload_buf,
+                stream_handle,
             )
         else:
             engine = winder.PayloadField(
-                geom_data["vertices"], geom_data["triangle_indices"],
-                payload_buf, stream_handle,
+                geom_data["vertices"],
+                geom_data["triangle_indices"],
+                payload_buf,
+                stream_handle,
             )
         if not hasattr(engine, "compute_query_gradients"):
             raise NotImplementedError(
@@ -1041,25 +1382,48 @@ def trace_payload_query_streamlines(
 
         if use_engine:
             engine.compute_query_gradients(
-                go_view, q_view, g_view,
-                float(beta), float(epsilon), stream_handle, bool(use_kahan),
+                go_view,
+                q_view,
+                g_view,
+                float(beta),
+                float(epsilon),
+                stream_handle,
+                bool(use_kahan),
             )
         elif mode == "PointNormal":
             winder.brute_force_query_gradients_with_payload_point_normal(
-                go_view, geom_data["points"], geom_data["scaled_normals"],
-                payload_buf, q_view, g_view,
-                float(epsilon), stream_handle, bool(use_kahan),
+                go_view,
+                geom_data["points"],
+                geom_data["scaled_normals"],
+                payload_buf,
+                q_view,
+                g_view,
+                float(epsilon),
+                stream_handle,
+                bool(use_kahan),
             )
         elif mode == "Triangle":
             winder.brute_force_query_gradients_with_payload_triangle_soup(
-                go_view, geom_data["triangles"], payload_buf, q_view, g_view,
-                float(epsilon), stream_handle, bool(use_kahan),
+                go_view,
+                geom_data["triangles"],
+                payload_buf,
+                q_view,
+                g_view,
+                float(epsilon),
+                stream_handle,
+                bool(use_kahan),
             )
         elif mode == "Mesh":
             winder.brute_force_query_gradients_with_payload_mesh(
-                go_view, geom_data["vertices"], geom_data["triangle_indices"],
-                payload_buf, q_view, g_view,
-                float(epsilon), stream_handle, bool(use_kahan),
+                go_view,
+                geom_data["vertices"],
+                geom_data["triangle_indices"],
+                payload_buf,
+                q_view,
+                g_view,
+                float(epsilon),
+                stream_handle,
+                bool(use_kahan),
             )
 
         g_host = np.empty((n, 3), np.float32)
@@ -1068,9 +1432,15 @@ def trace_payload_query_streamlines(
         return g_host
 
     return _trace_lines_impl(
-        n_lines, init_pos, dir_signs,
-        step_size, max_steps, max_length,
-        bounds_min, bounds_max, min_grad_mag,
+        n_lines,
+        init_pos,
+        dir_signs,
+        step_size,
+        max_steps,
+        max_length,
+        bounds_min,
+        bounds_max,
+        min_grad_mag,
         _gradient_batch,
     )
 
@@ -1149,13 +1519,19 @@ def dump_forward_bvh(geom_data, stream=None):
     stream_handle = _get_stream_handle(stream)
     if mode == "PointNormal":
         engine = winder.WindingNumberEngine(
-            geom_data["points"], geom_data["scaled_normals"], stream=stream_handle,
+            geom_data["points"],
+            geom_data["scaled_normals"],
+            stream=stream_handle,
         )
     elif mode == "Triangle":
-        engine = winder.WindingNumberEngine(geom_data["triangles"], stream=stream_handle)
+        engine = winder.WindingNumberEngine(
+            geom_data["triangles"], stream=stream_handle
+        )
     elif mode == "Mesh":
         engine = winder.WindingNumberEngine(
-            geom_data["vertices"], geom_data["triangle_indices"], stream=stream_handle,
+            geom_data["vertices"],
+            geom_data["triangle_indices"],
+            stream=stream_handle,
         )
     else:
         raise ValueError(f"Unsupported geometry mode: {mode}")
