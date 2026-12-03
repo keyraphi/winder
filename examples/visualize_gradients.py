@@ -41,7 +41,7 @@ def triangle_grads(
         result = torch.empty(
             [vertices.shape[0], 3, 3], dtype=torch.float32, device="cuda:0"
         )
-        engine = winder.GradientEngine(
+        engine = winder.WindingFieldAdjoint(
             queries.contiguous().float().to("cuda:0"),
             grad_output.contiguous().float().to("cuda:0"),
         )
@@ -91,7 +91,7 @@ def pointnormal_grads(
         result = torch.empty(
             [points.shape[0], 2, 3], dtype=torch.float32, device="cuda:0"
         )
-        engine = winder.GradientEngine(
+        engine = winder.WindingFieldAdjoint(
             queries.contiguous().float().to("cuda:0"),
             grad_output.contiguous().float().to("cuda:0"),
         )

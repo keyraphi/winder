@@ -1505,8 +1505,8 @@
                   $\partial \mathcal{L} / \partial x_j$ are <em>not</em> simple negatives of each other, because the loss sums
                   over $j$ in the first case and over $i$ in the second. Both gradients have to be evaluated independently.
                   That is why Winder exposes both a primitive-side pass
-                  (<code>brute_force_gradients_*</code>, <code>GradientEngine</code>) and a query-side pass
-                  (<code>brute_force_query_gradients_*</code>, <code>WindingNumberEngine.compute_query_gradients</code>).
+                  (<code>brute_force_gradients_*</code>, <code>WindingFieldAdjoint</code>) and a query-side pass
+                  (<code>brute_force_winding_number_grad_wrt_queries_*</code>, <code>WindingNumberEngine.compute_query_gradients</code>).
               </p>
           </div>
 
@@ -1547,7 +1547,7 @@
                   In the far field ($t \ge 2$), $S'(t) = 0$ and $S(t) = 1$, so only the first term survives and the kernel
                   reduces to the exact free-space dipole gradient. In the near field, the second term cancels the leading
                   radial singularity of the first term and keeps $\nabla_x w_i$ bounded as $R \to 0$. This is the exact kernel
-                  evaluated by <code>compute_brute_force_query_gradients_point_normals</code>.
+                  evaluated by <code>compute_brute_force_winding_number_grad_wrt_queries_point_normals</code>.
               </p>
           </div>
 
@@ -1563,7 +1563,7 @@
               </div>
               <p class="text-slate-700 leading-relaxed mb-3">
                   with the three vertex gradients taken directly from Section 5.2.5. This is exactly what
-                  <code>compute_brute_force_query_gradients_triangles</code> computes: it evaluates the three regularized
+                  <code>compute_brute_force_winding_number_grad_wrt_queries_triangles</code> computes: it evaluates the three regularized
                   vertex gradients, sums them, negates the sum, and applies the scalar adjoint $g_j$ once at the end.
                   Because it uses the <em>regularized</em> vertex gradients (edge-length profile $r(\cdot)$ and angular bump
                   $c_\star$), the resulting $\nabla_x w_T$ inherits the same smoothness properties as the primitive gradient

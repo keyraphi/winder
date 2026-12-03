@@ -876,7 +876,7 @@ __global__ void gradients_brute_force_point_normals_kernel(
   }
 }
 
-void compute_brute_force_gradients_point_normals(
+void compute_brute_force_winding_number_grad_wrt_geometry_point_normals(
     const float *grad_output, const Vec3 *points_vec3,
     const Vec3 *scaled_normals_vec3, const Vec3 *queries_vec3,
     const uint32_t geometry_count, const uint32_t query_count, float *gradients,
@@ -970,7 +970,7 @@ __global__ void gradients_wrt_query_brute_force_point_normals_kernel(
   }
 }
 
-void compute_brute_force_query_gradients_point_normals(
+void compute_brute_force_winding_number_grad_wrt_queries_point_normals(
     const float *grad_output, const Vec3 *points_vec3,
     const Vec3 *scaled_normals_vec3, const Vec3 *queries_vec3,
     const uint32_t geometry_count, const uint32_t query_count,
@@ -1090,7 +1090,7 @@ __global__ void gradients_brute_force_triangles_kernel(
   }
 }
 
-void compute_brute_force_gradients_triangles(
+void compute_brute_force_winding_number_grad_wrt_geometry_triangles(
     const float *grad_output, const Triangle *triangles,
     const Vec3 *queries_vec3, const uint32_t geometry_count,
     const uint32_t query_count, float *gradients, float *epsilon_gradients,
@@ -1175,7 +1175,7 @@ __global__ void gradients_wrt_query_brute_force_triangles_kernel(
   }
 }
 
-void compute_brute_force_query_gradients_triangles(
+void compute_brute_force_winding_number_grad_wrt_queries_triangles(
     const float *grad_output, const Triangle *triangles,
     const Vec3 *queries_vec3, const uint32_t geometry_count,
     const uint32_t query_count, float *query_gradients, const float epsilon,
@@ -1553,7 +1553,7 @@ static void dispatch_payload_grad_triangle(
 #undef LAUNCH
 }
 
-void compute_brute_force_payload_gradients_point_normal(
+void compute_brute_force_payload_field_grad_wrt_payload_point_normal(
     const Vec3 *queries_vec3, const Vec3 *points_vec3, const Vec3 *normals_vec3,
     const float *grad_output, uint32_t query_count, uint32_t geometry_count,
     uint32_t payload_size, float *out_grad, float epsilon, float scene_scale,
@@ -1600,7 +1600,7 @@ void compute_brute_force_payload_gradients_point_normal(
   CUDA_CHECK(cudaGetLastError());
 }
 
-void compute_brute_force_payload_gradients_triangle(
+void compute_brute_force_payload_field_grad_wrt_payload_triangle(
     const Vec3 *queries_vec3, const Triangle *triangles,
     const float *grad_output, uint32_t query_count, uint32_t geometry_count,
     uint32_t payload_size, float *out_grad, float epsilon, float scene_scale,
@@ -2061,7 +2061,7 @@ __global__ void gradients_wrt_query_brute_force_triangle_payload_kernel(
   }
 }
 
-void compute_brute_force_query_gradients_with_payload_point_normal(
+void compute_brute_force_payload_field_grad_wrt_queries_point_normal(
     const float *grad_output, const Vec3 *points_vec3, const Vec3 *normals_vec3,
     const float *payload, const Vec3 *queries_vec3, uint32_t geometry_count,
     uint32_t query_count, uint32_t payload_size, float *query_gradients,
@@ -2091,7 +2091,7 @@ void compute_brute_force_query_gradients_with_payload_point_normal(
   CUDA_CHECK(cudaGetLastError());
 }
 
-void compute_brute_force_query_gradients_with_payload_triangle(
+void compute_brute_force_payload_field_grad_wrt_queries_triangle(
     const float *grad_output, const Triangle *triangles, const float *payload,
     const Vec3 *queries_vec3, uint32_t geometry_count, uint32_t query_count,
     uint32_t payload_size, float *query_gradients, float epsilon,

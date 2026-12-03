@@ -43,7 +43,7 @@
 #include <vector>
 
 template <IsGeometry Geometry, uint32_t D>
-PayloadGradientBackend<Geometry, D>::PayloadGradientBackend(
+PayloadFieldAdjointImpl<Geometry, D>::PayloadFieldAdjointImpl(
     size_t query_count, uint32_t payload_dim_user, int device_id,
     uint64_t stream)
     : m_device{device_id}, m_query_count{query_count},
@@ -78,7 +78,7 @@ PayloadGradientBackend<Geometry, D>::PayloadGradientBackend(
 }
 
 template <IsGeometry Geometry, uint32_t D>
-PayloadGradientBackend<Geometry, D>::~PayloadGradientBackend() {
+PayloadFieldAdjointImpl<Geometry, D>::~PayloadFieldAdjointImpl() {
   int device = -1;
   if (cudaGetDevice(&device) != cudaSuccess) {
     return;
@@ -116,7 +116,7 @@ PayloadGradientBackend<Geometry, D>::~PayloadGradientBackend() {
 // init — build the query BVH
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D>
-void PayloadGradientBackend<Geometry, D>::init(const float *queries,
+void PayloadFieldAdjointImpl<Geometry, D>::init(const float *queries,
                                                const float *grad_output) {
   if (m_query_count == 0) {
     return;
@@ -282,7 +282,7 @@ void PayloadGradientBackend<Geometry, D>::init(const float *queries,
 // compute — PointNormal
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D>
-auto PayloadGradientBackend<Geometry, D>::compute(
+auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
     const Vec3 *points, const Vec3 *scaled_normals, const float *payload,
     size_t geometry_count, float *gradients, float *epsilon_gradient,
     float beta, float epsilon, uint64_t stream, bool use_kahan) const -> void
@@ -384,7 +384,7 @@ auto PayloadGradientBackend<Geometry, D>::compute(
 // compute — Triangle soup
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D>
-auto PayloadGradientBackend<Geometry, D>::compute(
+auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
     const Triangle *triangles, const float *payload, size_t geometry_count,
     float *gradients, float *epsilon_gradient, float beta, float epsilon,
     uint64_t stream, bool use_kahan) const -> void
@@ -483,7 +483,7 @@ auto PayloadGradientBackend<Geometry, D>::compute(
 // compute — Mesh (shared vertices + indexed triangles)
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D>
-auto PayloadGradientBackend<Geometry, D>::compute(
+auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
     const float *vertices, const uint32_t *triangle_indices,
     const float *payload, size_t vertex_count, size_t triangle_count,
     float *vertex_gradients, float *epsilon_gradient, float beta, float epsilon,
@@ -511,7 +511,7 @@ auto PayloadGradientBackend<Geometry, D>::compute(
       &triangle_gradients, triangle_count * sizeof(Triangle), compute_stream));
 
   // Delegate to the triangle-soup overload.
-  this->compute(reinterpret_cast<const Triangle *>(triangles), payload,
+  this->evaluate(reinterpret_cast<const Triangle *>(triangles), payload,
                 triangle_count, triangle_gradients, epsilon_gradient, beta,
                 epsilon, stream, use_kahan);
 
@@ -562,7 +562,7 @@ auto sort_geometry_morton(const GeometryInput *geometry, size_t geometry_count,
 } // namespace
 
 template <IsGeometry Geometry, uint32_t D>
-auto PayloadGradientBackend<Geometry, D>::compute_gradient_wrt_payload(
+auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
     const Vec3 *points, const Vec3 *scaled_normals, size_t geometry_count,
     float *payload_gradients, float beta, float epsilon, uint64_t stream,
     bool use_kahan) const -> void
@@ -633,7 +633,7 @@ auto PayloadGradientBackend<Geometry, D>::compute_gradient_wrt_payload(
 // compute_gradient_wrt_payload -- Triangle soup
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D>
-auto PayloadGradientBackend<Geometry, D>::compute_gradient_wrt_payload(
+auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
     const Triangle *triangles, size_t geometry_count, float *payload_gradients,
     float beta, float epsilon, uint64_t stream, bool use_kahan) const -> void
   requires std::is_same_v<Geometry, Triangle>
@@ -701,7 +701,7 @@ auto PayloadGradientBackend<Geometry, D>::compute_gradient_wrt_payload(
 // compute_gradient_wrt_payload -- Mesh (shared vertices + indexed triangles)
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D>
-auto PayloadGradientBackend<Geometry, D>::compute_gradient_wrt_payload(
+auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
     const float *vertices, const uint32_t *triangle_indices,
     size_t triangle_count, float *payload_gradients, float beta, float epsilon,
     uint64_t stream, bool use_kahan) const -> void
@@ -720,7 +720,7 @@ auto PayloadGradientBackend<Geometry, D>::compute_gradient_wrt_payload(
                    static_cast<uint32_t>(triangle_count), triangles,
                    compute_stream);
 
-  this->compute_gradient_wrt_payload(
+  this->payload_gradients(
       reinterpret_cast<const Triangle *>(triangles), triangle_count,
       payload_gradients, beta, epsilon, stream, use_kahan);
 
@@ -731,7 +731,7 @@ auto PayloadGradientBackend<Geometry, D>::compute_gradient_wrt_payload(
 // dump — full query BVH + D-channel coefficients
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D>
-auto PayloadGradientBackend<Geometry, D>::dump() const -> std::string {
+auto PayloadFieldAdjointImpl<Geometry, D>::dump() const -> std::string {
   if (m_query_count == 0) {
     return "digraph BVH8 {\n}\n";
   }
@@ -1027,22 +1027,22 @@ auto PayloadGradientBackend<Geometry, D>::dump() const -> std::string {
 // ===========================================================================
 // Explicit instantiations
 // ===========================================================================
-template class PayloadGradientBackend<PointNormal, 1>;
-template class PayloadGradientBackend<PointNormal, 2>;
-template class PayloadGradientBackend<PointNormal, 3>;
-template class PayloadGradientBackend<PointNormal, 4>;
-template class PayloadGradientBackend<PointNormal, 8>;
-template class PayloadGradientBackend<PointNormal, 16>;
-template class PayloadGradientBackend<PointNormal, 32>;
-template class PayloadGradientBackend<PointNormal, 64>;
-template class PayloadGradientBackend<PointNormal, 128>;
+template class PayloadFieldAdjointImpl<PointNormal, 1>;
+template class PayloadFieldAdjointImpl<PointNormal, 2>;
+template class PayloadFieldAdjointImpl<PointNormal, 3>;
+template class PayloadFieldAdjointImpl<PointNormal, 4>;
+template class PayloadFieldAdjointImpl<PointNormal, 8>;
+template class PayloadFieldAdjointImpl<PointNormal, 16>;
+template class PayloadFieldAdjointImpl<PointNormal, 32>;
+template class PayloadFieldAdjointImpl<PointNormal, 64>;
+template class PayloadFieldAdjointImpl<PointNormal, 128>;
 
-template class PayloadGradientBackend<Triangle, 1>;
-template class PayloadGradientBackend<Triangle, 2>;
-template class PayloadGradientBackend<Triangle, 3>;
-template class PayloadGradientBackend<Triangle, 4>;
-template class PayloadGradientBackend<Triangle, 8>;
-template class PayloadGradientBackend<Triangle, 16>;
-template class PayloadGradientBackend<Triangle, 32>;
-template class PayloadGradientBackend<Triangle, 64>;
-template class PayloadGradientBackend<Triangle, 128>;
+template class PayloadFieldAdjointImpl<Triangle, 1>;
+template class PayloadFieldAdjointImpl<Triangle, 2>;
+template class PayloadFieldAdjointImpl<Triangle, 3>;
+template class PayloadFieldAdjointImpl<Triangle, 4>;
+template class PayloadFieldAdjointImpl<Triangle, 8>;
+template class PayloadFieldAdjointImpl<Triangle, 16>;
+template class PayloadFieldAdjointImpl<Triangle, 32>;
+template class PayloadFieldAdjointImpl<Triangle, 64>;
+template class PayloadFieldAdjointImpl<Triangle, 128>;

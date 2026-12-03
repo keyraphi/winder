@@ -227,7 +227,7 @@ def run_brute_qg_scalar_point_normal(
     g = _to_cuda(grad_output)
     M = q.shape[0]
     out = torch.empty((M, 3), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_query_gradients_point_normal(
+    winder.brute_force_winding_numbers_grad_wrt_queries_point_normal(
         g,
         p,
         n,
@@ -261,7 +261,7 @@ def run_brute_qg_scalar_triangle(
     g = _to_cuda(grad_output)
     M = q.shape[0]
     out = torch.empty((M, 3), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_query_gradients_triangle_soup(
+    winder.brute_force_winding_numbers_grad_wrt_queries_triangle_soup(
         g,
         t,
         q,
@@ -298,7 +298,7 @@ def run_brute_qg_scalar_mesh(
     g = _to_cuda(grad_output)
     M = q.shape[0]
     out = torch.empty((M, 3), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_query_gradients_mesh(
+    winder.brute_force_winding_numbers_grad_wrt_queries_mesh(
         g,
         v,
         idx,
@@ -341,7 +341,7 @@ def run_brute_qg_payload_point_normal(
     g = _to_cuda(grad_output)
     M = q.shape[0]
     out = torch.empty((M, 3), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_query_gradients_with_payload_point_normal(
+    winder.brute_force_payload_field_grad_wrt_queries_point_normal(
         g,
         p,
         n,
@@ -380,7 +380,7 @@ def run_brute_qg_payload_triangle(
     g = _to_cuda(grad_output)
     M = q.shape[0]
     out = torch.empty((M, 3), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_query_gradients_with_payload_triangle_soup(
+    winder.brute_force_payload_field_grad_wrt_queries_triangle_soup(
         g,
         t,
         pl,
@@ -420,7 +420,7 @@ def run_brute_qg_payload_mesh(
     g = _to_cuda(grad_output)
     M = q.shape[0]
     out = torch.empty((M, 3), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_query_gradients_with_payload_mesh(
+    winder.brute_force_payload_field_grad_wrt_queries_mesh(
         g,
         v,
         idx,
@@ -942,7 +942,7 @@ def run_brute_forward_payload_point_normal(
     q = _to_cuda(queries)
     M, D = q.shape[0], pl.shape[1]
     out = torch.empty((M, D), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_winding_payloads_point_normal(
+    winder.brute_force_payload_field_point_normal(
         p,
         n,
         pl,
@@ -978,7 +978,7 @@ def run_brute_forward_payload_triangle(
     q = _to_cuda(queries)
     M, D = q.shape[0], pl.shape[1]
     out = torch.empty((M, D), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_winding_payloads_triangle_soup(
+    winder.brute_force_payload_field_triangle_soup(
         t,
         pl,
         q,
@@ -1015,7 +1015,7 @@ def run_brute_forward_payload_mesh(
     q = _to_cuda(queries)
     M, D = q.shape[0], pl.shape[1]
     out = torch.empty((M, D), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_winding_payloads_mesh(
+    winder.brute_force_payload_field_mesh(
         v,
         idx,
         pl,
@@ -1907,7 +1907,7 @@ def test_scale_timing(
         out_cal = torch.empty((bf_cal_m, 3), device="cuda:0", dtype=torch.float32)
 
         def bf_cal_fn():
-            winder.brute_force_query_gradients_with_payload_triangle_soup(
+            winder.brute_force_payload_field_grad_wrt_queries_triangle_soup(
                 g_cal_t,
                 t_cal,
                 pl_cal,
@@ -1955,7 +1955,7 @@ def test_scale_timing(
             if do_bf:
 
                 def bf_fn():
-                    winder.brute_force_query_gradients_with_payload_triangle_soup(
+                    winder.brute_force_payload_field_grad_wrt_queries_triangle_soup(
                         g,
                         t,
                         pl,
@@ -2162,7 +2162,7 @@ def test_qg_real_meshes(
                               dtype=torch.float32)
 
         def bf_cal_fn():
-            winder.brute_force_query_gradients_with_payload_triangle_soup(
+            winder.brute_force_payload_field_grad_wrt_queries_triangle_soup(
                 g_cal_t, t_cal, pl_cal, qc_cal, out_cal, float(epsilon),
                 stream, True,
             )
@@ -2206,7 +2206,7 @@ def test_qg_real_meshes(
 
                 if do_bf:
                     def bf_fn():
-                        winder.brute_force_query_gradients_with_payload_triangle_soup(
+                        winder.brute_force_payload_field_grad_wrt_queries_triangle_soup(
                             g, t, pl, qc, out, float(epsilon), stream, True,
                         )
                     bf_ms = _time(bf_fn, warmup=1, iters=2)[1] * 1000
@@ -2279,7 +2279,7 @@ def test_timing(
         out = torch.empty((M, 3), device="cuda:0", dtype=torch.float32)
 
         def brute_fn():
-            winder.brute_force_query_gradients_with_payload_triangle_soup(
+            winder.brute_force_payload_field_grad_wrt_queries_triangle_soup(
                 g,
                 t,
                 pl,

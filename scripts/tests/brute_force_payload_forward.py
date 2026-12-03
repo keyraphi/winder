@@ -328,7 +328,7 @@ def _run_pn_payload(
     D = payload.shape[1]
     M = queries.shape[0]
     out = torch.empty((M, D), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_winding_payloads_point_normal(
+    winder.brute_force_payload_field_point_normal(
         p,
         n,
         pl,
@@ -349,7 +349,7 @@ def _run_tri_payload(triangles, payload, queries, epsilon, use_kahan=False):
     D = payload.shape[1]
     M = queries.shape[0]
     out = torch.empty((M, D), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_winding_payloads_triangle_soup(
+    winder.brute_force_payload_field_triangle_soup(
         t,
         pl,
         q,
@@ -370,7 +370,7 @@ def _run_mesh_payload(vertices, indices, payload, queries, epsilon, use_kahan=Fa
     D = payload.shape[1]
     M = queries.shape[0]
     out = torch.empty((M, D), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_winding_payloads_mesh(
+    winder.brute_force_payload_field_mesh(
         v,
         idx,
         pl,

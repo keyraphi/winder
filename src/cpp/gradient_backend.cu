@@ -54,7 +54,7 @@
 
 #define LEAF_SIZE 32
 
-GradientBackend::GradientBackend(size_t query_count, int device_id,
+WindingFieldAdjointImpl::WindingFieldAdjointImpl(size_t query_count, int device_id,
                                  uint64_t stream)
     : m_device{device_id}, m_query_count{query_count} {
   uint32_t leaf_count = (m_query_count + LEAF_SIZE - 1) / LEAF_SIZE;
@@ -83,7 +83,7 @@ GradientBackend::GradientBackend(size_t query_count, int device_id,
                              m_build_stream));
 }
 
-GradientBackend::~GradientBackend() {
+WindingFieldAdjointImpl::~WindingFieldAdjointImpl() {
   int device = -1;
   if (cudaGetDevice(&device) != cudaSuccess) {
     // Context is already destroyed or invalid
@@ -136,7 +136,7 @@ GradientBackend::~GradientBackend() {
 }
 
 // Build BVH8
-void GradientBackend::init(const float *queries, const float *grad_outputs) {
+void WindingFieldAdjointImpl::init(const float *queries, const float *grad_outputs) {
   const auto *queries_v3 = reinterpret_cast<const Vec3 *>(queries);
   auto build_stream_policy = thrust::cuda::par.on(m_build_stream);
 
@@ -289,7 +289,7 @@ void GradientBackend::init(const float *queries, const float *grad_outputs) {
       cudaEventRecord(m_tree_construction_finished_event, m_build_stream));
 }
 
-auto GradientBackend::compute(const float *points, const float *scaled_normals,
+auto WindingFieldAdjointImpl::point_normal_gradients(const float *points, const float *scaled_normals,
                               size_t geometry_count, float *gradients,
                               float *epsilon_gradient, float beta,
                               float epsilon, uint64_t stream) -> void {
@@ -375,7 +375,7 @@ auto GradientBackend::compute(const float *points, const float *scaled_normals,
   CUDA_CHECK(cudaFreeAsync(epsilon_gradients, compute_stream));
 }
 
-auto GradientBackend::compute(const float *triangles_float,
+auto WindingFieldAdjointImpl::triangle_gradients(const float *triangles_float,
                               size_t geometry_count, float *gradients,
                               float *epsilon_gradient, float beta,
                               float epsilon, uint64_t stream) -> void {
@@ -459,7 +459,7 @@ auto GradientBackend::compute(const float *triangles_float,
   CUDA_CHECK(cudaFreeAsync(epsilon_gradients, compute_stream));
 }
 
-auto GradientBackend::compute(const float *vertices,
+auto WindingFieldAdjointImpl::mesh_gradients(const float *vertices,
                               const uint32_t *triangle_indices,
                               size_t vertex_count, size_t geometry_count,
                               float *vertex_gradients, float *epsilon_gradient,
@@ -485,7 +485,7 @@ auto GradientBackend::compute(const float *vertices,
   CUDA_CHECK(cudaMallocAsync(
       &triangle_gradients, geometry_count * sizeof(Triangle), compute_stream));
 
-  this->compute(triangles, geometry_count, triangle_gradients, epsilon_gradient,
+  this->triangle_gradients(triangles, geometry_count, triangle_gradients, epsilon_gradient,
                 beta, epsilon, stream);
   CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
 
@@ -498,7 +498,7 @@ auto GradientBackend::compute(const float *vertices,
   CUDA_CHECK(cudaFreeAsync(triangle_gradients, compute_stream));
 }
 
-auto GradientBackend::dump() const -> std::string {
+auto WindingFieldAdjointImpl::dump() const -> std::string {
   // Edge Case 1: No geometry at all
   if (m_query_count == 0) {
     return "digraph BVH8 {\n}\n";

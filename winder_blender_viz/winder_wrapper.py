@@ -385,7 +385,7 @@ def compute_geometry_gradients(
 
     if mode == "PointNormal":
         if use_engine:
-            engine = winder.GradientEngine(queries_buf, dL_dw_buf, stream_handle)
+            engine = winder.WindingFieldAdjoint(queries_buf, dL_dw_buf, stream_handle)
             engine.compute_point_normal(
                 geom_data["points"],
                 geom_data["scaled_normals"],
@@ -397,7 +397,7 @@ def compute_geometry_gradients(
             )
             host_refs.append(engine)
         else:
-            winder.brute_force_gradients_point_normal(
+            winder.brute_force_winding_number_grad_wrt_geometry_point_normal(
                 dL_dw_buf,
                 geom_data["points"],
                 geom_data["scaled_normals"],
@@ -409,7 +409,7 @@ def compute_geometry_gradients(
             )
     elif mode == "Triangle":
         if use_engine:
-            engine = winder.GradientEngine(queries_buf, dL_dw_buf, stream_handle)
+            engine = winder.WindingFieldAdjoint(queries_buf, dL_dw_buf, stream_handle)
             engine.compute_triangle_soup(
                 geom_data["triangles"],
                 out_grad_buf,
@@ -420,7 +420,7 @@ def compute_geometry_gradients(
             )
             host_refs.append(engine)
         else:
-            winder.brute_force_gradients_triangle_soup(
+            winder.brute_force_winding_number_grad_wrt_geometry_triangle_soup(
                 dL_dw_buf,
                 geom_data["triangles"],
                 queries_buf,
@@ -431,7 +431,7 @@ def compute_geometry_gradients(
             )
     elif mode == "Mesh":
         if use_engine:
-            engine = winder.GradientEngine(queries_buf, dL_dw_buf, stream_handle)
+            engine = winder.WindingFieldAdjoint(queries_buf, dL_dw_buf, stream_handle)
             engine.compute_mesh(
                 geom_data["vertices"],
                 geom_data["triangle_indices"],
@@ -443,7 +443,7 @@ def compute_geometry_gradients(
             )
             host_refs.append(engine)
         else:
-            winder.brute_force_gradients_mesh(
+            winder.brute_force_winding_number_grad_wrt_geometry_mesh(
                 dL_dw_buf,
                 geom_data["vertices"],
                 geom_data["triangle_indices"],
@@ -486,7 +486,7 @@ def compute_query_gradients(
             )
             host_refs.append(engine)
         else:
-            winder.brute_force_query_gradients_point_normal(
+            winder.brute_force_winding_numbers_grad_wrt_queries_point_normal(
                 dL_dw_buf,
                 geom_data["points"],
                 geom_data["scaled_normals"],
@@ -508,7 +508,7 @@ def compute_query_gradients(
             )
             host_refs.append(engine)
         else:
-            winder.brute_force_query_gradients_triangle_soup(
+            winder.brute_force_winding_numbers_grad_wrt_queries_triangle_soup(
                 dL_dw_buf,
                 geom_data["triangles"],
                 queries_buf,
@@ -531,7 +531,7 @@ def compute_query_gradients(
             )
             host_refs.append(engine)
         else:
-            winder.brute_force_query_gradients_mesh(
+            winder.brute_force_winding_numbers_grad_wrt_queries_mesh(
                 dL_dw_buf,
                 geom_data["vertices"],
                 geom_data["triangle_indices"],
@@ -758,7 +758,7 @@ def compute_payload_field(
             )
             host_refs.append(engine)
         else:
-            winder.brute_force_winding_payloads_point_normal(
+            winder.brute_force_payload_field_point_normal(
                 geom_data["points"],
                 geom_data["scaled_normals"],
                 payload_buf,
@@ -785,7 +785,7 @@ def compute_payload_field(
             )
             host_refs.append(engine)
         else:
-            winder.brute_force_winding_payloads_triangle_soup(
+            winder.brute_force_payload_field_triangle_soup(
                 geom_data["triangles"],
                 payload_buf,
                 queries_buf,
@@ -812,7 +812,7 @@ def compute_payload_field(
             )
             host_refs.append(engine)
         else:
-            winder.brute_force_winding_payloads_mesh(
+            winder.brute_force_payload_field_mesh(
                 geom_data["vertices"],
                 geom_data["triangle_indices"],
                 payload_buf,
@@ -840,7 +840,7 @@ def compute_payload_geometry_gradients(
     """Payload field loss gradient w.r.t. geometry.
 
     NOTE: only the brute-force path is exposed in the current bindings
-    (`brute_force_gradients_with_payload_*`). The BVH-accelerated
+    (`brute_force_payload_field_grad_wrt_geometry_*`). The BVH-accelerated
     geometry-gradient kernel for payloads is not yet wrapped.
     """
     mode = geom_data["mode"]
@@ -869,7 +869,7 @@ def compute_payload_geometry_gradients(
                 use_kahan,
             )
         else:
-            winder.brute_force_gradients_with_payload_point_normal(
+            winder.brute_force_payload_field_grad_wrt_geometry_point_normal(
                 dL_dW_buf,
                 geom_data["points"],
                 geom_data["scaled_normals"],
@@ -894,7 +894,7 @@ def compute_payload_geometry_gradients(
                 use_kahan,
             )
         else:
-            winder.brute_force_gradients_with_payload_triangle_soup(
+            winder.brute_force_payload_field_grad_wrt_geometry_triangle_soup(
                 dL_dW_buf,
                 geom_data["triangles"],
                 payload_buf,
@@ -919,7 +919,7 @@ def compute_payload_geometry_gradients(
                 use_kahan,
             )
         else:
-            winder.brute_force_gradients_with_payload_mesh(
+            winder.brute_force_payload_field_grad_wrt_geometry_mesh(
                 dL_dW_buf,
                 geom_data["vertices"],
                 geom_data["triangle_indices"],
@@ -1017,7 +1017,7 @@ def compute_payload_query_gradients_rgb(
                 bool(use_kahan),
             )
         elif mode == "PointNormal":
-            winder.brute_force_query_gradients_with_payload_point_normal(
+            winder.brute_force_payload_field_grad_wrt_queries_point_normal(
                 go_buf,
                 geom_data["points"],
                 geom_data["scaled_normals"],
@@ -1029,7 +1029,7 @@ def compute_payload_query_gradients_rgb(
                 bool(use_kahan),
             )
         elif mode == "Triangle":
-            winder.brute_force_query_gradients_with_payload_triangle_soup(
+            winder.brute_force_payload_field_grad_wrt_queries_triangle_soup(
                 go_buf,
                 geom_data["triangles"],
                 payload_buf,
@@ -1040,7 +1040,7 @@ def compute_payload_query_gradients_rgb(
                 bool(use_kahan),
             )
         elif mode == "Mesh":
-            winder.brute_force_query_gradients_with_payload_mesh(
+            winder.brute_force_payload_field_grad_wrt_queries_mesh(
                 go_buf,
                 geom_data["vertices"],
                 geom_data["triangle_indices"],
@@ -1258,7 +1258,7 @@ def trace_query_streamlines(
             )
         else:
             if mode == "PointNormal":
-                winder.brute_force_query_gradients_point_normal(
+                winder.brute_force_winding_numbers_grad_wrt_queries_point_normal(
                     ones_view,
                     geom_data["points"],
                     geom_data["scaled_normals"],
@@ -1268,7 +1268,7 @@ def trace_query_streamlines(
                     stream_handle,
                 )
             elif mode == "Triangle":
-                winder.brute_force_query_gradients_triangle_soup(
+                winder.brute_force_winding_numbers_grad_wrt_queries_triangle_soup(
                     ones_view,
                     geom_data["triangles"],
                     q_view,
@@ -1277,7 +1277,7 @@ def trace_query_streamlines(
                     stream_handle,
                 )
             else:
-                winder.brute_force_query_gradients_mesh(
+                winder.brute_force_winding_numbers_grad_wrt_queries_mesh(
                     ones_view,
                     geom_data["vertices"],
                     geom_data["triangle_indices"],
@@ -1391,7 +1391,7 @@ def trace_payload_query_streamlines(
                 bool(use_kahan),
             )
         elif mode == "PointNormal":
-            winder.brute_force_query_gradients_with_payload_point_normal(
+            winder.brute_force_payload_field_grad_wrt_queries_point_normal(
                 go_view,
                 geom_data["points"],
                 geom_data["scaled_normals"],
@@ -1403,7 +1403,7 @@ def trace_payload_query_streamlines(
                 bool(use_kahan),
             )
         elif mode == "Triangle":
-            winder.brute_force_query_gradients_with_payload_triangle_soup(
+            winder.brute_force_payload_field_grad_wrt_queries_triangle_soup(
                 go_view,
                 geom_data["triangles"],
                 payload_buf,
@@ -1414,7 +1414,7 @@ def trace_payload_query_streamlines(
                 bool(use_kahan),
             )
         elif mode == "Mesh":
-            winder.brute_force_query_gradients_with_payload_mesh(
+            winder.brute_force_payload_field_grad_wrt_queries_mesh(
                 go_view,
                 geom_data["vertices"],
                 geom_data["triangle_indices"],
@@ -1540,5 +1540,5 @@ def dump_forward_bvh(geom_data, stream=None):
 
 def dump_backward_bvh(queries_buf, dL_dw_buf, stream=None):
     stream_handle = _get_stream_handle(stream)
-    engine = winder.GradientEngine(queries_buf, dL_dw_buf, stream_handle)
+    engine = winder.WindingFieldAdjoint(queries_buf, dL_dw_buf, stream_handle)
     return engine.dump()

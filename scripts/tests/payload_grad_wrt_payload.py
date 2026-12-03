@@ -6,7 +6,7 @@ gradients:
         triangle_soup, mesh}
 vs. the brute-force reference:
 
-    winder.brute_force_payload_gradients_{point_normal, triangle_soup, mesh}
+    winder.brute_force_payload_field_grad_wrt_payload_{point_normal, triangle_soup, mesh}
 
 Coverage
 --------
@@ -298,7 +298,7 @@ def _call_brute(
     if geom_type == "point_normal":
         points, sn = mesh_to_point_normal(mesh)
         out = torch.empty(points.shape[0], D, device=device)
-        winder.brute_force_payload_gradients_point_normal(
+        winder.brute_force_payload_field_grad_wrt_payload_point_normal(
             grad_output,
             points,
             sn,
@@ -311,7 +311,7 @@ def _call_brute(
         return out
     if geom_type == "triangle_soup":
         out = torch.empty(mesh.N, D, device=device)
-        winder.brute_force_payload_gradients_triangle_soup(
+        winder.brute_force_payload_field_grad_wrt_payload_triangle_soup(
             grad_output,
             mesh.tris,
             queries,
@@ -323,7 +323,7 @@ def _call_brute(
         return out
     if geom_type == "mesh":
         out = torch.empty(mesh.N, D, device=device)
-        winder.brute_force_payload_gradients_mesh(
+        winder.brute_force_payload_field_grad_wrt_payload_mesh(
             grad_output,
             mesh.verts,
             mesh.faces,
@@ -558,7 +558,7 @@ def run_broken_geometry_tests(
     brute = _call_brute("point_normal", D, True, mesh, queries, grad_output, epsilon)
     # ^ brute on the original mesh; recompute on noisy input directly:
     brute_pn = torch.empty(points_noisy.shape[0], D, device=device)
-    winder.brute_force_payload_gradients_point_normal(
+    winder.brute_force_payload_field_grad_wrt_payload_point_normal(
         grad_output,
         points_noisy,
         sn_noisy,
@@ -625,7 +625,7 @@ def run_timing(
             if gt == "point_normal":
                 points, sn = ps
                 out = torch.empty(points.shape[0], cur_D, device=device)
-                winder.brute_force_payload_gradients_point_normal(
+                winder.brute_force_payload_field_grad_wrt_payload_point_normal(
                     grad_output,
                     points,
                     sn,
@@ -727,7 +727,7 @@ def run_scaling(
 
         def run_brute():
             out = torch.empty(src.N, D, device=device)
-            winder.brute_force_payload_gradients_triangle_soup(
+            winder.brute_force_payload_field_grad_wrt_payload_triangle_soup(
                 grad_output,
                 src.tris,
                 queries,

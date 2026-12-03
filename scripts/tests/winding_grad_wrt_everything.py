@@ -596,7 +596,7 @@ def run_brute_force_triangle_gradients(
             [triangles.shape[0], 3, 3], device="cuda:0", dtype=torch.float32
         )
     eps_out = _empty_eps_grad()
-    winder.brute_force_gradients_triangle_soup(
+    winder.brute_force_winding_number_grad_wrt_geometry_triangle_soup(
         g, t, q, out, eps_out, epsilon, _stream()
     )
     torch.cuda.synchronize()
@@ -621,7 +621,7 @@ def run_fast_triangle_gradients(
             [triangles.shape[0], 3, 3], device="cuda:0", dtype=torch.float32
         )
     eps_out = _empty_eps_grad()
-    engine = winder.GradientEngine(q, g, stream=_stream())
+    engine = winder.WindingFieldAdjoint(q, g, stream=_stream())
     engine.compute_triangle_soup(
         t, out, eps_out, -1.0 if beta is None else beta, epsilon, _stream()
     )
@@ -646,7 +646,7 @@ def run_brute_force_mesh_gradients(
     if out is None:
         out = torch.empty_like(v)
     eps_out = _empty_eps_grad()
-    winder.brute_force_gradients_mesh(g, v, idx, q, out, eps_out, epsilon, _stream())
+    winder.brute_force_winding_number_grad_wrt_geometry_mesh(g, v, idx, q, out, eps_out, epsilon, _stream())
     torch.cuda.synchronize()
     return out, eps_out
 
@@ -669,7 +669,7 @@ def run_fast_mesh_gradients(
     if out is None:
         out = torch.empty_like(v)
     eps_out = _empty_eps_grad()
-    engine = winder.GradientEngine(q, g, stream=_stream())
+    engine = winder.WindingFieldAdjoint(q, g, stream=_stream())
     engine.compute_mesh(
         v, idx, out, eps_out, -1.0 if beta is None else beta, epsilon, _stream()
     )
@@ -696,7 +696,7 @@ def run_brute_force_point_normal_gradients(
             [points.shape[0], 2, 3], device="cuda:0", dtype=torch.float32
         )
     eps_out = _empty_eps_grad()
-    winder.brute_force_gradients_point_normal(
+    winder.brute_force_winding_number_grad_wrt_geometry_point_normal(
         g, p, n, q, out, eps_out, epsilon, _stream()
     )
     torch.cuda.synchronize()
@@ -723,7 +723,7 @@ def run_fast_point_normal_gradients(
             [points.shape[0], 2, 3], device="cuda:0", dtype=torch.float32
         )
     eps_out = _empty_eps_grad()
-    engine = winder.GradientEngine(q, g, stream=_stream())
+    engine = winder.WindingFieldAdjoint(q, g, stream=_stream())
     engine.compute_point_normal(
         p, n, out, eps_out, -1.0 if beta is None else beta, epsilon, _stream()
     )
@@ -745,7 +745,7 @@ def run_brute_force_triangle_query_gradients(
         out = torch.empty(
             [queries.shape[0], 3], device="cuda:0", dtype=torch.float32
         )
-    winder.brute_force_query_gradients_triangle_soup(
+    winder.brute_force_winding_numbers_grad_wrt_queries_triangle_soup(
         g, t, q, out, epsilon, _stream()
     )
     torch.cuda.synchronize()
@@ -795,7 +795,7 @@ def run_brute_force_mesh_query_gradients(
         out = torch.empty(
             [queries.shape[0], 3], device="cuda:0", dtype=torch.float32
         )
-    winder.brute_force_query_gradients_mesh(g, v, idx, q, out, epsilon, _stream())
+    winder.brute_force_winding_numbers_grad_wrt_queries_mesh(g, v, idx, q, out, epsilon, _stream())
     torch.cuda.synchronize()
     return out
 
@@ -845,7 +845,7 @@ def run_brute_force_point_normal_query_gradients(
         out = torch.empty(
             [queries.shape[0], 3], device="cuda:0", dtype=torch.float32
         )
-    winder.brute_force_query_gradients_point_normal(
+    winder.brute_force_winding_numbers_grad_wrt_queries_point_normal(
         g, p, n, q, out, epsilon, _stream()
     )
     torch.cuda.synchronize()
@@ -1074,7 +1074,7 @@ def test_triangle_gradients(
         lambda: run_fast_triangle_query_gradients(triangles, q, g, beta, epsilon)
     )
     build_ms = cuda_timer(
-        lambda: winder.GradientEngine(torch.from_numpy(q).cuda(), g, stream=_stream()),
+        lambda: winder.WindingFieldAdjoint(torch.from_numpy(q).cuda(), g, stream=_stream()),
         warmup=2,
         iters=5,
     )
@@ -1171,7 +1171,7 @@ def test_mesh_gradients(
         lambda: run_fast_mesh_query_gradients(vertices, indices, q, g, beta, epsilon)
     )
     build_ms = cuda_timer(
-        lambda: winder.GradientEngine(torch.from_numpy(q).cuda(), g, stream=_stream()),
+        lambda: winder.WindingFieldAdjoint(torch.from_numpy(q).cuda(), g, stream=_stream()),
         warmup=2,
         iters=5,
     )
@@ -1279,7 +1279,7 @@ def test_point_normal_gradients(
         )
     )
     build_ms = cuda_timer(
-        lambda: winder.GradientEngine(torch.from_numpy(q).cuda(), g, stream=_stream()),
+        lambda: winder.WindingFieldAdjoint(torch.from_numpy(q).cuda(), g, stream=_stream()),
         warmup=2,
         iters=5,
     )
@@ -1460,8 +1460,8 @@ def run_beta_sweep(
                 )
             )
 
-        def _build_mesh() -> winder.GradientEngine:
-            return winder.GradientEngine(
+        def _build_mesh() -> winder.WindingFieldAdjoint:
+            return winder.WindingFieldAdjoint(
                 torch.from_numpy(timing_queries).cuda(), timing_g, stream=_stream()
             )
 

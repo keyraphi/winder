@@ -18,10 +18,10 @@
 // #include "kernels/traversal_payload.cuh"
 #define LEAF_SIZE 32
 
-template <IsGeometry Geometry, uint32_t D> class PayloadWindingNumbersBackend {
+template <IsGeometry Geometry, uint32_t D> class PayloadFieldImpl {
 
 public:
-  ~PayloadWindingNumbersBackend();
+  ~PayloadFieldImpl();
 
   // --- Factories ---------------------------------------------------------
   // payload is (N, D) row-major float32, already padded to the bucket size.
@@ -29,7 +29,7 @@ public:
   static auto CreateFromTriangles(const float *triangles, const float *payload,
                                   size_t triangle_count, uint32_t payload_user_dim, int device_id,
                                   uint64_t stream)
-      -> std::unique_ptr<PayloadWindingNumbersBackend<Triangle, D>>
+      -> std::unique_ptr<PayloadFieldImpl<Triangle, D>>
     requires std::is_same_v<Geometry, Triangle>;
 
   static auto CreateFromMesh(const float *vertices, size_t vertex_count,
@@ -37,14 +37,14 @@ public:
                              const float *payload, size_t triangle_count,
                              uint32_t payload_user_dim,
                              int device_id, uint64_t stream)
-      -> std::unique_ptr<PayloadWindingNumbersBackend<Triangle, D>>
+      -> std::unique_ptr<PayloadFieldImpl<Triangle, D>>
     requires std::is_same_v<Geometry, Triangle>;
 
   static auto CreateFromPoints(const float *points, const float *scaled_normals,
                                const float *payload, size_t point_count,
                                uint32_t payload_user_dim,
                                int device_id, uint64_t stream)
-      -> std::unique_ptr<PayloadWindingNumbersBackend<PointNormal, D>>
+      -> std::unique_ptr<PayloadFieldImpl<PointNormal, D>>
     requires std::is_same_v<Geometry, PointNormal>;
 
   // ---- Accessors ----
@@ -54,11 +54,11 @@ public:
   [[nodiscard]] auto payload_dim_bucket() const -> uint32_t { return D; }
 
   // --- Inference ---------------------------------------------------------
-  auto compute_payload(const float *queries, size_t query_count,
+  auto evaluate(const float *queries, size_t query_count,
                        float *out_payload, float beta = -1.F,
                        float epsilon = 0.004F, size_t stream = 0, bool use_kahan = false) const -> void;
 
-  auto compute_payload_query_gradients(const float *grad_output,
+  auto query_gradients(const float *grad_output,
                                        const float *queries, size_t query_count,
                                        float *out_query_gradients,
                                        float beta = -1.F,
@@ -86,7 +86,7 @@ private:
   cudaEvent_t m_tree_construction_finished_event;
   thrust::cuda_cub::execute_on_stream m_build_stream_policy;
 
-  PayloadWindingNumbersBackend(size_t size, int device_id, uint64_t stream);
+  PayloadFieldImpl(size_t size, int device_id, uint64_t stream);
 
   SceneParams m_scene_params;
   SceneNormalization m_norm = SceneNormalization::identity();
@@ -107,17 +107,3 @@ private:
   PayloadTaylorCoefficientsF16<D> *m_taylor_coefficients; // [~0.2L]
   PayloadTaylorCoefficientsF16<D> *m_leaf_coefficients;   // [L]
 };
-
-// Explicit instantiation declarations — one per (geometry, bucket) pair
-extern template class PayloadWindingNumbersBackend<PointNormal, 1>;
-extern template class PayloadWindingNumbersBackend<PointNormal, 2>;
-extern template class PayloadWindingNumbersBackend<PointNormal, 3>;
-extern template class PayloadWindingNumbersBackend<PointNormal, 4>;
-extern template class PayloadWindingNumbersBackend<PointNormal, 8>;
-extern template class PayloadWindingNumbersBackend<PointNormal, 16>;
-extern template class PayloadWindingNumbersBackend<PointNormal, 32>;
-extern template class PayloadWindingNumbersBackend<PointNormal, 64>;
-extern template class PayloadWindingNumbersBackend<PointNormal, 128>;
-
-extern template class PayloadWindingNumbersBackend<Triangle, 1>;
-// ... same for {2, 3, 4, 8, 16, 32, 64, 128}

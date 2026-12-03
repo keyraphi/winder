@@ -245,7 +245,7 @@ def benchmark_mesh(
             M_brute, d_payload, dtype=torch.float32, device="cuda"
         )
         res["pf_brute_ms"] = timed(
-            lambda: winder.brute_force_winding_payloads_mesh(
+            lambda: winder.brute_force_payload_field_mesh(
                 verts, faces, payload, q_brute, p_brute_small, stream=stream
             )
         )
@@ -270,7 +270,7 @@ def benchmark_mesh(
         g_scalar_small = g_scalar[:M_brute].contiguous()
         qg_brute_small = torch.empty(M_brute, 3, dtype=torch.float32, device="cuda")
         res["qg_brute_ms"] = timed(
-            lambda: winder.brute_force_query_gradients_mesh(
+            lambda: winder.brute_force_winding_numbers_grad_wrt_queries_mesh(
                 g_scalar_small, verts, faces, q_brute, qg_brute_small, stream=stream
             )
         )
@@ -295,7 +295,7 @@ def benchmark_mesh(
         g_payload_small = g_payload[:M_brute].contiguous()
         qgp_brute_small = torch.empty(M_brute, 3, dtype=torch.float32, device="cuda")
         res["qgp_brute_ms"] = timed(
-            lambda: winder.brute_force_query_gradients_with_payload_mesh(
+            lambda: winder.brute_force_payload_field_grad_wrt_queries_mesh(
                 g_payload_small,
                 verts,
                 faces,
@@ -314,8 +314,8 @@ def benchmark_mesh(
         res["qgp_rms"], res["qgp_rms_rel"] = rms_error(qgp_fast_small, qgp_brute_small)
 
     # ---------- 5. Geometry gradients (mesh, scalar) ----------
-    # GradientEngine is tied to a specific (queries, grad_output) at construction.
-    ge = winder.GradientEngine(q_fast, g_scalar, stream)
+    # WindingFieldAdjoint is tied to a specific (queries, grad_output) at construction.
+    ge = winder.WindingFieldAdjoint(q_fast, g_scalar, stream)
     gg_fast = torch.empty(n_verts, 3, dtype=torch.float32, device="cuda")
     eg_fast = torch.empty(1, dtype=torch.float32, device="cuda")
     res["gg_fast_ms"] = timed(
@@ -325,7 +325,7 @@ def benchmark_mesh(
     )
 
     if do_brute:
-        ge_small = winder.GradientEngine(
+        ge_small = winder.WindingFieldAdjoint(
             q_brute, g_scalar[:M_brute].contiguous(), stream
         )
         gg_fast_small = torch.empty(n_verts, 3, dtype=torch.float32, device="cuda")
@@ -337,7 +337,7 @@ def benchmark_mesh(
         gg_brute = torch.empty(n_verts, 3, dtype=torch.float32, device="cuda")
         eg_brute = torch.empty(1, dtype=torch.float32, device="cuda")
         res["gg_brute_ms"] = timed(
-            lambda: winder.brute_force_gradients_mesh(
+            lambda: winder.brute_force_winding_number_grad_wrt_geometry_mesh(
                 g_scalar[:M_brute].contiguous(),
                 verts,
                 faces,
@@ -380,7 +380,7 @@ def benchmark_mesh(
         pgg_brute = torch.empty(n_verts, 3, dtype=torch.float32, device="cuda")
         peg_brute = torch.empty(1, dtype=torch.float32, device="cuda")
         res["pgg_brute_ms"] = timed(
-            lambda: winder.brute_force_gradients_with_payload_mesh(
+            lambda: winder.brute_force_payload_field_grad_wrt_geometry_mesh(
                 g_payload[:M_brute].contiguous(),
                 verts,
                 faces,

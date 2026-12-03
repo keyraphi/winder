@@ -71,7 +71,7 @@
 namespace cg = cooperative_groups;
 
 template <IsGeometry Geometry>
-WindingNumbersBackend<Geometry>::~WindingNumbersBackend() {
+WindingFieldImpl<Geometry>::~WindingFieldImpl() {
   int device = -1;
   if (cudaGetDevice(&device) != cudaSuccess) {
     // Context is already destroyed or invalid
@@ -126,7 +126,7 @@ WindingNumbersBackend<Geometry>::~WindingNumbersBackend() {
 }
 
 template <IsGeometry Geometry>
-WindingNumbersBackend<Geometry>::WindingNumbersBackend(size_t size,
+WindingFieldImpl<Geometry>::WindingFieldImpl(size_t size,
                                                        int device_id,
                                                        uint64_t stream)
     : m_device{device_id}, m_count{size} {
@@ -162,7 +162,7 @@ WindingNumbersBackend<Geometry>::WindingNumbersBackend(size_t size,
 }
 
 template <>
-void WindingNumbersBackend<Triangle>::initialize_triangle_data(
+void WindingFieldImpl<Triangle>::initialize_triangle_data(
     const float *triangles) {
   const auto *triangles_tri = reinterpret_cast<const Triangle *>(triangles);
 
@@ -316,7 +316,7 @@ void WindingNumbersBackend<Triangle>::initialize_triangle_data(
 }
 
 template <>
-void WindingNumbersBackend<PointNormal>::initialize_point_data(
+void WindingFieldImpl<PointNormal>::initialize_point_data(
     const float *points, const float *normals) {
   const auto *points_v3 = reinterpret_cast<const Vec3 *>(points);
 
@@ -470,7 +470,7 @@ void WindingNumbersBackend<PointNormal>::initialize_point_data(
 }
 
 template <IsGeometry Geometry>
-auto WindingNumbersBackend<Geometry>::compute(const float *queries,
+auto WindingFieldImpl<Geometry>::evaluate(const float *queries,
                                               size_t query_count,
                                               float *winding_numbers,
                                               float beta, float epsilon,
@@ -556,7 +556,7 @@ auto WindingNumbersBackend<Geometry>::compute(const float *queries,
 }
 
 template <IsGeometry Geometry>
-auto WindingNumbersBackend<Geometry>::compute_query_gradients(
+auto WindingFieldImpl<Geometry>::query_gradients(
     const float *grad_output, const float *queries, size_t query_count,
     float *out_query_gradients, float beta, float epsilon, size_t stream) const
     -> void {
@@ -640,40 +640,40 @@ auto WindingNumbersBackend<Geometry>::compute_query_gradients(
 }
 
 template <>
-auto WindingNumbersBackend<PointNormal>::CreateFromPoints(const float *points,
+auto WindingFieldImpl<PointNormal>::CreateFromPoints(const float *points,
                                                           const float *normals,
                                                           size_t point_count,
                                                           int device_id,
                                                           uint64_t stream)
-    -> std::unique_ptr<WindingNumbersBackend<PointNormal>> {
+    -> std::unique_ptr<WindingFieldImpl<PointNormal>> {
   ScopedCudaDevice device_scope(device_id);
 
-  auto self = std::unique_ptr<WindingNumbersBackend<PointNormal>>{
-      new WindingNumbersBackend<PointNormal>(point_count, device_id, stream)};
+  auto self = std::unique_ptr<WindingFieldImpl<PointNormal>>{
+      new WindingFieldImpl<PointNormal>(point_count, device_id, stream)};
   self->initialize_point_data(points, normals);
   return self;
 }
 
 template <>
-auto WindingNumbersBackend<Triangle>::CreateFromTriangles(
+auto WindingFieldImpl<Triangle>::CreateFromTriangles(
     const float *triangles, size_t triangle_count, int device_id,
-    uint64_t stream) -> std::unique_ptr<WindingNumbersBackend<Triangle>> {
+    uint64_t stream) -> std::unique_ptr<WindingFieldImpl<Triangle>> {
   ScopedCudaDevice device_scope(device_id);
-  auto self = std::unique_ptr<WindingNumbersBackend>{
-      new WindingNumbersBackend<Triangle>(triangle_count, device_id, stream)};
+  auto self = std::unique_ptr<WindingFieldImpl>{
+      new WindingFieldImpl<Triangle>(triangle_count, device_id, stream)};
 
   self->initialize_triangle_data(triangles);
   return self;
 }
 
 template <>
-auto WindingNumbersBackend<Triangle>::CreateFromMesh(
+auto WindingFieldImpl<Triangle>::CreateFromMesh(
     const float *vertices, size_t vertex_count,
     const uint32_t *triangle_indices, size_t triangle_count, int device_id,
-    uint64_t stream) -> std::unique_ptr<WindingNumbersBackend<Triangle>> {
+    uint64_t stream) -> std::unique_ptr<WindingFieldImpl<Triangle>> {
   ScopedCudaDevice device_scope(device_id);
-  auto self = std::unique_ptr<WindingNumbersBackend>{
-      new WindingNumbersBackend<Triangle>(triangle_count, device_id, stream)};
+  auto self = std::unique_ptr<WindingFieldImpl>{
+      new WindingFieldImpl<Triangle>(triangle_count, device_id, stream)};
 
   if (triangle_count == 0) {
     return self;
@@ -706,7 +706,7 @@ auto WindingNumbersBackend<Triangle>::CreateFromMesh(
 }
 
 template <IsGeometry Geometry>
-auto WindingNumbersBackend<Geometry>::dump() const -> std::string {
+auto WindingFieldImpl<Geometry>::dump() const -> std::string {
   // Edge Case 1: No geometry at all
   if (m_count == 0) {
     return "digraph BVH8 {\n}\n";
@@ -977,5 +977,5 @@ auto WindingNumbersBackend<Geometry>::dump() const -> std::string {
   return result;
 }
 
-template class WindingNumbersBackend<PointNormal>;
-template class WindingNumbersBackend<Triangle>;
+template class WindingFieldImpl<PointNormal>;
+template class WindingFieldImpl<Triangle>;

@@ -20,31 +20,31 @@
 #define LEAF_SIZE 32
 #define L2_ALIGN 128
 
-template <IsGeometry Geometry> class WindingNumbersBackend {
+template <IsGeometry Geometry> class WindingFieldImpl {
 
 public:
-  ~WindingNumbersBackend();
+  ~WindingFieldImpl();
 
   static auto CreateFromTriangles(const float *triangles, size_t triangle_count,
                                   int device_id, uint64_t stream)
-      -> std::unique_ptr<WindingNumbersBackend<Triangle>>;
+      -> std::unique_ptr<WindingFieldImpl<Triangle>>;
 
   static auto CreateFromMesh(const float *vertices, size_t vertex_count,
                              const uint32_t *triangle_indices,
                              size_t triangle_count, int device_id,
                              uint64_t stream)
-      -> std::unique_ptr<WindingNumbersBackend<Triangle>>;
+      -> std::unique_ptr<WindingFieldImpl<Triangle>>;
 
   static auto CreateFromPoints(const float *points, const float *scaled_normals,
                                size_t point_count, int device_id,
                                uint64_t stream)
-      -> std::unique_ptr<WindingNumbersBackend<PointNormal>>;
+      -> std::unique_ptr<WindingFieldImpl<PointNormal>>;
 
-  auto compute(const float *queries, size_t query_count, float *winding_numbers,
+  auto evaluate(const float *queries, size_t query_count, float *winding_numbers,
                float beta = -1.F, float epsilon = 0.004F,
                size_t stream = 0) const -> void;
 
-  auto compute_query_gradients(const float *grad_output, const float *queries,
+  auto query_gradients(const float *grad_output, const float *queries,
                                size_t query_count, float *out_query_gradients,
                                float beta = -1, float epsilon = 0.004F,
                                size_t stream = 0) const -> void;
@@ -67,7 +67,7 @@ private:
 
   // Private constructor used in factories. Allocates vectors but doesn't fill
   // them yet
-  WindingNumbersBackend(size_t size, int device_id, uint64_t stream);
+  WindingFieldImpl(size_t size, int device_id, uint64_t stream);
 
   SceneParams m_scene_params;
   SceneNormalization m_norm = SceneNormalization::identity();

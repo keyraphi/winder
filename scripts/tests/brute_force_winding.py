@@ -490,7 +490,7 @@ def pytorch_triangle_query_grads_chunked_64(
     """Float64 autograd gradient w.r.t. triangle-soup query positions.
 
     Vertices are treated as constants; only the queries carry grad. Matches
-    `brute_force_query_gradients_triangle_soup`.
+    `brute_force_winding_numbers_grad_wrt_queries_triangle_soup`.
     """
     q = queries.clone().detach().requires_grad_(True)
     num_queries = queries.shape[0]
@@ -1128,7 +1128,7 @@ def test_triangle_gradients(
     stream = torch.cuda.current_stream().cuda_stream
 
     # --- Primitive gradients ---
-    winder.brute_force_gradients_triangle_soup(
+    winder.brute_force_winding_number_grad_wrt_geometry_triangle_soup(
         g_out_tensor,
         t_tensor,
         q_tensor,
@@ -1138,7 +1138,7 @@ def test_triangle_gradients(
         stream,
     )
     # --- Query gradients ---
-    winder.brute_force_query_gradients_triangle_soup(
+    winder.brute_force_winding_numbers_grad_wrt_queries_triangle_soup(
         g_out_tensor,
         t_tensor,
         q_tensor,
@@ -1255,7 +1255,7 @@ def test_mesh_gradients(
     scale = scene_scale(used_vertices)
     stream = torch.cuda.current_stream().cuda_stream
 
-    winder.brute_force_gradients_mesh(
+    winder.brute_force_winding_number_grad_wrt_geometry_mesh(
         g_out_tensor,
         v_tensor,
         idx_u32,
@@ -1265,7 +1265,7 @@ def test_mesh_gradients(
         epsilon,
         stream,
     )
-    winder.brute_force_query_gradients_mesh(
+    winder.brute_force_winding_numbers_grad_wrt_queries_mesh(
         g_out_tensor,
         v_tensor,
         idx_u32,
@@ -1389,7 +1389,7 @@ def test_point_normal_gradients(
 
     stream = torch.cuda.current_stream().cuda_stream
 
-    winder.brute_force_gradients_point_normal(
+    winder.brute_force_winding_number_grad_wrt_geometry_point_normal(
         g_out_tensor,
         p_tensor,
         n_tensor,
@@ -1399,7 +1399,7 @@ def test_point_normal_gradients(
         epsilon,
         stream,
     )
-    winder.brute_force_query_gradients_point_normal(
+    winder.brute_force_winding_numbers_grad_wrt_queries_point_normal(
         g_out_tensor,
         p_tensor,
         n_tensor,

@@ -590,14 +590,14 @@ def _backward_triangle_engines(batch: MeshBatch, args, ws, epsilon: float):
     eps_fast = torch.zeros(1, device="cuda", dtype=torch.float32)
 
     t_brute = _cuda_time(
-        lambda: winder.brute_force_gradients_triangle_soup(
+        lambda: winder.brute_force_winding_number_grad_wrt_geometry_triangle_soup(
             g, t_tri, t_q, out_brute, eps_brute, float(epsilon), h
         ),
         ws,
     )
 
     def _fast():
-        eng = winder.GradientEngine(t_q, g, h)
+        eng = winder.WindingFieldAdjoint(t_q, g, h)
         eng.compute_triangle_soup(
             t_tri, out_fast, eps_fast, float(args.beta), float(epsilon), h
         )
@@ -627,14 +627,14 @@ def _backward_mesh_engines(batch: MeshBatch, args, ws, epsilon: float):
     eps_fast = torch.zeros(1, device="cuda", dtype=torch.float32)
 
     t_brute = _cuda_time(
-        lambda: winder.brute_force_gradients_mesh(
+        lambda: winder.brute_force_winding_number_grad_wrt_geometry_mesh(
             g, v, idx, q, out_brute, eps_brute, float(epsilon), h
         ),
         ws,
     )
 
     def _fast():
-        eng = winder.GradientEngine(q, g, h)
+        eng = winder.WindingFieldAdjoint(q, g, h)
         eng.compute_mesh(
             v, idx, out_fast, eps_fast, float(args.beta), float(epsilon), h
         )
@@ -661,14 +661,14 @@ def _backward_point_normal_engines(batch: MeshBatch, args, ws, epsilon: float):
     eps_fast = torch.zeros(1, device="cuda", dtype=torch.float32)
 
     t_brute = _cuda_time(
-        lambda: winder.brute_force_gradients_point_normal(
+        lambda: winder.brute_force_winding_number_grad_wrt_geometry_point_normal(
             g, p, n, q, out_brute, eps_brute, float(epsilon), h
         ),
         ws,
     )
 
     def _fast():
-        eng = winder.GradientEngine(q, g, h)
+        eng = winder.WindingFieldAdjoint(q, g, h)
         eng.compute_point_normal(
             p, n, out_fast, eps_fast, float(args.beta), float(epsilon), h
         )

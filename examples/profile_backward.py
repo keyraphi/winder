@@ -59,7 +59,7 @@ def profile_triangle(
 
     # Build Engine
     torch.cuda.nvtx.range_push("Engine Build")
-    grad_engine = winder.GradientEngine(queries, grad_output)
+    grad_engine = winder.WindingFieldAdjoint(queries, grad_output)
     torch.cuda.synchronize()
     torch.cuda.nvtx.range_pop()
 
@@ -102,7 +102,7 @@ def profile_point_normal(
 
     # Build Engine
     torch.cuda.nvtx.range_push("Engine Build")
-    grad_engine = winder.GradientEngine(queries, grad_output)
+    grad_engine = winder.WindingFieldAdjoint(queries, grad_output)
     torch.cuda.synchronize()
     torch.cuda.nvtx.range_pop()
 

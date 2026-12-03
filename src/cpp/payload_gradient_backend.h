@@ -16,34 +16,34 @@
 #define LEAF_SIZE 32
 
 
-template <IsGeometry Geometry, uint32_t D> class PayloadGradientBackend {
+template <IsGeometry Geometry, uint32_t D> class PayloadFieldAdjointImpl {
 public:
-  PayloadGradientBackend(size_t query_count, uint32_t payload_dim_user,
+  PayloadFieldAdjointImpl(size_t query_count, uint32_t payload_dim_user,
                          int device_id, uint64_t stream = 0);
-  ~PayloadGradientBackend();
+  ~PayloadFieldAdjointImpl();
 
-  PayloadGradientBackend(const PayloadGradientBackend &) = delete;
-  auto operator=(const PayloadGradientBackend &)
-      -> PayloadGradientBackend & = delete;
+  PayloadFieldAdjointImpl(const PayloadFieldAdjointImpl &) = delete;
+  auto operator=(const PayloadFieldAdjointImpl &)
+      -> PayloadFieldAdjointImpl & = delete;
 
   // Build the query BVH and per-node D-channel payload coefficients.
   //   `queries`:     (M, 3)     f32 CUDA
   //   `grad_output`: (M, D_user) f32 CUDA
   void init(const float *queries, const float *grad_output);
 
-    auto compute(const Vec3 *points, const Vec3 *scaled_normals,
+    auto evaluate(const Vec3 *points, const Vec3 *scaled_normals,
                const float *payload, size_t geometry_count, float *gradients,
                float *epsilon_gradient, float beta, float epsilon,
                uint64_t stream, bool use_kahan) const -> void
     requires std::is_same_v<Geometry, PointNormal>;
 
-  auto compute(const Triangle *triangles, const float *payload,
+  auto evaluate(const Triangle *triangles, const float *payload,
                size_t geometry_count, float *gradients,
                float *epsilon_gradient, float beta, float epsilon,
                uint64_t stream, bool use_kahan) const -> void
     requires std::is_same_v<Geometry, Triangle>;
 
-  auto compute(const float *vertices, const uint32_t *triangle_indices,
+  auto evaluate(const float *vertices, const uint32_t *triangle_indices,
                const float *payload, size_t vertex_count,
                size_t triangle_count, float *vertex_gradients,
                float *epsilon_gradient, float beta, float epsilon,
@@ -51,7 +51,7 @@ public:
       requires std::is_same_v<Geometry, Triangle>;
 
   // Gradient w.r.t. the payload
-  auto compute_gradient_wrt_payload(const Vec3 *points,
+  auto payload_gradients(const Vec3 *points,
                                     const Vec3 *scaled_normals,
                                     size_t geometry_count,
                                     float *payload_gradients, float beta,
@@ -59,14 +59,14 @@ public:
                                     bool use_kahan) const -> void
     requires std::is_same_v<Geometry, PointNormal>;
  
-  auto compute_gradient_wrt_payload(const Triangle *triangles,
+  auto payload_gradients(const Triangle *triangles,
                                     size_t geometry_count,
                                     float *payload_gradients, float beta,
                                     float epsilon, uint64_t stream,
                                     bool use_kahan) const -> void
     requires std::is_same_v<Geometry, Triangle>;
  
-  auto compute_gradient_wrt_payload(const float *vertices,
+  auto payload_gradients(const float *vertices,
                                     const uint32_t *triangle_indices,
                                     size_t triangle_count,
                                     float *payload_gradients, float beta,

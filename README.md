@@ -563,14 +563,14 @@ that the forward pass built:
 
 | Gradient w.r.t. | Engine | Method |
 |---|---|---|
-| Vertex positions (mesh) | `GradientEngine` | `compute_mesh` |
-| Triangle vertices (soup) | `GradientEngine` | `compute_triangle_soup` |
-| Point positions + normals | `GradientEngine` | `compute_point_normal` |
+| Vertex positions (mesh) | `WindingFieldAdjoint` | `compute_mesh` |
+| Triangle vertices (soup) | `WindingFieldAdjoint` | `compute_triangle_soup` |
+| Point positions + normals | `WindingFieldAdjoint` | `compute_point_normal` |
 | Query positions (scalar field) | `WindingNumberEngine` | `compute_query_gradients` |
 | Query positions (payload field) | `PayloadField` | `compute_query_gradients` |
 | Vertex/triangle/point (payload field) | `PayloadFieldGeometryGradient` | matching `compute_*` |
 | Regularization ε (all of the above) | returned in `epsilon_gradient` | |
-| Per-primitive payloads (brute force) | `brute_force_payload_gradients_*` | *(accelerated version in progress)* |
+| Per-primitive payloads (brute force) | `brute_force_payload_field_grad_wrt_payload_*` | *(accelerated version in progress)* |
 
 Forward + backward through a million-query winding field:
 
@@ -595,7 +595,7 @@ grad_q = torch.empty_like(queries)
 wn_engine.compute_query_gradients(grad_output, queries, grad_q, stream=stream)
 
 # Geometry gradients: dL/d(vertex) and dL/d(epsilon)
-geo_engine = winder.GradientEngine(queries, grad_output, stream)
+geo_engine = winder.WindingFieldAdjoint(queries, grad_output, stream)
 vertices = triangles.reshape(-1, 3)
 tri_indices = torch.arange(len(vertices), dtype=torch.uint32, device=device).reshape(-1, 3)
 

@@ -204,7 +204,7 @@ def generate_queries(vertices: np.ndarray, num_queries: int, seed: int) -> np.nd
 # Fast / brute runners - payload GEOMETRY gradients
 #
 # Fast path: PayloadFieldGeometryGradient (constructed per (queries, grad_output))
-# Brute path: brute_force_gradients_with_payload_<geometry>
+# Brute path: brute_force_payload_field_grad_wrt_geometry_<geometry>
 #
 # Output for PN        : (N, 2, 3)  -- [i, 0] = dL/dn_i, [i, 1] = dL/dp_i
 # Output for Triangle  : (N, 3, 3)  -- [i, j] = dL/dv_j of triangle i
@@ -258,7 +258,7 @@ def run_brute_gg_payload_point_normal(
     N = pl.shape[0]
     out = torch.zeros((N, 2, 3), device="cuda:0", dtype=torch.float32)
     eps_g = torch.zeros((1,), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_gradients_with_payload_point_normal(
+    winder.brute_force_payload_field_grad_wrt_geometry_point_normal(
         g,
         p,
         n,
@@ -313,7 +313,7 @@ def run_brute_gg_payload_triangle(
     N = pl.shape[0]
     out = torch.zeros((N, 3, 3), device="cuda:0", dtype=torch.float32)
     eps_g = torch.zeros((1,), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_gradients_with_payload_triangle_soup(
+    winder.brute_force_payload_field_grad_wrt_geometry_triangle_soup(
         g,
         t,
         pl,
@@ -371,7 +371,7 @@ def run_brute_gg_payload_mesh(
     K = v.shape[0]
     out = torch.zeros((K, 3), device="cuda:0", dtype=torch.float32)
     eps_g = torch.zeros((1,), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_gradients_with_payload_mesh(
+    winder.brute_force_payload_field_grad_wrt_geometry_mesh(
         g,
         v,
         idx,
@@ -1256,7 +1256,7 @@ def test_gg_payload_d1_scalar_match(
       - fast payload vs fast scalar (both BVH-approximated, both Kahan)
       - brute payload vs brute scalar (both exact)
 
-    The scalar `GradientEngine` uses Kahan unconditionally, so the fast
+    The scalar `WindingFieldAdjoint` uses Kahan unconditionally, so the fast
     comparison requires `use_kahan=True`.
     """
     print(_hdr("\nTest: D=1 payload geometry grad == scalar winding geom grad"))
@@ -1275,7 +1275,7 @@ def test_gg_payload_d1_scalar_match(
     N = len(triangles)
     scalar_out = torch.zeros((N, 3, 3), device="cuda:0", dtype=torch.float32)
     scalar_eps = torch.zeros((1,), device="cuda:0", dtype=torch.float32)
-    scalar_eng = winder.GradientEngine(q_cuda, g_cuda, stream)
+    scalar_eng = winder.WindingFieldAdjoint(q_cuda, g_cuda, stream)
     scalar_eng.compute_triangle_soup(
         t_cuda,
         scalar_out,
@@ -1316,7 +1316,7 @@ def test_gg_payload_d1_scalar_match(
     N_pn = len(points)
     scalar_pn_out = torch.zeros((N_pn, 2, 3), device="cuda:0", dtype=torch.float32)
     scalar_pn_eps = torch.zeros((1,), device="cuda:0", dtype=torch.float32)
-    scalar_pn_eng = winder.GradientEngine(q_cuda, g_cuda, stream)
+    scalar_pn_eng = winder.WindingFieldAdjoint(q_cuda, g_cuda, stream)
     scalar_pn_eng.compute_point_normal(
         p_cuda,
         n_cuda,
@@ -1364,7 +1364,7 @@ def test_gg_payload_d1_scalar_match(
         stream,
     )
     s_tri, s_tri_eps = (
-        winder.brute_force_gradients_triangle_soup(
+        winder.brute_force_winding_number_grad_wrt_geometry_triangle_soup(
             g_cuda,
             t_cuda,
             q_cuda,
@@ -1378,7 +1378,7 @@ def test_gg_payload_d1_scalar_match(
     )
     torch.cuda.synchronize()
     s_tri_out = torch.zeros_like(scalar_out)
-    winder.brute_force_gradients_triangle_soup(
+    winder.brute_force_winding_number_grad_wrt_geometry_triangle_soup(
         g_cuda,
         t_cuda,
         q_cuda,
@@ -1414,7 +1414,7 @@ def test_gg_payload_d1_scalar_match(
         stream,
     )
     s_pn_out = torch.zeros((N_pn, 2, 3), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_gradients_point_normal(
+    winder.brute_force_winding_number_grad_wrt_geometry_point_normal(
         g_cuda,
         p_cuda,
         n_cuda,
@@ -1477,7 +1477,7 @@ def test_gg_timing(
         eps_g = torch.zeros((1,), device="cuda:0", dtype=torch.float32)
 
         def brute_fn():
-            winder.brute_force_gradients_with_payload_triangle_soup(
+            winder.brute_force_payload_field_grad_wrt_geometry_triangle_soup(
                 g,
                 t,
                 pl,
@@ -1607,7 +1607,7 @@ def test_gg_scale_timing(
         eps_cal = torch.zeros((1,), device="cuda:0", dtype=torch.float32)
 
         def bf_cal_fn():
-            winder.brute_force_gradients_with_payload_triangle_soup(
+            winder.brute_force_payload_field_grad_wrt_geometry_triangle_soup(
                 g_cal_t,
                 t_cal,
                 pl_cal,
@@ -1657,7 +1657,7 @@ def test_gg_scale_timing(
             if do_bf:
 
                 def bf_fn():
-                    winder.brute_force_gradients_with_payload_triangle_soup(
+                    winder.brute_force_payload_field_grad_wrt_geometry_triangle_soup(
                         g,
                         t,
                         pl,
@@ -1887,7 +1887,7 @@ def test_gg_real_meshes(
         eps_cal = torch.zeros((1,), device="cuda:0", dtype=torch.float32)
 
         def bf_cal_fn():
-            winder.brute_force_gradients_with_payload_triangle_soup(
+            winder.brute_force_payload_field_grad_wrt_geometry_triangle_soup(
                 g_cal_t,
                 t_cal,
                 pl_cal,
@@ -1943,7 +1943,7 @@ def test_gg_real_meshes(
                 if do_bf:
 
                     def bf_fn():
-                        winder.brute_force_gradients_with_payload_triangle_soup(
+                        winder.brute_force_payload_field_grad_wrt_geometry_triangle_soup(
                             g,
                             t,
                             pl,

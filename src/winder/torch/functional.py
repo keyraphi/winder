@@ -13,13 +13,13 @@ import torch
 
 try:
     from ..winder_module import (
-        GradientEngine,
+        WindingFieldAdjoint,
         WindingNumberEngine,
         brute_force_gradients,
         brute_force_winding_numbers,
     )
 except ImportError:
-    GradientEngine = Any  # type: ignore
+    WindingFieldAdjoint = Any  # type: ignore
     WindingNumberEngine = Any  # type: ignore
     brute_force_gradients = Any  # type: ignore
     brute_force_winding_numbers = Any  # type: ignore
@@ -67,7 +67,7 @@ class _MeshWindingAutograd(torch.autograd.Function):
 
         grad_v = torch.empty([vertices.shape[0], 3], dtype=torch.float32, device=vertices.device)
         if ctx.mode == "fast":
-            grad_engine = GradientEngine(queries.contiguous(), grad_output.contiguous(), stream=stream)
+            grad_engine = WindingFieldAdjoint(queries.contiguous(), grad_output.contiguous(), stream=stream)
             grad_engine.compute(
                 vertices.contiguous(), indices.contiguous(), grad_v, beta=ctx.beta_backward, stream=stream
             )
@@ -173,7 +173,7 @@ class _TriangleWindingAutograd(torch.autograd.Function):
 
         grad_t = torch.empty([triangles.shape[0], 3, 3], dtype=torch.float32, device=triangles.device)
         if ctx.mode == "fast":
-            grad_engine = GradientEngine(queries.contiguous(), grad_output.contiguous(), stream=stream)
+            grad_engine = WindingFieldAdjoint(queries.contiguous(), grad_output.contiguous(), stream=stream)
             grad_engine.compute(
                 triangles.contiguous(), grad_t, beta=ctx.beta_backward, stream=stream
             )
@@ -261,7 +261,7 @@ class _PointNormalWindingAutograd(torch.autograd.Function):
         grads = torch.empty([points.shape[0], 2, 3], dtype=torch.float32, device=points.device)
 
         if ctx.mode == "fast":
-            grad_engine = GradientEngine(queries.contiguous(), grad_output.contiguous(), stream=stream)
+            grad_engine = WindingFieldAdjoint(queries.contiguous(), grad_output.contiguous(), stream=stream)
             # Fast engine compute returns shape (N, 2, 3) where:
             # grads[:, 0, :] -> dL / d(scaled_normals)
             # grads[:, 1, :] -> dL / d(points)

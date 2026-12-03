@@ -54,7 +54,7 @@
 using thrust::fill_n;
 
 template <IsGeometry Geometry, uint32_t D>
-PayloadWindingNumbersBackend<Geometry, D>::~PayloadWindingNumbersBackend() {
+PayloadFieldImpl<Geometry, D>::~PayloadFieldImpl() {
   int device = -1;
   if (cudaGetDevice(&device) != cudaSuccess) {
     return;
@@ -91,7 +91,7 @@ PayloadWindingNumbersBackend<Geometry, D>::~PayloadWindingNumbersBackend() {
 // Constructor — allocate payload coefficient arrays
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D>
-PayloadWindingNumbersBackend<Geometry, D>::PayloadWindingNumbersBackend(
+PayloadFieldImpl<Geometry, D>::PayloadFieldImpl(
     size_t size, int device_id, uint64_t stream)
     : m_device{device_id}, m_count{size} {
 
@@ -133,7 +133,7 @@ PayloadWindingNumbersBackend<Geometry, D>::PayloadWindingNumbersBackend(
 // initialize_triangle_data
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D>
-void PayloadWindingNumbersBackend<Geometry, D>::initialize_triangle_data(
+void PayloadFieldImpl<Geometry, D>::initialize_triangle_data(
     const float *triangles, const float *payload)
   requires std::is_same_v<Geometry, Triangle>
 {
@@ -294,7 +294,7 @@ void PayloadWindingNumbersBackend<Geometry, D>::initialize_triangle_data(
 // initialize_point_data
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D>
-void PayloadWindingNumbersBackend<Geometry, D>::initialize_point_data(
+void PayloadFieldImpl<Geometry, D>::initialize_point_data(
     const float *points, const float *normals, const float *payload)
   requires std::is_same_v<Geometry, PointNormal>
 {
@@ -452,7 +452,7 @@ void PayloadWindingNumbersBackend<Geometry, D>::initialize_point_data(
 // compute_payload
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D>
-auto PayloadWindingNumbersBackend<Geometry, D>::compute_payload(
+auto PayloadFieldImpl<Geometry, D>::evaluate(
     const float *queries, size_t query_count, float *out_payload, float beta,
     float epsilon, size_t stream, const bool use_kahan) const -> void {
   if (m_count == 0) {
@@ -524,7 +524,7 @@ auto PayloadWindingNumbersBackend<Geometry, D>::compute_payload(
 // compute_payload_query_gradients
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D>
-auto PayloadWindingNumbersBackend<Geometry, D>::compute_payload_query_gradients(
+auto PayloadFieldImpl<Geometry, D>::query_gradients(
     const float *grad_output, const float *queries, size_t query_count,
     float *out_query_gradients, float beta, float epsilon, size_t stream,
     const bool use_kahan) const -> void {
@@ -598,32 +598,32 @@ auto PayloadWindingNumbersBackend<Geometry, D>::compute_payload_query_gradients(
 // Factories
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D>
-auto PayloadWindingNumbersBackend<Geometry, D>::CreateFromTriangles(
+auto PayloadFieldImpl<Geometry, D>::CreateFromTriangles(
     const float *triangles, const float *payload, size_t triangle_count,
     uint32_t payload_dim_user, int device_id, uint64_t stream)
-    -> std::unique_ptr<PayloadWindingNumbersBackend<Triangle, D>>
+    -> std::unique_ptr<PayloadFieldImpl<Triangle, D>>
   requires std::is_same_v<Geometry, Triangle>
 {
   ScopedCudaDevice device_scope(device_id);
-  auto self = std::unique_ptr<PayloadWindingNumbersBackend>{
-      new PayloadWindingNumbersBackend(triangle_count, device_id, stream)};
+  auto self = std::unique_ptr<PayloadFieldImpl>{
+      new PayloadFieldImpl(triangle_count, device_id, stream)};
   self->m_payload_dim_user = payload_dim_user;
   self->initialize_triangle_data(triangles, payload);
   return self;
 }
 
 template <IsGeometry Geometry, uint32_t D>
-auto PayloadWindingNumbersBackend<Geometry, D>::CreateFromMesh(
+auto PayloadFieldImpl<Geometry, D>::CreateFromMesh(
     const float *vertices, size_t vertex_count,
     const uint32_t *triangle_indices, const float *payload,
     size_t triangle_count, uint32_t payload_dim_user, int device_id,
     uint64_t stream)
-    -> std::unique_ptr<PayloadWindingNumbersBackend<Triangle, D>>
+    -> std::unique_ptr<PayloadFieldImpl<Triangle, D>>
   requires std::is_same_v<Geometry, Triangle>
 {
   ScopedCudaDevice device_scope(device_id);
-  auto self = std::unique_ptr<PayloadWindingNumbersBackend>{
-      new PayloadWindingNumbersBackend(triangle_count, device_id, stream)};
+  auto self = std::unique_ptr<PayloadFieldImpl>{
+      new PayloadFieldImpl(triangle_count, device_id, stream)};
   self->m_payload_dim_user = payload_dim_user;
 
   if (triangle_count == 0) {
@@ -658,16 +658,16 @@ auto PayloadWindingNumbersBackend<Geometry, D>::CreateFromMesh(
 }
 
 template <IsGeometry Geometry, uint32_t D>
-auto PayloadWindingNumbersBackend<Geometry, D>::CreateFromPoints(
+auto PayloadFieldImpl<Geometry, D>::CreateFromPoints(
     const float *points, const float *scaled_normals, const float *payload,
     size_t point_count, uint32_t payload_dim_user, int device_id,
     uint64_t stream)
-    -> std::unique_ptr<PayloadWindingNumbersBackend<PointNormal, D>>
+    -> std::unique_ptr<PayloadFieldImpl<PointNormal, D>>
   requires std::is_same_v<Geometry, PointNormal>
 {
   ScopedCudaDevice device_scope(device_id);
-  auto self = std::unique_ptr<PayloadWindingNumbersBackend>{
-      new PayloadWindingNumbersBackend(point_count, device_id, stream)};
+  auto self = std::unique_ptr<PayloadFieldImpl>{
+      new PayloadFieldImpl(point_count, device_id, stream)};
   self->m_payload_dim_user = payload_dim_user;
   self->initialize_point_data(points, scaled_normals, payload);
   return self;
@@ -685,7 +685,7 @@ auto PayloadWindingNumbersBackend<Geometry, D>::CreateFromPoints(
 // extension if a specific d ≠ 0 needs inspection.
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D>
-auto PayloadWindingNumbersBackend<Geometry, D>::dump() const -> std::string {
+auto PayloadFieldImpl<Geometry, D>::dump() const -> std::string {
   // Edge case: no geometry at all
   if (m_count == 0) {
     return "digraph BVH8 {\n}\n";
@@ -1059,22 +1059,22 @@ auto PayloadWindingNumbersBackend<Geometry, D>::dump() const -> std::string {
 // Explicit instantiations
 // ===========================================================================
 
-template class PayloadWindingNumbersBackend<PointNormal, 1>;
-template class PayloadWindingNumbersBackend<PointNormal, 2>;
-template class PayloadWindingNumbersBackend<PointNormal, 3>;
-template class PayloadWindingNumbersBackend<PointNormal, 4>;
-template class PayloadWindingNumbersBackend<PointNormal, 8>;
-template class PayloadWindingNumbersBackend<PointNormal, 16>;
-template class PayloadWindingNumbersBackend<PointNormal, 32>;
-template class PayloadWindingNumbersBackend<PointNormal, 64>;
-template class PayloadWindingNumbersBackend<PointNormal, 128>;
+template class PayloadFieldImpl<PointNormal, 1>;
+template class PayloadFieldImpl<PointNormal, 2>;
+template class PayloadFieldImpl<PointNormal, 3>;
+template class PayloadFieldImpl<PointNormal, 4>;
+template class PayloadFieldImpl<PointNormal, 8>;
+template class PayloadFieldImpl<PointNormal, 16>;
+template class PayloadFieldImpl<PointNormal, 32>;
+template class PayloadFieldImpl<PointNormal, 64>;
+template class PayloadFieldImpl<PointNormal, 128>;
 
-template class PayloadWindingNumbersBackend<Triangle, 1>;
-template class PayloadWindingNumbersBackend<Triangle, 2>;
-template class PayloadWindingNumbersBackend<Triangle, 3>;
-template class PayloadWindingNumbersBackend<Triangle, 4>;
-template class PayloadWindingNumbersBackend<Triangle, 8>;
-template class PayloadWindingNumbersBackend<Triangle, 16>;
-template class PayloadWindingNumbersBackend<Triangle, 32>;
-template class PayloadWindingNumbersBackend<Triangle, 64>;
-template class PayloadWindingNumbersBackend<Triangle, 128>;
+template class PayloadFieldImpl<Triangle, 1>;
+template class PayloadFieldImpl<Triangle, 2>;
+template class PayloadFieldImpl<Triangle, 3>;
+template class PayloadFieldImpl<Triangle, 4>;
+template class PayloadFieldImpl<Triangle, 8>;
+template class PayloadFieldImpl<Triangle, 16>;
+template class PayloadFieldImpl<Triangle, 32>;
+template class PayloadFieldImpl<Triangle, 64>;
+template class PayloadFieldImpl<Triangle, 128>;

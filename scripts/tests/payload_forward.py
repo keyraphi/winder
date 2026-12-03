@@ -241,7 +241,7 @@ def run_brute_triangle(triangles, queries, payload, epsilon, use_kahan):
     q = _to_cuda(queries)
     M, D = q.shape[0], pl.shape[1]
     out = _alloc_out(M, D)
-    winder.brute_force_winding_payloads_triangle_soup(
+    winder.brute_force_payload_field_triangle_soup(
         t,
         pl,
         q,
@@ -274,7 +274,7 @@ def run_brute_mesh(vertices, indices, queries, payload, epsilon, use_kahan):
     q = _to_cuda(queries)
     M, D = q.shape[0], pl.shape[1]
     out = _alloc_out(M, D)
-    winder.brute_force_winding_payloads_mesh(
+    winder.brute_force_payload_field_mesh(
         v,
         idx,
         pl,
@@ -308,7 +308,7 @@ def run_brute_point_normal(points, normals, queries, payload, epsilon, use_kahan
     q = _to_cuda(queries)
     M, D = q.shape[0], pl.shape[1]
     out = _alloc_out(M, D)
-    winder.brute_force_winding_payloads_point_normal(
+    winder.brute_force_payload_field_point_normal(
         p,
         n,
         pl,
@@ -777,7 +777,7 @@ def test_timing(
         out = _alloc_out(M, D)
 
         def brute_fn():
-            winder.brute_force_winding_payloads_triangle_soup(
+            winder.brute_force_payload_field_triangle_soup(
                 t,
                 pl,
                 q,
@@ -896,7 +896,7 @@ def test_scale_timing(epsilon, beta, verbose=True, seed=0):
             # BF, Kahan=ON — this is the reference
             bf_ms = (
                 _time(
-                    lambda: winder.brute_force_winding_payloads_triangle_soup(
+                    lambda: winder.brute_force_payload_field_triangle_soup(
                         t,
                         pl,
                         qc,
@@ -1046,7 +1046,7 @@ def test_broken_mesh_timing(
 
         bf_ms = (
             _time(
-                lambda: winder.brute_force_winding_payloads_triangle_soup(
+                lambda: winder.brute_force_payload_field_triangle_soup(
                     t,
                     pl,
                     qc,

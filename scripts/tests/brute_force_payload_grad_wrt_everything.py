@@ -634,7 +634,7 @@ def _run_pn_payload_grad(points, normals, grad_output, queries, epsilon, use_kah
     N = points.shape[0]
     D = grad_output.shape[1]
     out = torch.empty((N, D), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_payload_gradients_point_normal(
+    winder.brute_force_payload_field_grad_wrt_payload_point_normal(
         g,
         p,
         n,
@@ -655,7 +655,7 @@ def _run_tri_payload_grad(triangles, grad_output, queries, epsilon, use_kahan):
     N = triangles.shape[0]
     D = grad_output.shape[1]
     out = torch.empty((N, D), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_payload_gradients_triangle_soup(
+    winder.brute_force_payload_field_grad_wrt_payload_triangle_soup(
         g,
         t,
         q,
@@ -676,7 +676,7 @@ def _run_mesh_payload_grad(vertices, indices, grad_output, queries, epsilon, use
     N = indices.shape[0]
     D = grad_output.shape[1]
     out = torch.empty((N, D), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_payload_gradients_mesh(
+    winder.brute_force_payload_field_grad_wrt_payload_mesh(
         g,
         v,
         idx,
@@ -707,7 +707,7 @@ def _run_pn_geometry_grad_with_payload(
     N = points.shape[0]
     out = torch.empty((N, 2, 3), device="cuda:0", dtype=torch.float32)
     eps_grad = torch.zeros(1, device="cuda:0", dtype=torch.float32)
-    winder.brute_force_gradients_with_payload_point_normal(
+    winder.brute_force_payload_field_grad_wrt_geometry_point_normal(
         g,
         p,
         n,
@@ -738,7 +738,7 @@ def _run_tri_geometry_grad_with_payload(
     N = triangles.shape[0]
     out = torch.empty((N, 3, 3), device="cuda:0", dtype=torch.float32)
     eps_grad = torch.zeros(1, device="cuda:0", dtype=torch.float32)
-    winder.brute_force_gradients_with_payload_triangle_soup(
+    winder.brute_force_payload_field_grad_wrt_geometry_triangle_soup(
         g,
         t,
         pl,
@@ -770,7 +770,7 @@ def _run_mesh_geometry_grad_with_payload(
     K = vertices.shape[0]
     out = torch.empty((K, 3), device="cuda:0", dtype=torch.float32)
     eps_grad = torch.zeros(1, device="cuda:0", dtype=torch.float32)
-    winder.brute_force_gradients_with_payload_mesh(
+    winder.brute_force_payload_field_grad_wrt_geometry_mesh(
         g,
         v,
         idx,
@@ -802,7 +802,7 @@ def _run_pn_query_grad_with_payload(
     g = _to_cuda(grad_output)
     M = queries.shape[0]
     out = torch.empty((M, 3), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_query_gradients_with_payload_point_normal(
+    winder.brute_force_payload_field_grad_wrt_queries_point_normal(
         g,
         p,
         n,
@@ -831,7 +831,7 @@ def _run_tri_query_grad_with_payload(
     g = _to_cuda(grad_output)
     M = queries.shape[0]
     out = torch.empty((M, 3), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_query_gradients_with_payload_triangle_soup(
+    winder.brute_force_payload_field_grad_wrt_queries_triangle_soup(
         g,
         t,
         pl,
@@ -861,7 +861,7 @@ def _run_mesh_query_grad_with_payload(
     g = _to_cuda(grad_output)
     M = queries.shape[0]
     out = torch.empty((M, 3), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_query_gradients_with_payload_mesh(
+    winder.brute_force_payload_field_grad_wrt_queries_mesh(
         g,
         v,
         idx,
@@ -885,7 +885,7 @@ def _run_pn_geometry_grad_scalar(points, normals, grad_output, queries, epsilon)
     N = points.shape[0]
     out = torch.empty((N, 2, 3), device="cuda:0", dtype=torch.float32)
     eps_grad = torch.zeros(1, device="cuda:0", dtype=torch.float32)
-    winder.brute_force_gradients_point_normal(
+    winder.brute_force_winding_number_grad_wrt_geometry_point_normal(
         g,
         p,
         n,
@@ -907,7 +907,7 @@ def _run_tri_geometry_grad_scalar(triangles, grad_output, queries, epsilon):
     N = triangles.shape[0]
     out = torch.empty((N, 3, 3), device="cuda:0", dtype=torch.float32)
     eps_grad = torch.zeros(1, device="cuda:0", dtype=torch.float32)
-    winder.brute_force_gradients_triangle_soup(
+    winder.brute_force_winding_number_grad_wrt_geometry_triangle_soup(
         g,
         t,
         q,
@@ -929,7 +929,7 @@ def _run_mesh_geometry_grad_scalar(vertices, indices, grad_output, queries, epsi
     K = vertices.shape[0]
     out = torch.empty((K, 3), device="cuda:0", dtype=torch.float32)
     eps_grad = torch.zeros(1, device="cuda:0", dtype=torch.float32)
-    winder.brute_force_gradients_mesh(
+    winder.brute_force_winding_number_grad_wrt_geometry_mesh(
         g,
         v,
         idx,
@@ -951,7 +951,7 @@ def _run_pn_query_grad_scalar(points, normals, grad_output, queries, epsilon):
     g = _to_cuda(grad_output)
     M = queries.shape[0]
     out = torch.empty((M, 3), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_query_gradients_point_normal(
+    winder.brute_force_winding_numbers_grad_wrt_queries_point_normal(
         g,
         p,
         n,
@@ -971,7 +971,7 @@ def _run_tri_query_grad_scalar(triangles, grad_output, queries, epsilon):
     g = _to_cuda(grad_output)
     M = queries.shape[0]
     out = torch.empty((M, 3), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_query_gradients_triangle_soup(
+    winder.brute_force_winding_numbers_grad_wrt_queries_triangle_soup(
         g,
         t,
         q,
@@ -991,7 +991,7 @@ def _run_mesh_query_grad_scalar(vertices, indices, grad_output, queries, epsilon
     g = _to_cuda(grad_output)
     M = queries.shape[0]
     out = torch.empty((M, 3), device="cuda:0", dtype=torch.float32)
-    winder.brute_force_query_gradients_mesh(
+    winder.brute_force_winding_numbers_grad_wrt_queries_mesh(
         g,
         v,
         idx,
