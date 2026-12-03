@@ -322,15 +322,13 @@ def build_marching_cubes_contour_nodes(
 
     # Generate ISO Shells for each quantile threshold
     for thresh_val in thresholds:
+        gng = nodes.new("GeometryNodeGetNamedGrid")
+        gng.name = grid_name
+        links.new(vol_info.outputs["Geometry"], gng.inputs["Volume"])
         v2m = nodes.new("GeometryNodeVolumeToMesh")
-        if hasattr(v2m, "grid_name"):
-            v2m.grid_name = grid_name
-        elif "Grid Name" in v2m.inputs:
-            v2m.inputs["Grid Name"].default_value = grid_name
-
         v2m.inputs["Threshold"].default_value = float(thresh_val)
         v2m.inputs["Adaptivity"].default_value = 0.0  # no adaptivity for clean cuts
-        links.new(vol_info.outputs["Geometry"], v2m.inputs["Volume"])
+        links.new(gng.outputs["Volume"], v2m.inputs["Volume"])
 
         # Store threshold as named attribute for shader consumption
         store_attr = nodes.new("GeometryNodeStoreNamedAttribute")
@@ -793,22 +791,17 @@ def _build_iso_gn_tree(vol_obj, node_group_name=None):
 
     v2m = nodes.new("GeometryNodeVolumeToMesh")
     # Blender 5.x: Grid socket input; 4.x: Volume + grid_name.
-    if "Grid" in v2m.inputs:
-        try:
-            get_grid = nodes.new("GeometryNodeGetNamedGrid")
-            if "Geometry" in get_grid.inputs:
-                links.new(vol_info.outputs["Geometry"], get_grid.inputs["Geometry"])
-            for n in ("Name", "Grid Name"):
-                if n in get_grid.inputs:
-                    get_grid.inputs[n].default_value = "density"
-                    break
-            links.new(get_grid.outputs["Grid"], v2m.inputs["Grid"])
-        except RuntimeError:
-            # Fall back to Volume → VolumeToMesh via grid_name property
-            links.new(vol_info.outputs["Geometry"], v2m.inputs["Volume"])
-            if hasattr(v2m, "grid_name"):
-                v2m.grid_name = "density"
-    else:
+    try:
+        get_grid = nodes.new("GeometryNodeGetNamedGrid")
+        if "Geometry" in get_grid.inputs:
+            links.new(vol_info.outputs["Geometry"], get_grid.inputs["Geometry"])
+        for n in ("Name", "Grid Name"):
+            if n in get_grid.inputs:
+                get_grid.inputs[n].default_value = "density"
+                break
+        links.new(get_grid.outputs["Volume"], v2m.inputs["Volume"])
+    except RuntimeError:
+        # Fall back to Volume → VolumeToMesh via grid_name property
         links.new(vol_info.outputs["Geometry"], v2m.inputs["Volume"])
         if hasattr(v2m, "grid_name"):
             v2m.grid_name = "density"

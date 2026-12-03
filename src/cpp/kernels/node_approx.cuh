@@ -16,9 +16,9 @@ should_node_be_approximated(const Vec3 &query, const AABB &aabb,
   Vec3 com = aabb.center_of_mass;
   float dist_query_to_com2 = (query - com).length2();
   float threshold_r2 = R * R * beta_2;
-    const float Re = R + two_eps;
-    const float threshhold_e2 = Re * Re;
-    return dist_query_to_com2 > fmaxf(threshold_r2, threshhold_e2);
+  const float Re = R + two_eps;
+  const float threshhold_e2 = Re * Re;
+  return dist_query_to_com2 > fmaxf(threshold_r2, threshhold_e2);
 }
 
 __device__ __forceinline__ auto
@@ -359,6 +359,7 @@ __device__ __forceinline__ auto compute_node_approximation(
   return result;
 }
 
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 800)
 // General quadric form in bf16, using pre-packed monomials.
 //   q(M) = m0 * P.a + m1 * P.b + m2 * Q.a + m3 * Q.b + m4 * S.a + m5 * S.b
 // where P = (r_a^2, r_a r_b), Q = (r_a r_c, r_b^2), S = (r_b r_c, r_c^2)
@@ -373,6 +374,7 @@ quadric_bf16(__nv_bfloat16 m0, __nv_bfloat16 m1, __nv_bfloat16 m2,
   acc = __hfma2(__halves2bfloat162(m4, m5), S, acc);
   return __hadd(__low2bfloat16(acc), __high2bfloat16(acc));
 }
+#endif
 
 // =============================================================================
 // Second-order (M2) contribution to the query gradient of one node.
@@ -889,12 +891,13 @@ __device__ __forceinline__ auto compute_node_gradient_approximation(
 
   // Keep this loop to reuse working registers across directions
   for (int k = 0; k < 6; ++k) {
-    const float weight = u_weights[k]; // TODO local memory
-    if (weight == 0.F)
+    const float weight = u_weights[k]; // NOTE: local memory
+    if (weight == 0.F) {
       continue;
+    }
 
-    const Vec3 u = u_dirs[k]; // TODO leads to local memory access - use switch
-                              // case or something like that
+    const Vec3 u =
+        u_dirs[k]; // NOTE: leads to local memory access - alternative is slower
     const float u_norm2 = u.dot(u);
 
     float d_du[3];

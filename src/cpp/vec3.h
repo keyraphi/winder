@@ -435,12 +435,12 @@ struct Vec3 {
   __host__ __device__ __forceinline__ auto tensor_square() const -> SymMat3x3 {
     // Outer product with itself
     SymMat3x3 m;
-    m.data[0] = x*x;
-    m.data[1] = x*y;
-    m.data[2] = x*z;
-    m.data[3] = y*y;
-    m.data[4] = y*z;
-    m.data[5] = z*z;
+    m.data[0] = x * x;
+    m.data[1] = x * y;
+    m.data[2] = x * z;
+    m.data[3] = y * y;
+    m.data[4] = y * z;
+    m.data[5] = z * z;
     return m;
   }
   __host__ __device__ __forceinline__ friend auto operator*(const Mat3x3 &lhs,
@@ -452,9 +452,8 @@ struct Vec3 {
     result.z = lhs.data[6] * v.x + lhs.data[7] * v.y + lhs.data[8] * v.z;
     return result;
   }
-  __host__ __device__ __forceinline__ friend auto operator*(const SymMat3x3 &lhs,
-                                                            const Vec3 &v)
-      -> Vec3 {
+  __host__ __device__ __forceinline__ friend auto
+  operator*(const SymMat3x3 &lhs, const Vec3 &v) -> Vec3 {
     Vec3 result;
     result.x = lhs.data[0] * v.x + lhs.data[1] * v.y + lhs.data[2] * v.z;
     result.y = lhs.data[1] * v.x + lhs.data[3] * v.y + lhs.data[4] * v.z;
@@ -475,11 +474,9 @@ struct Vec3 {
 
   [[nodiscard]] auto dump() const -> std::string {
     // Returns a compact, single-line representation safe for HTML labels
-    return std::format("({:.2f}, {:.2f}, {:.2f})",
-                       x, y, z);
+    return std::format("({:.2f}, {:.2f}, {:.2f})", x, y, z);
   }
 };
-
 
 __host__ __device__ __forceinline__ auto Vec3_f16::operator=(const Vec3 &v)
     -> Vec3_f16 {
@@ -587,7 +584,8 @@ Mat3x3_bf16::quadric_form(const Vec3_bf16 &v) const -> __nv_bfloat16 {
   // Inner product v^T * (M*v) = v_x*(Mv)_0 + v_y*(Mv)_1 + v_z*(Mv)_2
   __nv_bfloat162 v_01 = __halves2bfloat162(v.x, v.y);
   __nv_bfloat162 prod_01 = __hmul2(v_01, Mv_01);
-  __nv_bfloat16 sum_01 = __hadd(__low2bfloat16(prod_01), __high2bfloat16(prod_01));
+  __nv_bfloat16 sum_01 =
+      __hadd(__low2bfloat16(prod_01), __high2bfloat16(prod_01));
 
   return __hfma(v.z, Mv_2, sum_01);
 #else
@@ -658,4 +656,17 @@ Mat3x3_f16::operator*(const Vec3_f16 &v) const -> Vec3_f16 {
   res.z = data[6] * v.x + data[7] * v.y + data[8] * v.z;
 #endif
   return res;
+}
+
+// x x^T
+__host__ __device__ __forceinline__ auto SymMat3x3::outer(const Vec3 &x)
+    -> SymMat3x3 {
+  return {x.x * x.x, x.x * x.y, x.x * x.z, x.y * x.y, x.y * x.z, x.z * x.z};
+}
+// x y^T + y x^T
+__host__ __device__ __forceinline__ auto SymMat3x3::sym_outer(const Vec3 &x,
+                                                              const Vec3 &y)
+    -> SymMat3x3 {
+  return {2.F * x.x * y.x, x.x * y.y + x.y * y.x, x.x * y.z + x.z * y.x,
+          2.F * x.y * y.y, x.y * y.z + x.z * y.y, 2.F * x.z * y.z};
 }

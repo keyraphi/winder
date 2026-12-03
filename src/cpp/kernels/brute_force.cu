@@ -2120,6 +2120,9 @@ void compute_brute_force_query_gradients_with_payload_triangle(
   CUDA_CHECK(cudaGetLastError());
 }
 
+
+
+
 // ===========================================================================
 // Vertex-gradient accumulation
 // ===========================================================================
@@ -2166,3 +2169,5 @@ void accumulate_vertice_gradients(const float *triangle_results,
                                         compute_stream>>>(
       triangle_results, triangle_indices, triangle_vertex_count, vertice_grads);
 }
+
+

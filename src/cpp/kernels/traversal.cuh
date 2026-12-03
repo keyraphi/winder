@@ -221,6 +221,63 @@ void compute_payload_triangle_gradients(
     const ComputePayloadGradientsTriangleParams<D> &params, int device_id,
     const cudaStream_t &stream, bool use_kahan);
 
+// ===========================================================================
+// Gradient w.r.t. the payload:  dL/dv_i^d = sum_j w_i(q_j) g_j^d
+// ===========================================================================
+template <uint32_t D> struct ComputeGradWRTPayloadPointNormalParams {
+  const Vec3 *points;
+  const Vec3 *normals;
+  const uint32_t *sort_indirections;
+  const BVH8Node *bvh8_nodes;
+  const LeafPointers *bvh8_leaf_pointers;
+  const BackwardPayloadTaylorCoefficients<D> *leaf_coefficients;
+  const BackwardPayloadTaylorCoefficients<D> *node_coefficients;
+  const AABB *leaf_aabbs;
+  const SoAView<Vec3> sorted_queries;
+  const float *sorted_grad_outputs; // (M, D) bucket-strided, sorted
+  uint32_t query_count;
+  uint32_t geometry_count;
+  uint32_t payload_dim_user;
+  float *payload_gradients; // (N, payload_dim_user), original geometry order
+  uint32_t *global_device_counter;
+  float beta;
+  float epsilon;
+  float scene_scale;
+  SceneNormalization norm;
+};
+
+template <uint32_t D> struct ComputeGradWRTPayloadTriangleParams {
+  const Triangle *triangles;
+  const uint32_t *sort_indirections;
+  const BVH8Node *bvh8_nodes;
+  const LeafPointers *bvh8_leaf_pointers;
+  const BackwardPayloadTaylorCoefficients<D> *leaf_coefficients;
+  const BackwardPayloadTaylorCoefficients<D> *node_coefficients;
+  const AABB *leaf_aabbs;
+  const SoAView<Vec3> sorted_queries;
+  const float *sorted_grad_outputs; // (M, D) bucket-strided, sorted
+  uint32_t query_count;
+  uint32_t geometry_count;
+  uint32_t payload_dim_user;
+  float *payload_gradients; // (N, payload_dim_user), original geometry order
+  uint32_t *global_device_counter;
+  float beta;
+  float epsilon;
+  float scene_scale;
+  SceneNormalization norm;
+};
+
+
+template <uint32_t D>
+void compute_gradient_wrt_payload_point_normal(
+    const ComputeGradWRTPayloadPointNormalParams<D> &params, int device_id,
+    const cudaStream_t &stream, bool use_kahan);
+ 
+template <uint32_t D>
+void compute_gradient_wrt_payload_triangle(
+    const ComputeGradWRTPayloadTriangleParams<D> &params, int device_id,
+    const cudaStream_t &stream, bool use_kahan);
+
 extern template void compute_winding_numbers<PointNormal>(
     const ComputeWindingNumbersParams<PointNormal> &params, int device_id,
     const cudaStream_t &stream);

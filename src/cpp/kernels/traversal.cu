@@ -11,6 +11,7 @@
 #include "traversal.cuh"
 #include "vec3.h"
 #include "winding_numbers_backend.h"
+#include <algorithm>
 #include <cooperative_groups.h>
 #include <cooperative_groups/scan.h>
 #include <cstddef>
@@ -2002,7 +2003,7 @@ __global__ void __launch_bounds__(128) traverse_payload_query_gradient_kernel(
             Vec3 tilde_0 = Vec3::zero();
             Mat3x3 tilde_1 = Mat3x3::zero();
             Tensor3_compressed tilde_2 = Tensor3_compressed::zero();
-// #pragma unroll
+            // #pragma unroll
             for (uint32_t c = 0; c < COMPONENTS_PER_THREAD; ++c) {
               if (c >= my_d_count) {
                 break;
@@ -3351,3 +3352,637 @@ template void compute_payload_triangle_gradients<64>(
 template void compute_payload_triangle_gradients<128>(
     const ComputePayloadGradientsTriangleParams<128> &, int,
     const cudaStream_t &, bool);
+
+// ===========================================================================
+// Gradient w.r.t. the payload:   dL/dv_i^d = sum_j w_i(q_j) * g_j^d
+//
+// Generic over Geometry (PointNormal | Triangle). Node approximation is a
+// second-order Taylor expansion of w_i(q) around the query-node center of mass
+// c, contracted with the precomputed node moments of g_j^d:
+//
+//   sum_j w_i(q_j) g_j^d ~= w_i(c) * M0^d + grad w_i(c) . M1^d
+//                           + 1/2 Hess w_i(c) : M2^d
+//
+// with  M0 = sum g, M1 = sum g (q-c), M2 = sum g (q-c)(q-c)^T.
+// ===========================================================================
+
+// Payload channels accumulated per traversal pass (MaxAcc).
+// Every pass redoes the traversal and w_i / grad w_i / Hess w_i, so a larger
+// MaxAcc means fewer passes (D / MaxAcc) but more accumulator registers
+// (2 * MaxAcc with Kahan, MaxAcc without). Override per build for profiling:
+//   -DWINDER_PGRAD_MAXACC_TRIANGLE=32 ...
+
+#ifndef WINDER_PGRAD_MAXACC_POINT_NORMAL
+#define WINDER_PGRAD_MAXACC_POINT_NORMAL 16
+#endif
+#ifndef WINDER_PGRAD_MAXACC_POINT_NORMAL_KAHAN
+#define WINDER_PGRAD_MAXACC_POINT_NORMAL_KAHAN 16
+#endif
+#ifndef WINDER_PGRAD_MAXACC_TRIANGLE
+#define WINDER_PGRAD_MAXACC_TRIANGLE 32
+#endif
+#ifndef WINDER_PGRAD_MAXACC_TRIANGLE_KAHAN
+#define WINDER_PGRAD_MAXACC_TRIANGLE_KAHAN 16
+#endif
+
+// ---------------------------------------------------------------------------
+// Build-time diagnostic: print the resolved MaxAcc cap for each kernel variant
+// so you can confirm in the build log that -DWINDER_PGRAD_MAXACC_* actually
+// reached this code.
+// //
+// ---------------------------------------------------------------------------
+#define WINDER_STRINGIFY_IMPL(x) #x
+#define WINDER_STRINGIFY(x) WINDER_STRINGIFY_IMPL(x)
+
+#define WINDER_DO_PRAGMA(x) _Pragma(#x)
+#define WINDER_PRAGMA_MESSAGE(msg) WINDER_DO_PRAGMA(message(msg))
+
+WINDER_PRAGMA_MESSAGE(
+    "WINDER_PGRAD_MAXACC_POINT_NORMAL        = " WINDER_STRINGIFY(
+        WINDER_PGRAD_MAXACC_POINT_NORMAL))
+WINDER_PRAGMA_MESSAGE(
+    "WINDER_PGRAD_MAXACC_POINT_NORMAL_KAHAN  = " WINDER_STRINGIFY(
+        WINDER_PGRAD_MAXACC_POINT_NORMAL_KAHAN))
+WINDER_PRAGMA_MESSAGE(
+    "WINDER_PGRAD_MAXACC_TRIANGLE            = " WINDER_STRINGIFY(
+        WINDER_PGRAD_MAXACC_TRIANGLE))
+WINDER_PRAGMA_MESSAGE(
+    "WINDER_PGRAD_MAXACC_TRIANGLE_KAHAN      = " WINDER_STRINGIFY(
+        WINDER_PGRAD_MAXACC_TRIANGLE_KAHAN))
+
+template <typename Geometry, uint32_t D, bool UseKahan>
+constexpr auto payload_grad_max_acc() -> uint32_t {
+  constexpr uint32_t cap =
+      std::is_same_v<Geometry, Triangle>
+          ? (UseKahan ? WINDER_PGRAD_MAXACC_TRIANGLE_KAHAN
+                      : WINDER_PGRAD_MAXACC_TRIANGLE)
+          : (UseKahan ? WINDER_PGRAD_MAXACC_POINT_NORMAL_KAHAN
+                      : WINDER_PGRAD_MAXACC_POINT_NORMAL);
+  return D < cap ? D : cap;
+}
+
+// Raw (un-normalized) geometry inputs + loader, one specialization per type.
+template <typename Geometry> struct RawGeometryInput;
+
+template <> struct RawGeometryInput<PointNormal> {
+  const Vec3 *points;
+  const Vec3 *normals;
+  __device__ __forceinline__ auto
+  load_normalized(const uint32_t idx, const SceneNormalization &norm) const
+      -> PointNormal {
+    return norm.to_normalized(PointNormal{.p = points[idx], .n = normals[idx]});
+  }
+};
+
+template <> struct RawGeometryInput<Triangle> {
+  const Triangle *triangles;
+  __device__ __forceinline__ auto
+  load_normalized(const uint32_t idx, const SceneNormalization &norm) const
+      -> Triangle {
+    return norm.to_normalized(triangles[idx]);
+  }
+};
+
+template <IsGeometry Geometry, uint32_t D> struct GradWRTPayloadKernelParams {
+  RawGeometryInput<Geometry> geometry_input;
+  const uint32_t *sort_indirections;
+  const BVH8Node *bvh8_nodes;
+  const LeafPointers *bvh8_leaf_pointers;
+  const BackwardPayloadTaylorCoefficients<D> *leaf_coefficients;
+  const BackwardPayloadTaylorCoefficients<D> *node_coefficients;
+  const AABB *leaf_aabbs;
+  SoAView<Vec3> sorted_queries;
+  const float *sorted_grad_outputs; // (M, D) bucket-strided, sorted
+  float *payload_gradients;         // (N, payload_dim_user), original order
+  uint32_t *global_device_counter;
+  uint32_t query_count;
+  uint32_t geometry_count;
+  uint32_t payload_dim_user;
+  float beta;
+  typename Geometry::Context reg_context;
+  SceneNormalization norm;
+};
+
+// Shared-memory slice of the node coefficients for the MaxAcc channels of the
+// current pass (640 B/warp for MaxAcc = 16, instead of 40*D B for the full
+// struct). Per channel: 1 + 3 + 6 floats.
+template <uint32_t MaxAcc> struct PayloadCoeffSlice {
+  float zero[MaxAcc];
+  Vec3 first[MaxAcc];
+  SymMat3x3 second[MaxAcc];
+};
+
+// Cooperative (one warp) copy of channels [base_d, base_d + d_count) from the
+// global coefficient struct. The three member arrays are contiguous in global
+// memory, so each copy is a plain coalesced float range.
+template <uint32_t D, uint32_t MaxAcc>
+__device__ __forceinline__ void
+load_payload_coeff_slice(PayloadCoeffSlice<MaxAcc> *dst,
+                         const BackwardPayloadTaylorCoefficients<D> *src,
+                         const uint32_t base_d, const uint32_t d_count,
+                         const uint32_t lane_id) {
+  using Coeffs = BackwardPayloadTaylorCoefficients<D>;
+  static_assert(sizeof(Vec3) == 3 * sizeof(float), "Vec3 must be 3 floats");
+  static_assert(sizeof(SymMat3x3) == 6 * sizeof(float),
+                "SymMat3x3 must be 6 floats");
+  static_assert(sizeof(Coeffs::zero_order) == D * sizeof(float),
+                "zero_order must be a contiguous float[D]");
+  static_assert(sizeof(Coeffs::first_order) == D * 3 * sizeof(float),
+                "first_order must be a contiguous Vec3[D]");
+  static_assert(sizeof(Coeffs::second_order) == D * 6 * sizeof(float),
+                "second_order must be a contiguous SymMat3x3[D]");
+
+  const float *zero =
+      reinterpret_cast<const float *>(&src->zero_order[0]) + base_d;
+  const float *first =
+      reinterpret_cast<const float *>(&src->first_order[0]) + 3 * base_d;
+  const float *second =
+      reinterpret_cast<const float *>(&src->second_order[0]) + 6 * base_d;
+  float *dest_zero = dst->zero;
+  auto *dest_first = reinterpret_cast<float *>(dst->first);
+  auto *dest_second = reinterpret_cast<float *>(dst->second);
+
+  for (uint32_t i = lane_id; i < d_count; i += 32) {
+    dest_zero[i] = zero[i];
+  }
+  for (uint32_t i = lane_id; i < 3 * d_count; i += 32) {
+    dest_first[i] = first[i];
+  }
+  for (uint32_t i = lane_id; i < 6 * d_count; i += 32) {
+    dest_second[i] = second[i];
+  }
+}
+
+// Second-order Taylor contribution of one query node to the d_count channels
+// held in `coeffs`:
+//   w(c) * M0 + grad w(c) . M1 + 1/2 Hess w(c) : M2
+// w, grad and Hess depend only on (geometry, node), so they are computed once.
+// The 1/2 and the doubling of the off-diagonals are folded into the Hessian so
+// that each channel costs exactly 10 FMAs.
+template <IsGeometry Geometry, uint32_t MaxAcc, bool UseKahan>
+__device__ __forceinline__ void
+payload_grad_taylor_accumulate(const Geometry &geom, const Vec3 &com,
+                               const PayloadCoeffSlice<MaxAcc> &coeffs,
+                               const uint32_t d_count,
+                               const typename Geometry::Context &ctx,
+                               float (&acc)[MaxAcc], float (&comp)[MaxAcc]) {
+  const float w_at_c = geom.contributionToQuery(com, ctx);
+  const Vec3 grad_w_at_c = geom.queryGradContribution(com, 1.F, ctx);
+  const SymMat3x3 hess = geom.queryHessianContribution(com, 1.F, ctx);
+  // 1/2 Hess : S  ==  h0/2 s0 + h1 s1 + h2 s2 + h3/2 s3 + h4 s4 + h5/2 s5
+  const float h0 = 0.5F * hess.data[0];
+  const float h1 = hess.data[1];
+  const float h2 = hess.data[2];
+  const float h3 = 0.5F * hess.data[3];
+  const float h4 = hess.data[4];
+  const float h5 = 0.5F * hess.data[5];
+
+#pragma unroll
+  for (uint32_t d = 0; d < MaxAcc; ++d) {
+    if (d >= d_count) {
+      break;
+    }
+    const Vec3 first = coeffs.first[d];
+    const SymMat3x3 second = coeffs.second[d];
+    float contribution = w_at_c * coeffs.zero[d];
+    contribution = __fmaf_rn(grad_w_at_c.x, first.x, contribution);
+    contribution = __fmaf_rn(grad_w_at_c.y, first.y, contribution);
+    contribution = __fmaf_rn(grad_w_at_c.z, first.z, contribution);
+    contribution = __fmaf_rn(h0, second.data[0], contribution);
+    contribution = __fmaf_rn(h1, second.data[1], contribution);
+    contribution = __fmaf_rn(h2, second.data[2], contribution);
+    contribution = __fmaf_rn(h3, second.data[3], contribution);
+    contribution = __fmaf_rn(h4, second.data[4], contribution);
+    contribution = __fmaf_rn(h5, second.data[5], contribution);
+    payload_accum_scalar<UseKahan>(acc[d], comp[d], contribution);
+  }
+}
+
+// ===========================================================================
+// Single-leaf kernel
+// One thread per geometry element, loops over all queries.
+// ===========================================================================
+template <IsGeometry Geometry, uint32_t D, uint32_t MaxAcc, bool UseKahan>
+__global__ void compute_gradient_wrt_payload_single_leaf_kernel(
+    __grid_constant__ const GradWRTPayloadKernelParams<Geometry, D> params) {
+
+  const uint32_t my_geometry_idx = blockIdx.x * blockDim.x + threadIdx.x;
+
+  __shared__ Vec3 shared_queries[32];
+  __shared__ float shared_grad_outputs[32][D];
+
+  if (threadIdx.x < params.query_count) {
+    shared_queries[threadIdx.x] =
+        Vec3::load(params.sorted_queries, threadIdx.x, params.query_count);
+    const float *g =
+        params.sorted_grad_outputs + static_cast<size_t>(threadIdx.x) * D;
+    for (uint32_t c = 0; c < params.payload_dim_user; ++c) {
+      shared_grad_outputs[threadIdx.x][c] = g[c];
+    }
+  }
+  __syncthreads();
+
+  if (my_geometry_idx >= params.geometry_count) {
+    return;
+  }
+
+  const uint32_t original_idx = params.sort_indirections[my_geometry_idx];
+  const Geometry my_geom =
+      params.geometry_input.load_normalized(original_idx, params.norm);
+
+  const uint32_t d_total = params.payload_dim_user;
+  for (uint32_t base_d = 0; base_d < d_total; base_d += MaxAcc) {
+    const uint32_t d_count = min(MaxAcc, d_total - base_d);
+
+    float acc[MaxAcc];
+    float comp[MaxAcc];
+#pragma unroll
+    for (uint32_t d = 0; d < MaxAcc; ++d) {
+      acc[d] = 0.F;
+      comp[d] = 0.F;
+    }
+
+    for (uint32_t i = 0; i < params.query_count; ++i) {
+      const float w_i =
+          my_geom.contributionToQuery(shared_queries[i], params.reg_context);
+#pragma unroll
+      for (uint32_t d = 0; d < MaxAcc; ++d) {
+        if (d >= d_count) {
+          break;
+        }
+        payload_accum_fma<UseKahan>(acc[d], comp[d], w_i,
+                                    shared_grad_outputs[i][base_d + d]);
+      }
+    }
+
+    float *out = params.payload_gradients +
+                 static_cast<size_t>(original_idx) * d_total + base_d;
+#pragma unroll
+    for (uint32_t d = 0; d < MaxAcc; ++d) {
+      if (d >= d_count) {
+        break;
+      }
+      out[d] = acc[d];
+    }
+  }
+}
+
+// ===========================================================================
+// Main kernel -- warp-based BVH traversal over the query tree (query_count >
+// 32)
+// ===========================================================================
+template <IsGeometry Geometry, uint32_t D, uint32_t MaxAcc, bool UseKahan>
+__global__ void __launch_bounds__(128) compute_gradient_wrt_payload_kernel(
+    __grid_constant__ const GradWRTPayloadKernelParams<Geometry, D> params) {
+
+  const uint32_t warp_id = threadIdx.x / 32;
+  const uint32_t lane_id = threadIdx.x % 32;
+
+  __shared__ uint32_t shared_stack[4][64];
+  __shared__ BVH8Node current_node_cache[4];
+  __shared__ PayloadCoeffSlice<MaxAcc> coeff_slice_cache[4];
+  __shared__ LeafPointers shared_leaf_ptrs[4];
+  __shared__ Geometry shared_warp_geometry[4][32];
+
+  uint32_t warp_tile_base;
+
+  while (true) {
+    if (lane_id == 0) {
+      warp_tile_base = atomicAdd(params.global_device_counter, 32);
+    }
+    warp_tile_base = __shfl_sync(0xFFFFFFFF, warp_tile_base, 0);
+    if (warp_tile_base >= params.geometry_count) {
+      break;
+    }
+
+    // ---- Load geometry once per tile (unchanged across chunks). ----
+    const uint32_t my_geometry_idx = warp_tile_base + lane_id;
+    const bool my_active = my_geometry_idx < params.geometry_count;
+    uint32_t original_geometry_idx = 0xFFFFFFFF;
+
+    if (!my_active) {
+      shared_warp_geometry[warp_id][lane_id] = Geometry{};
+    } else {
+      original_geometry_idx = params.sort_indirections[my_geometry_idx];
+      shared_warp_geometry[warp_id][lane_id] =
+          params.geometry_input.load_normalized(original_geometry_idx,
+                                                params.norm);
+    }
+    __syncwarp();
+
+    const uint32_t d_total = params.payload_dim_user; // <= D at runtime
+    for (uint32_t base_d = 0; base_d < d_total; base_d += MaxAcc) {
+      const uint32_t d_count = min(MaxAcc, d_total - base_d);
+
+      float acc[MaxAcc];
+      float comp[MaxAcc];
+#pragma unroll
+      for (uint32_t d = 0; d < MaxAcc; ++d) {
+        acc[d] = 0.F;
+        comp[d] = 0.F;
+      }
+
+      // Traversal state, reset per chunk.
+      int my_required_stack_depth = std::numeric_limits<int>::max();
+      if (!my_active) {
+        my_required_stack_depth = -1;
+      }
+
+      int stack_ptr = 0;
+      if (lane_id == 0) {
+        shared_stack[warp_id][stack_ptr] = 0;
+      }
+      stack_ptr++;
+
+      while (true) {
+        uint32_t stack_not_empty_mask =
+            __ballot_sync(0xFFFFFFFF, stack_ptr > 0);
+        if (stack_not_empty_mask == 0) {
+          break;
+        }
+
+        uint32_t current_node_idx;
+        --stack_ptr;
+        if (lane_id == 0) {
+          current_node_idx = shared_stack[warp_id][stack_ptr];
+        }
+        current_node_idx = __shfl_sync(0xFFFFFFFF, current_node_idx, 0);
+        load_shared_cooperative<BVH8Node>(&current_node_cache[warp_id],
+                                          params.bvh8_nodes + current_node_idx,
+                                          lane_id);
+        __syncwarp();
+
+        const BVH8Node &current_node = current_node_cache[warp_id];
+
+        bool is_active = stack_ptr < my_required_stack_depth;
+        if (is_active) {
+          my_required_stack_depth = std::numeric_limits<int>::max();
+        }
+
+        bool need_taylor_coefficients =
+            is_active &&
+            should_node_be_approximated(shared_warp_geometry[warp_id][lane_id],
+                                        current_node.getAABB(), params.beta,
+                                        params.reg_context);
+
+        uint32_t load_taylor_coefficients_mask =
+            __ballot_sync(0xFFFFFFFF, need_taylor_coefficients);
+        if (load_taylor_coefficients_mask > 0) {
+          __syncwarp(); // earlier readers of the slice cache are done
+          load_payload_coeff_slice<D, MaxAcc>(&coeff_slice_cache[warp_id],
+                                              params.node_coefficients +
+                                                  current_node_idx,
+                                              base_d, d_count, lane_id);
+          __syncwarp();
+        }
+
+        if (need_taylor_coefficients) {
+          payload_grad_taylor_accumulate<Geometry, MaxAcc, UseKahan>(
+              shared_warp_geometry[warp_id][lane_id],
+              current_node.getAABB().center_of_mass, coeff_slice_cache[warp_id],
+              d_count, params.reg_context, acc, comp);
+          my_required_stack_depth = stack_ptr;
+        }
+
+        bool is_still_active = my_required_stack_depth > stack_ptr;
+        uint32_t interest_mask = __ballot_sync(0xFFFFFFFF, is_still_active);
+        if (interest_mask == 0) {
+          continue;
+        }
+
+        bool is_leaf =
+            lane_id < 8 ? current_node.getChildMeta(lane_id) == ChildType::LEAF
+                        : false;
+        uint32_t leaf_mask = __ballot_sync(0xFFFFFFFF, is_leaf);
+        if (leaf_mask > 0) {
+          load_shared_cooperative(&shared_leaf_ptrs[warp_id],
+                                  &params.bvh8_leaf_pointers[current_node_idx],
+                                  lane_id);
+          __syncwarp();
+        }
+
+        uint32_t added_inner_node_counter = 0;
+        for (uint32_t child_idx = 0; child_idx < 8; ++child_idx) {
+          ChildType child_type = current_node.getChildMeta(child_idx);
+          if (child_type == ChildType::EMPTY) {
+            continue;
+          }
+
+          if (child_type == ChildType::LEAF) {
+            const uint32_t leaf_idx =
+                shared_leaf_ptrs[warp_id].indices[child_idx];
+            const AABB child_aabb = params.leaf_aabbs[leaf_idx];
+
+            bool need_leaf_coeffs =
+                is_still_active &&
+                should_node_be_approximated(
+                    shared_warp_geometry[warp_id][lane_id], child_aabb,
+                    params.beta, params.reg_context);
+            uint32_t needs_mask = __ballot_sync(0xFFFFFFFF, need_leaf_coeffs);
+            if (needs_mask > 0) {
+              __syncwarp(); // earlier readers of the slice cache are done
+              load_payload_coeff_slice<D, MaxAcc>(&coeff_slice_cache[warp_id],
+                                                  params.leaf_coefficients +
+                                                      leaf_idx,
+                                                  base_d, d_count, lane_id);
+              __syncwarp();
+            }
+
+            bool is_detail_eval_needed = is_still_active;
+
+            if (need_leaf_coeffs) {
+              payload_grad_taylor_accumulate<Geometry, MaxAcc, UseKahan>(
+                  shared_warp_geometry[warp_id][lane_id],
+                  child_aabb.center_of_mass, coeff_slice_cache[warp_id],
+                  d_count, params.reg_context, acc, comp);
+              is_detail_eval_needed = false;
+            }
+
+            if (is_detail_eval_needed) {
+              const Geometry my_geom = shared_warp_geometry[warp_id][lane_id];
+
+              for (uint32_t query_counter = 0; query_counter < LEAF_SIZE;
+                   ++query_counter) {
+                const uint32_t query_idx = query_counter + leaf_idx * LEAF_SIZE;
+                if (query_idx >= params.query_count) {
+                  break;
+                }
+                const Vec3 query = Vec3::load(params.sorted_queries, query_idx,
+                                              params.query_count);
+                const float w_i =
+                    my_geom.contributionToQuery(query, params.reg_context);
+                const float *g_j = params.sorted_grad_outputs +
+                                   static_cast<size_t>(query_idx) * D + base_d;
+
+#pragma unroll
+                for (uint32_t d = 0; d < MaxAcc; ++d) {
+                  if (d >= d_count) {
+                    break;
+                  }
+                  payload_accum_fma<UseKahan>(acc[d], comp[d], w_i, g_j[d]);
+                }
+              }
+            }
+          } else {
+            const uint32_t child_node_idx =
+                current_node.child_base + added_inner_node_counter;
+            added_inner_node_counter++;
+            if (lane_id == 0) {
+              shared_stack[warp_id][stack_ptr] = child_node_idx;
+            }
+            stack_ptr++;
+          }
+        }
+      }
+
+      // ---- Write this chunk's slice. ----
+      if (my_required_stack_depth >= 0) {
+        float *out = params.payload_gradients +
+                     static_cast<size_t>(original_geometry_idx) * d_total +
+                     base_d;
+#pragma unroll
+        for (uint32_t d = 0; d < MaxAcc; ++d) {
+          if (d >= d_count) {
+            break;
+          }
+          out[d] = acc[d];
+        }
+      }
+      __syncwarp();
+    }
+  }
+}
+
+// ===========================================================================
+// Launchers
+// ===========================================================================
+template <IsGeometry Geometry, uint32_t D, bool UseKahan>
+void launch_gradient_wrt_payload(
+    const GradWRTPayloadKernelParams<Geometry, D> &kernel_params, int device_id,
+    const cudaStream_t &stream) {
+  constexpr uint32_t MaxAcc = payload_grad_max_acc<Geometry, D, UseKahan>();
+
+  if (kernel_params.query_count <= 32) {
+    constexpr uint32_t threads = 256;
+    const uint32_t blocks =
+        (kernel_params.geometry_count + threads - 1) / threads;
+    compute_gradient_wrt_payload_single_leaf_kernel<Geometry, D, MaxAcc,
+                                                    UseKahan>
+        <<<blocks, threads, 0, stream>>>(kernel_params);
+    CUDA_CHECK(cudaGetLastError());
+    return;
+  }
+
+  constexpr int threads = 128;
+  CUDA_CHECK(cudaMemsetAsync(kernel_params.global_device_counter, 0,
+                             sizeof(uint32_t), stream));
+
+  int blocks_per_sm = 0;
+  int sm_count = 0;
+  CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+      &blocks_per_sm,
+      compute_gradient_wrt_payload_kernel<Geometry, D, MaxAcc, UseKahan>,
+      threads, 0));
+  CUDA_CHECK(cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount,
+                                    device_id));
+  const int blocks = std::max(blocks_per_sm, 1) * sm_count;
+
+  compute_gradient_wrt_payload_kernel<Geometry, D, MaxAcc, UseKahan>
+      <<<blocks, threads, 0, stream>>>(kernel_params);
+  CUDA_CHECK(cudaGetLastError());
+}
+
+template <uint32_t D>
+void compute_gradient_wrt_payload_point_normal(
+    const ComputeGradWRTPayloadPointNormalParams<D> &params, int device_id,
+    const cudaStream_t &stream, bool use_kahan) {
+  if (params.geometry_count == 0) {
+    return;
+  }
+  const auto ctx = PointNormalContext::make(params.epsilon, params.scene_scale);
+
+  const GradWRTPayloadKernelParams<PointNormal, D> kernel_params{
+      .geometry_input = {.points = params.points, .normals = params.normals},
+      .sort_indirections = params.sort_indirections,
+      .bvh8_nodes = params.bvh8_nodes,
+      .bvh8_leaf_pointers = params.bvh8_leaf_pointers,
+      .leaf_coefficients = params.leaf_coefficients,
+      .node_coefficients = params.node_coefficients,
+      .leaf_aabbs = params.leaf_aabbs,
+      .sorted_queries = params.sorted_queries,
+      .sorted_grad_outputs = params.sorted_grad_outputs,
+      .payload_gradients = params.payload_gradients,
+      .global_device_counter = params.global_device_counter,
+      .query_count = params.query_count,
+      .geometry_count = params.geometry_count,
+      .payload_dim_user = params.payload_dim_user,
+      .beta = params.beta,
+      .reg_context = ctx,
+      .norm = params.norm,
+  };
+
+  if (use_kahan) {
+    launch_gradient_wrt_payload<PointNormal, D, true>(kernel_params, device_id,
+                                                      stream);
+  } else {
+    launch_gradient_wrt_payload<PointNormal, D, false>(kernel_params, device_id,
+                                                       stream);
+  }
+}
+
+template <uint32_t D>
+void compute_gradient_wrt_payload_triangle(
+    const ComputeGradWRTPayloadTriangleParams<D> &params, int device_id,
+    const cudaStream_t &stream, bool use_kahan) {
+  if (params.geometry_count == 0) {
+    return;
+  }
+  const auto ctx = Triangle::Context::make(params.epsilon, params.scene_scale);
+
+  const GradWRTPayloadKernelParams<Triangle, D> kernel_params{
+      .geometry_input = {.triangles = params.triangles},
+      .sort_indirections = params.sort_indirections,
+      .bvh8_nodes = params.bvh8_nodes,
+      .bvh8_leaf_pointers = params.bvh8_leaf_pointers,
+      .leaf_coefficients = params.leaf_coefficients,
+      .node_coefficients = params.node_coefficients,
+      .leaf_aabbs = params.leaf_aabbs,
+      .sorted_queries = params.sorted_queries,
+      .sorted_grad_outputs = params.sorted_grad_outputs,
+      .payload_gradients = params.payload_gradients,
+      .global_device_counter = params.global_device_counter,
+      .query_count = params.query_count,
+      .geometry_count = params.geometry_count,
+      .payload_dim_user = params.payload_dim_user,
+      .beta = params.beta,
+      .reg_context = ctx,
+      .norm = params.norm};
+
+  if (use_kahan) {
+    launch_gradient_wrt_payload<Triangle, D, true>(kernel_params, device_id,
+                                                   stream);
+  } else {
+    launch_gradient_wrt_payload<Triangle, D, false>(kernel_params, device_id,
+                                                    stream);
+  }
+}
+
+#define WINDER_INSTANTIATE_GRAD_WRT_PAYLOAD(DIM)                               \
+  template void compute_gradient_wrt_payload_point_normal<DIM>(                \
+      const ComputeGradWRTPayloadPointNormalParams<DIM> &, int,                \
+      const cudaStream_t &, bool);                                             \
+  template void compute_gradient_wrt_payload_triangle<DIM>(                    \
+      const ComputeGradWRTPayloadTriangleParams<DIM> &, int,                   \
+      const cudaStream_t &, bool);
+
+WINDER_INSTANTIATE_GRAD_WRT_PAYLOAD(1)
+WINDER_INSTANTIATE_GRAD_WRT_PAYLOAD(2)
+WINDER_INSTANTIATE_GRAD_WRT_PAYLOAD(3)
+WINDER_INSTANTIATE_GRAD_WRT_PAYLOAD(4)
+WINDER_INSTANTIATE_GRAD_WRT_PAYLOAD(8)
+WINDER_INSTANTIATE_GRAD_WRT_PAYLOAD(16)
+WINDER_INSTANTIATE_GRAD_WRT_PAYLOAD(32)
+WINDER_INSTANTIATE_GRAD_WRT_PAYLOAD(64)
+WINDER_INSTANTIATE_GRAD_WRT_PAYLOAD(128)
+
+#undef WINDER_INSTANTIATE_GRAD_WRT_PAYLOAD

@@ -10,6 +10,7 @@ from .operators import (
     _recompute_payload_geometry_gradients,   # NEW
     _recompute_streamlines,
     _recompute_query_gradients,
+    _refresh_iso,
 )
 
 # Per-object tracking (was a single global name before)

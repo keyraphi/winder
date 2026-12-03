@@ -2,10 +2,12 @@
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
 #include <cuda_runtime_api.h>
+#include <vector_types.h>
 
 struct Mat3x3;
 struct Vec3_f16;
 struct Vec3_bf16;
+struct Vec3;
 
 // symmetric 3x3 matrix for tailor coefficient computation
 struct SymMat3x3 {
@@ -47,6 +49,24 @@ struct SymMat3x3 {
   }
   __host__ __device__ __forceinline__ auto trace() const -> float {
     return data[0] + data[3] + data[5];
+  }
+
+  __host__ __device__ __forceinline__ static auto identity() -> SymMat3x3 {
+    return {1.F, 0.F, 0.F, 1.F, 0.F, 1.F};
+  }
+  // x x^T
+  __host__ __device__ __forceinline__ static auto outer(const Vec3 &x)
+      -> SymMat3x3;
+  // x y^T + y x^T
+  __host__ __device__ __forceinline__ static auto sym_outer(const Vec3 &x,
+                                                            const Vec3 &y)
+      -> SymMat3x3;
+  // A : B = sum_ij A_ij B_ij
+  __host__ __device__ __forceinline__ auto contraction(const SymMat3x3 &m) const
+      -> float {
+    return data[0] * m.data[0] + data[3] * m.data[3] + data[5] * m.data[5] +
+           2.F * (data[1] * m.data[1] + data[2] * m.data[2] +
+                  data[4] * m.data[4]);
   }
 };
 

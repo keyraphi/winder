@@ -590,10 +590,7 @@ def update_all_winding_fields(self, context):
             except NotImplementedError:
                 pass  # user has fast engine on — leave stale
             except Exception as e:
-                print(
-                    f"[Winder] Error updating payload geom quiver for "
-                    f"'{name}': {e}"
-                )
+                print(f"[Winder] Error updating payload geom quiver for '{name}': {e}")
 
     update_all_query_gradients(self, context)
     update_all_streamlines(self, context)
@@ -1144,7 +1141,7 @@ def _recompute_payload_geometry_gradients(context, obj) -> int:
                 epsilon=props.epsilon,
                 stream=stream,
                 use_fast_engine=use_fast_engine,
-                use_kahan=True
+                use_kahan=True,
             )
         )
 
@@ -1506,7 +1503,7 @@ class WM_OT_create_query_streamlines(bpy.types.Operator):
 # ===========================================================================
 # Payload Field (D=3 RGB) visualization
 # ===========================================================================
-def _write_rgb_payload_vdb(voxels, shape, min_b, max_b, filepath):
+def _write_rgb_payload_vdb(payload_voxels, density_voxels, shape, min_b, max_b, filepath):
     """Write an RGB payload volume to `filepath` as a VDB.
 
     voxels: (Nx, Ny, Nz, 3) float32 in [0,1]. Also writes a `density` grid
@@ -1523,8 +1520,8 @@ def _write_rgb_payload_vdb(voxels, shape, min_b, max_b, filepath):
         ]
     )
 
-    clamped = np.clip(voxels, 0.0, 1.0)
-    magnitude = np.linalg.norm(clamped, axis=-1)
+    clamped = np.clip(payload_voxels, 0.0, 1.0)
+    density_clamped = np.clip(density_voxels, 0.0, 1.0)
 
     grids = []
     for c, name in enumerate(("payload_r", "payload_g", "payload_b")):
@@ -1535,7 +1532,7 @@ def _write_rgb_payload_vdb(voxels, shape, min_b, max_b, filepath):
         grids.append(g)
 
     gd = openvdb.FloatGrid()
-    gd.copyFromArray(magnitude.astype(np.float64))
+    gd.copyFromArray(density_clamped.astype(np.float64))
     gd.name = "density"
     gd.transform = transform
     grids.append(gd)
@@ -1715,6 +1712,7 @@ def recompute_payload_field(context, obj):
         q_buf = CudaBuffer(queries.shape, dtype=np.float32)
         pl_buf = CudaBuffer((num_geom, 3), dtype=np.float32)
         out_buf = CudaBuffer((num_q, 3), dtype=np.float32)
+        w_out_buf = CudaBuffer((num_q,), dtype=np.float32)
 
         q_buf.copy_from_numpy_async(queries, stream=stream)
         pl_buf.copy_from_numpy_async(payload, stream=stream)
@@ -1739,18 +1737,30 @@ def recompute_payload_field(context, obj):
                 stream=stream,
                 use_fast_engine=use_fast_engine,
                 use_kahan=True,
+            ))
+        stream.keep_alive(
+                compute_winding_field(
+                geom_data,
+                q_buf,
+                w_out_buf,
+                epsilon=props.epsilon,
+                stream=stream,
+                use_fast_engine=use_fast_engine,
             )
         )
 
-        host_w = np.empty((num_q, 3), dtype=np.float32)
-        out_buf.copy_to_numpy_async(host_w, stream=stream)
+        host_p = np.empty((num_q, 3), dtype=np.float32)
+        out_buf.copy_to_numpy_async(host_p, stream=stream)
+        host_w = np.empty((num_q,), dtype=np.float32)
+        w_out_buf.copy_to_numpy_async(host_w, stream=stream)
 
-    voxels = host_w.reshape(shape + (3,))
+    voxels = host_p.reshape(shape + (3,))
+    voxels_w = host_w.reshape(shape)
     tmp_vdb = os.path.join(
         tempfile.gettempdir(),
         f"payload_{obj.name}_{uuid.uuid4().hex[:6]}.vdb",
     )
-    _write_rgb_payload_vdb(voxels, shape, min_b, max_b, tmp_vdb)
+    _write_rgb_payload_vdb(voxels, voxels_w, shape, min_b, max_b, tmp_vdb)
     _swap_vdb(vol_obj, tmp_vdb)
 
     vol_obj["winder_payload_source"] = obj.name
@@ -1814,11 +1824,25 @@ def recompute_payload_query_gradients(context, obj):
                 use_kahan=True,
             )
         )
+        stream.keep_alive(
+                compute_winding_field(
+                geom_data,
+                q_buf,
+                w_out_buf,
+                epsilon=props.epsilon,
+                stream=stream,
+                use_fast_engine=use_fast_engine,
+            )
+        )
 
-        host_grad = np.empty((num_q, 3), dtype=np.float32)
-        out_buf.copy_to_numpy_async(host_grad, stream=stream)
+        host_p = np.empty((num_q, 3), dtype=np.float32)
+        out_buf.copy_to_numpy_async(host_p, stream=stream)
+        host_w = np.empty((num_q,), dtype=np.float32)
+        w_out_buf.copy_to_numpy_async(host_w, stream=stream)
 
-    voxels = host_grad.reshape(shape + (3,))
+    voxels = host_p.reshape(shape + (3,))
+    voxels_w = host_w.reshape(shape)
+
     # Log1p scaling: raw query-gradient magnitudes span many orders of
     # magnitude (roughly 1e-8 to 1e+0 for typical scenes), so naive
     # per-channel normalization leaves almost every voxel visually
@@ -1835,7 +1859,7 @@ def recompute_payload_query_gradients(context, obj):
         tempfile.gettempdir(),
         f"payload_grad_{obj.name}_{uuid.uuid4().hex[:6]}.vdb",
     )
-    _write_rgb_payload_vdb(voxels, shape, min_b, max_b, tmp_vdb)
+    _write_rgb_payload_vdb(voxels, voxels_w, shape, min_b, max_b, tmp_vdb)
     _swap_vdb(vol_obj, tmp_vdb)
 
     vol_obj["winder_payload_source"] = obj.name
@@ -2270,6 +2294,7 @@ def _bake_iso_mesh(context, src_obj, vol_obj, threshold):
         pl_buf = CudaBuffer(payload.shape, dtype=np.float32)
         q_buf = CudaBuffer(local_verts.shape, dtype=np.float32)
         out_buf = CudaBuffer((n_verts, 3), dtype=np.float32)
+        w_tgt_buf = CudaBuffer((n_verts,), dtype=np.float32)
 
         pl_buf.copy_from_numpy_async(payload, stream=stream)
         q_buf.copy_from_numpy_async(local_verts, stream=stream)
@@ -2286,10 +2311,23 @@ def _bake_iso_mesh(context, src_obj, vol_obj, threshold):
                 use_kahan=True,
             )
         )
+        stream.keep_alive(
+            compute_winding_field(
+                geom_data,
+                q_buf,
+                w_tgt_buf,
+                epsilon=props.epsilon,
+                stream=stream,
+                use_fast_engine=props.use_fast_engine,
+            )
+        )
 
         colors = np.empty((n_verts, 3), dtype=np.float32)
+        winding_numbers = np.empty((n_verts,), dtype=np.float32)
         out_buf.copy_to_numpy_async(colors, stream=stream)
+        w_tgt_buf.copy_to_numpy_async(winding_numbers, stream=stream)
 
+    colors = colors / winding_numbers[:, None]
     # ---- Store as PayloadColor POINT attribute ----
     if "PayloadColor" in baked_mesh.attributes:
         baked_mesh.attributes.remove(baked_mesh.attributes["PayloadColor"])

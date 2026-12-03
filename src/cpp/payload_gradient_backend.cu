@@ -324,10 +324,6 @@ auto PayloadGradientBackend<Geometry, D>::compute(
       &sorted_payload, geometry_count * D * sizeof(float), compute_stream));
   gather_payload<D>(payload, geometry_to_internal, sorted_payload,
                     geometry_count, m_payload_dim_user, compute_stream);
-  // TODO Why though? Should we really do this - we don't do it with the
-  // geometry. It is only read once in the traversal kerenel, so even a SoA view
-  // wouldn't help - and we don't even use that. We just do the padding.
-  // Task: Check the kernel - what would change if payload would not be aligned ot D?
 
   // ---------- Wait for tree ----------
   CUDA_CHECK(
@@ -372,7 +368,6 @@ auto PayloadGradientBackend<Geometry, D>::compute(
       .scene_scale = scene_scale,
       .norm = m_norm};
 
-  // NOTE: needs `compute_payload_point_normal_gradients<D>` dispatcher.
   compute_payload_point_normal_gradients<D>(params, m_device, compute_stream,
                                             use_kahan);
 
@@ -532,13 +527,208 @@ auto PayloadGradientBackend<Geometry, D>::compute(
   CUDA_CHECK(cudaFreeAsync(triangle_gradients, compute_stream));
 }
 
+namespace {
+// Morton-sorted permutation of a geometry array (sorted position -> original
+// index) plus the scene extent used for the regularization length.
+struct MortonSortedGeometry {
+  uint32_t *to_internal;
+  float max_dim;
+};
+
+template <typename GeometryInput>
+auto sort_geometry_morton(const GeometryInput *geometry, size_t geometry_count,
+                          cudaStream_t stream) -> MortonSortedGeometry {
+  auto policy = thrust::cuda::par.on(stream);
+
+  uint64_t *morton_codes;
+  CUDA_CHECK(cudaMallocAsync(&morton_codes, geometry_count * sizeof(uint64_t),
+                             stream));
+  uint32_t *to_internal;
+  CUDA_CHECK(
+      cudaMallocAsync(&to_internal, geometry_count * sizeof(uint32_t), stream));
+
+  SceneBounds bounds;
+  initializeMortonCodes(geometry, morton_codes, geometry_count, stream,
+                        &bounds);
+  const float max_dim = SceneNormalization::effective_extent(bounds);
+
+  thrust::sequence(policy, to_internal, to_internal + geometry_count);
+  thrust::stable_sort_by_key(policy, morton_codes,
+                             morton_codes + geometry_count, to_internal);
+  CUDA_CHECK(cudaFreeAsync(morton_codes, stream));
+
+  return {.to_internal = to_internal, .max_dim = max_dim};
+}
+} // namespace
+
+template <IsGeometry Geometry, uint32_t D>
+auto PayloadGradientBackend<Geometry, D>::compute_gradient_wrt_payload(
+    const Vec3 *points, const Vec3 *scaled_normals, size_t geometry_count,
+    float *payload_gradients, float beta, float epsilon, uint64_t stream,
+    bool use_kahan) const -> void
+  requires std::is_same_v<Geometry, PointNormal>
+{
+  ScopedCudaDevice device_scope{m_device};
+  if (geometry_count == 0) {
+    return;
+  }
+  cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
+
+  // No queries: the sum over j is empty, so the gradient is exactly zero.
+  if (m_query_count == 0) {
+    CUDA_CHECK(cudaMemsetAsync(
+        payload_gradients, 0,
+        geometry_count * m_payload_dim_user * sizeof(float), compute_stream));
+    return;
+  }
+
+  const MortonSortedGeometry sorted =
+      sort_geometry_morton(points, geometry_count, compute_stream);
+
+  CUDA_CHECK(
+      cudaStreamWaitEvent(compute_stream, m_tree_construction_finished_event));
+
+  if (beta < 0.F) {
+    beta = GeometryTraits<PointNormal>::default_gradient_beta;
+  }
+  epsilon = std::max(0.F, epsilon);
+  const float scene_scale = sorted.max_dim * m_norm.scale;
+
+  const uint32_t leaf_count = (m_query_count + LEAF_SIZE - 1) / LEAF_SIZE;
+  uint32_t *global_counter;
+  CUDA_CHECK(
+      cudaMallocAsync(&global_counter, sizeof(uint32_t), compute_stream));
+
+  ComputeGradWRTPayloadPointNormalParams<D> params{
+      .points = points,
+      .normals = scaled_normals,
+      .sort_indirections = sorted.to_internal,
+      .bvh8_nodes = m_bvh8_nodes,
+      .bvh8_leaf_pointers = m_bvh8_leaf_pointers,
+      .leaf_coefficients = m_leaf_coefficients,
+      .node_coefficients = m_taylor_coefficients,
+      .leaf_aabbs = m_binary_aabbs + leaf_count - 1,
+      .sorted_queries =
+          SoAView<Vec3>{.base_ptr = m_sorted_queries, .stride = m_query_count},
+      .sorted_grad_outputs = m_sorted_grad_outputs_bucket,
+      .query_count = static_cast<uint32_t>(m_query_count),
+      .geometry_count = static_cast<uint32_t>(geometry_count),
+      .payload_dim_user = m_payload_dim_user,
+      .payload_gradients = payload_gradients,
+      .global_device_counter = global_counter,
+      .beta = beta,
+      .epsilon = epsilon,
+      .scene_scale = scene_scale,
+      .norm = m_norm,
+  };
+
+  compute_gradient_wrt_payload_point_normal<D>(params, m_device, compute_stream,
+                                               use_kahan);
+
+  CUDA_CHECK(cudaFreeAsync(sorted.to_internal, compute_stream));
+  CUDA_CHECK(cudaFreeAsync(global_counter, compute_stream));
+}
+
+// ===========================================================================
+// compute_gradient_wrt_payload -- Triangle soup
+// ===========================================================================
+template <IsGeometry Geometry, uint32_t D>
+auto PayloadGradientBackend<Geometry, D>::compute_gradient_wrt_payload(
+    const Triangle *triangles, size_t geometry_count, float *payload_gradients,
+    float beta, float epsilon, uint64_t stream, bool use_kahan) const -> void
+  requires std::is_same_v<Geometry, Triangle>
+{
+  ScopedCudaDevice device_scope{m_device};
+  if (geometry_count == 0) {
+    return;
+  }
+  cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
+
+  if (m_query_count == 0) {
+    CUDA_CHECK(cudaMemsetAsync(
+        payload_gradients, 0,
+        geometry_count * m_payload_dim_user * sizeof(float), compute_stream));
+    return;
+  }
+
+  const MortonSortedGeometry sorted =
+      sort_geometry_morton(triangles, geometry_count, compute_stream);
+
+  CUDA_CHECK(
+      cudaStreamWaitEvent(compute_stream, m_tree_construction_finished_event));
+
+  if (beta < 0.F) {
+    beta = GeometryTraits<Triangle>::default_gradient_beta;
+  }
+  epsilon = std::max(0.F, epsilon);
+  const float scene_scale = sorted.max_dim * m_norm.scale;
+
+  const uint32_t leaf_count = (m_query_count + LEAF_SIZE - 1) / LEAF_SIZE;
+  uint32_t *global_counter;
+  CUDA_CHECK(
+      cudaMallocAsync(&global_counter, sizeof(uint32_t), compute_stream));
+
+  ComputeGradWRTPayloadTriangleParams<D> params{
+      .triangles = triangles,
+      .sort_indirections = sorted.to_internal,
+      .bvh8_nodes = m_bvh8_nodes,
+      .bvh8_leaf_pointers = m_bvh8_leaf_pointers,
+      .leaf_coefficients = m_leaf_coefficients,
+      .node_coefficients = m_taylor_coefficients,
+      .leaf_aabbs = m_binary_aabbs + leaf_count - 1,
+      .sorted_queries =
+          SoAView<Vec3>{.base_ptr = m_sorted_queries, .stride = m_query_count},
+      .sorted_grad_outputs = m_sorted_grad_outputs_bucket,
+      .query_count = static_cast<uint32_t>(m_query_count),
+      .geometry_count = static_cast<uint32_t>(geometry_count),
+      .payload_dim_user = m_payload_dim_user,
+      .payload_gradients = payload_gradients,
+      .global_device_counter = global_counter,
+      .beta = beta,
+      .epsilon = epsilon,
+      .scene_scale = scene_scale,
+      .norm = m_norm,
+  };
+
+  compute_gradient_wrt_payload_triangle<D>(params, m_device, compute_stream,
+                                           use_kahan);
+
+  CUDA_CHECK(cudaFreeAsync(sorted.to_internal, compute_stream));
+  CUDA_CHECK(cudaFreeAsync(global_counter, compute_stream));
+}
+
+// ===========================================================================
+// compute_gradient_wrt_payload -- Mesh (shared vertices + indexed triangles)
+// ===========================================================================
+template <IsGeometry Geometry, uint32_t D>
+auto PayloadGradientBackend<Geometry, D>::compute_gradient_wrt_payload(
+    const float *vertices, const uint32_t *triangle_indices,
+    size_t triangle_count, float *payload_gradients, float beta, float epsilon,
+    uint64_t stream, bool use_kahan) const -> void
+  requires std::is_same_v<Geometry, Triangle>
+{
+  if (triangle_count == 0) {
+    return;
+  }
+  ScopedCudaDevice device_scope{m_device};
+  cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
+
+  float *triangles;
+  CUDA_CHECK(cudaMallocAsync(&triangles, triangle_count * sizeof(Triangle),
+                             compute_stream));
+  gather_triangles(vertices, triangle_indices,
+                   static_cast<uint32_t>(triangle_count), triangles,
+                   compute_stream);
+
+  this->compute_gradient_wrt_payload(
+      reinterpret_cast<const Triangle *>(triangles), triangle_count,
+      payload_gradients, beta, epsilon, stream, use_kahan);
+
+  CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
+}
+
 // ===========================================================================
 // dump — full query BVH + D-channel coefficients
-//
-// Displays channel d=0 verbatim (matching the winding-number dump layout)
-// plus, for D > 1, a compact summary of the D-channel coefficients (L2 norm
-// summed across channels) so that "did the adjoints make it into the tree?"
-// can be checked at a glance.
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D>
 auto PayloadGradientBackend<Geometry, D>::dump() const -> std::string {

@@ -66,6 +66,8 @@ struct RegularizedEdge {
   float r;         // r                  (only when NeedFull)
   float hat_scale; // dr/dv = a * hat_scale  (only when NeedFull)
   float dr_deps;   // dr/deps (only when NeedFull)
+  // Hess_a r = hat_scale * I + hess_scale * a a^T   (only when NeedFull)
+  float hess_scale;
 };
 
 constexpr float INV_SQRT2 = 0.7071067811865476F;
@@ -89,7 +91,7 @@ __host__ __device__ __forceinline__ auto S_regularization(const float t)
   if (t < 0.1F) {
     return FOUR_OVER_3SQRT_PI * (t * t * t);
   }
-#if defined(__CUDA_ARCH__)
+#ifdef __CUDA_ARCH__
   return erff(t) - (TWO_OVER_SQRT_PI * t * __expf(-t * t));
 #else
   return erff(t) - (TWO_OVER_SQRT_PI * t * expf(-t * t));
@@ -213,7 +215,7 @@ template <bool NeedFull>
 __host__ __device__ __forceinline__ auto sharp_edge(const float a2)
     -> RegularizedEdge {
   RegularizedEdge out;
-#if defined(__CUDA_ARCH__)
+#ifdef __CUDA_ARCH__
   out.inv_r = rsqrtf(a2);
 #else
   out.inv_r = 1.F / sqrtf(a2);
@@ -222,6 +224,7 @@ __host__ __device__ __forceinline__ auto sharp_edge(const float a2)
     out.r = a2 * out.inv_r;    // = |a|
     out.hat_scale = out.inv_r; // d|a|/dv = a / |a|
     out.dr_deps = 0.F;
+    out.hess_scale = -out.inv_r * out.inv_r * out.inv_r; // -1/|a|^3
   }
   return out;
 }
@@ -232,7 +235,7 @@ plummer_edge(const float a2, const float eps, const float eps2)
     -> RegularizedEdge {
   const float r2 = a2 + eps2;
   RegularizedEdge out;
-#if defined(__CUDA_ARCH__)
+#ifdef __CUDA_ARCH__
   out.inv_r = rsqrtf(r2);
 #else
   out.inv_r = 1.F / sqrtf(r2);
@@ -241,6 +244,7 @@ plummer_edge(const float a2, const float eps, const float eps2)
     out.r = r2 * out.inv_r; // = sqrt(a2 + eps2)
     out.hat_scale = out.inv_r;
     out.dr_deps = eps * out.inv_r;
+    out.hess_scale = -out.inv_r * out.inv_r * out.inv_r; // -1/r^3
   }
   return out;
 }
@@ -263,6 +267,7 @@ compact_edge(const float a2, const float eps, const float inv_eps,
       out.r = g * eps;
       out.hat_scale = (2.F * A2 + 4.F * A4 * t2) * inv_eps;
       out.dr_deps = 1.F - A2 * t2 - 3.F * A4 * t4;
+      out.hess_scale = 8.F * A4 * inv_eps * inv_eps2; // 8 A4 / eps^3
     }
   } else if (t2 <= 4.F) {
     // Cubic bridge [1, 2].
@@ -277,6 +282,11 @@ compact_edge(const float a2, const float eps, const float inv_eps,
       out.r = g * eps;
       out.hat_scale = gp * inv_eps / t;
       out.dr_deps = (V - S) - 2.F * C * u - (C + 3.F * D) * u2 - 2.F * D * u3;
+      const float gpp = 2.F * C + 6.F * D * u;
+      const float inv_t = 1.F / t;
+      // (g'' - g'/t) / (eps^3 t^2)
+      out.hess_scale =
+          (gpp - gp * inv_t) * inv_eps * inv_eps2 * (inv_t * inv_t);
     }
   } else {
     // Sharp r = |a| exactly.
@@ -289,6 +299,7 @@ compact_edge(const float a2, const float eps, const float inv_eps,
       out.r = a2 * out.inv_r;
       out.hat_scale = out.inv_r;
       out.dr_deps = 0.F;
+      out.hess_scale = -out.inv_r * out.inv_r * out.inv_r;
     }
   }
   return out;
@@ -325,11 +336,21 @@ __host__ __device__ __forceinline__ auto angular_bump_prime(const float u)
   return -8.F * t * (1.F - t); // dw/du = -6t(1-t)(4/3) = 8t(1-t)
 }
 
+__host__ __device__ __forceinline__ auto angular_bump_prime2(const float u)
+    -> float {
+  // d2w/du2 = d/du[-8 t (1-t)] = -8 (1 - 2t) (4/3); zero on the clamped parts.
+  const float t_raw = (u - 0.25F) * (4.F / 3.F);
+  if (t_raw <= 0.F || t_raw >= 1.F) {
+    return 0.F;
+  }
+  return -(32.F / 3.F) * (1.F - 2.F * t_raw);
+}
+
 // IEEE-correct fused-safe scalar arithmetic. These are immune to
 // -use_fast_math and to any compiler contraction, and are the building
 // blocks for numerically robust accumulation (e.g. Kahan summation).
 __host__ __device__ __forceinline__ auto ieee_add(float a, float b) -> float {
-#if defined(__CUDA_ARCH__)
+#ifdef __CUDA_ARCH__
   return __fadd_rn(a, b);
 #else
   return a + b;
@@ -337,7 +358,7 @@ __host__ __device__ __forceinline__ auto ieee_add(float a, float b) -> float {
 }
 
 __host__ __device__ __forceinline__ auto ieee_sub(float a, float b) -> float {
-#if defined(__CUDA_ARCH__)
+#ifdef __CUDA_ARCH__
   return __fsub_rn(a, b);
 #else
   return a - b;
@@ -355,12 +376,16 @@ __device__ __forceinline__ void kahan_add(float &sum, float x,
 
 __device__ __forceinline__ void kahan_add(Vec3 &sum, Vec3 x,
                                           Vec3 &compensation) {
-  Vec3 y = {.x = ieee_sub(x.x, compensation.x),
-            .y = ieee_sub(x.y, compensation.y),
-            .z = ieee_sub(x.z, compensation.z)};
-  Vec3 t = {.x = ieee_add(sum.x, y.x),
-            .y = ieee_add(sum.y, y.y),
-            .z = ieee_add(sum.z, y.z)};
+  Vec3 y = {
+      .x = ieee_sub(x.x, compensation.x),
+      .y = ieee_sub(x.y, compensation.y),
+      .z = ieee_sub(x.z, compensation.z),
+  };
+  Vec3 t = {
+      .x = ieee_add(sum.x, y.x),
+      .y = ieee_add(sum.y, y.y),
+      .z = ieee_add(sum.z, y.z),
+  };
   compensation.x = ieee_sub(ieee_sub(t.x, sum.x), y.x);
   compensation.y = ieee_sub(ieee_sub(t.y, sum.y), y.y);
   compensation.z = ieee_sub(ieee_sub(t.z, sum.z), y.z);
@@ -383,12 +408,18 @@ struct Triangle {
   __host__ __device__ __forceinline__ auto
   operator+(const Triangle &other) const -> Triangle {
     return Triangle{
-        .v0 = v0 + other.v0, .v1 = v1 + other.v1, .v2 = v2 + other.v2};
+        .v0 = v0 + other.v0,
+        .v1 = v1 + other.v1,
+        .v2 = v2 + other.v2,
+    };
   }
   __host__ __device__ __forceinline__ auto
   operator-(const Triangle &other) const -> Triangle {
     return Triangle{
-        .v0 = v0 - other.v0, .v1 = v1 - other.v1, .v2 = v2 - other.v2};
+        .v0 = v0 - other.v0,
+        .v1 = v1 - other.v1,
+        .v2 = v2 - other.v2,
+    };
   }
   __host__ __device__ __forceinline__ auto operator+=(const Triangle &other)
       -> Triangle & {
@@ -400,29 +431,47 @@ struct Triangle {
   __host__ __device__ __forceinline__ auto ieee_add(const Triangle &o) const
       -> Triangle {
     return {
-        .v0 = {.x = ::ieee_add(v0.x, o.v0.x),
-               .y = ::ieee_add(v0.y, o.v0.y),
-               .z = ::ieee_add(v0.z, o.v0.z)},
-        .v1 = {.x = ::ieee_add(v1.x, o.v1.x),
-               .y = ::ieee_add(v1.y, o.v1.y),
-               .z = ::ieee_add(v1.z, o.v1.z)},
-        .v2 = {.x = ::ieee_add(v2.x, o.v2.x),
-               .y = ::ieee_add(v2.y, o.v2.y),
-               .z = ::ieee_add(v2.z, o.v2.z)},
+        .v0 =
+            {
+                .x = ::ieee_add(v0.x, o.v0.x),
+                .y = ::ieee_add(v0.y, o.v0.y),
+                .z = ::ieee_add(v0.z, o.v0.z),
+            },
+        .v1 =
+            {
+                .x = ::ieee_add(v1.x, o.v1.x),
+                .y = ::ieee_add(v1.y, o.v1.y),
+                .z = ::ieee_add(v1.z, o.v1.z),
+            },
+        .v2 =
+            {
+                .x = ::ieee_add(v2.x, o.v2.x),
+                .y = ::ieee_add(v2.y, o.v2.y),
+                .z = ::ieee_add(v2.z, o.v2.z),
+            },
     };
   }
   __host__ __device__ __forceinline__ auto ieee_sub(const Triangle &o) const
       -> Triangle {
     return {
-        .v0 = {.x = ::ieee_sub(v0.x, o.v0.x),
-               .y = ::ieee_sub(v0.y, o.v0.y),
-               .z = ::ieee_sub(v0.z, o.v0.z)},
-        .v1 = {.x = ::ieee_sub(v1.x, o.v1.x),
-               .y = ::ieee_sub(v1.y, o.v1.y),
-               .z = ::ieee_sub(v1.z, o.v1.z)},
-        .v2 = {.x = ::ieee_sub(v2.x, o.v2.x),
-               .y = ::ieee_sub(v2.y, o.v2.y),
-               .z = ::ieee_sub(v2.z, o.v2.z)},
+        .v0 =
+            {
+                .x = ::ieee_sub(v0.x, o.v0.x),
+                .y = ::ieee_sub(v0.y, o.v0.y),
+                .z = ::ieee_sub(v0.z, o.v0.z),
+            },
+        .v1 =
+            {
+                .x = ::ieee_sub(v1.x, o.v1.x),
+                .y = ::ieee_sub(v1.y, o.v1.y),
+                .z = ::ieee_sub(v1.z, o.v1.z),
+            },
+        .v2 =
+            {
+                .x = ::ieee_sub(v2.x, o.v2.x),
+                .y = ::ieee_sub(v2.y, o.v2.y),
+                .z = ::ieee_sub(v2.z, o.v2.z),
+            },
     };
   }
 
@@ -481,9 +530,11 @@ struct Triangle {
   __host__ __device__ __forceinline__ auto get_weight() const -> float {
     Vec3 e1 = v1 - v0;
     Vec3 e2 = v2 - v0;
-    Vec3 cp = Vec3{.x = e1.y * e2.z - e1.z * e2.y,
-                   .y = e1.z * e2.x - e1.x * e2.z,
-                   .z = e1.x * e2.y - e1.y * e2.x};
+    Vec3 cp = Vec3{
+        .x = e1.y * e2.z - e1.z * e2.y,
+        .y = e1.z * e2.x - e1.x * e2.z,
+        .z = e1.x * e2.y - e1.y * e2.x,
+    };
     return 0.5F * sqrtf(cp.x * cp.x + cp.y * cp.y + cp.z * cp.z);
   }
   __host__ __device__ __forceinline__ auto distance_to2(const Vec3 &pos) const
@@ -723,25 +774,32 @@ struct Triangle {
                     .v2 = factor * (A * inv_L * dN_dv2 + B * inv_L * dD_dv2 +
                                     C * inv_c * hat_c),
                 },
-            .epsilon = eps_grad};
+            .epsilon = eps_grad,
+        };
       }
     }
     // Sharp code path
     const float denom_norm = P * P + Q * Q;
     if (denom_norm < 1e-12F) {
       return GeometryGradient<Triangle>{.geometry =
-                                            Triangle{.v0 = Vec3::zero(),
-                                                     .v1 = Vec3::zero(),
-                                                     .v2 = Vec3::zero()},
+                                            Triangle{
+                                                .v0 = Vec3::zero(),
+                                                .v1 = Vec3::zero(),
+                                                .v2 = Vec3::zero(),
+                                            },
                                         .epsilon = 0.F};
     }
     const float factor = g * INV_TWO_PI * (inv_L / denom_norm);
 
     return GeometryGradient{
-        .geometry = Triangle{.v0 = (dN_dv0 * Q - dD_dv0 * P) * factor,
-                             .v1 = (dN_dv1 * Q - dD_dv1 * P) * factor,
-                             .v2 = (dN_dv2 * Q - dD_dv2 * P) * factor},
-        .epsilon = 0.F};
+        .geometry =
+            Triangle{
+                .v0 = (dN_dv0 * Q - dD_dv0 * P) * factor,
+                .v1 = (dN_dv1 * Q - dD_dv1 * P) * factor,
+                .v2 = (dN_dv2 * Q - dD_dv2 * P) * factor,
+            },
+        .epsilon = 0.F,
+    };
   }
 
   template <typename Reg = DefaultReg>
@@ -830,6 +888,201 @@ struct Triangle {
     return (sum_dN * Q - sum_dD * P) * (-factor);
   }
 
+  // -------------------------------------------------------------------------
+  // Hessian of the triangle contribution w.r.t. the query point q
+  // (symmetric 3x3, scaled by g).
+  //
+  // Notation (all w.r.t. q, a = v0-q, b = v1-q, c = v2-q, r_x = regularized
+  // |x|):
+  //   N = a.(bxc)                 (affine in q:  grad N = -m, Hess N = 0)
+  //   D = r_a r_b r_c + (a.b) r_c + (a.c) r_b + (b.c) r_a
+  //   L = 1/(r_a r_b r_c),   P = N L,   Q = D L
+  //   w = atan2(P + c, Q + c) / 2pi,  c = eps_a/sqrt2 * bump((P^2+Q^2)/eps_a^2)
+  //
+  //   Hess w = g/(2pi) * [ T_P Hess P + T_Q Hess Q
+  //                        + T_PP gP gP^T + T_PQ (gP gQ^T + gQ gP^T)
+  //                        + T_QQ gQ gQ^T ]
+  //   with T = derivatives of Theta(P,Q) = atan2(P + c, Q + c).
+  //
+  //   Hess P = P M - L sym(m, Sigma)
+  //   Hess Q = L Hess D - L sym(sum_dD, Sigma) + Q M
+  //   M      = Sigma Sigma^T + dSigma/dq = Hess(L)/L
+  //   Sigma  = sum_k hat_k / r_k = grad_q ln L
+  // -------------------------------------------------------------------------
+  template <typename Reg = DefaultReg>
+  __host__ __device__ __forceinline__ auto
+  queryHessianContribution(const Vec3 &q, const float g,
+                           const TriangleContext<Reg> ctx) const -> SymMat3x3 {
+    const Vec3 a = v0 - q;
+    const Vec3 b = v1 - q;
+    const Vec3 c = v2 - q;
+
+    const float a2 = a.length2() + 1e-20F;
+    const float b2 = b.length2() + 1e-20F;
+    const float c2 = c.length2() + 1e-20F;
+
+    const RegularizedEdge ra = regularize_edge<Reg, true>(a2, ctx);
+    const RegularizedEdge rb = regularize_edge<Reg, true>(b2, ctx);
+    const RegularizedEdge rc = regularize_edge<Reg, true>(c2, ctx);
+
+    const float inv_a = ra.inv_r;
+    const float inv_b = rb.inv_r;
+    const float inv_c = rc.inv_r;
+    const float r_a = ra.r;
+    const float r_b = rb.r;
+    const float r_c = rc.r;
+    const Vec3 hat_a = a * ra.hat_scale;
+    const Vec3 hat_b = b * rb.hat_scale;
+    const Vec3 hat_c = c * rc.hat_scale;
+
+    const float a_dot_b = a.dot(b);
+    const float b_dot_c = b.dot(c);
+    const float c_dot_a = c.dot(a);
+
+    const float L = inv_a * inv_b * inv_c;
+    const float P = a.dot(Vec3::cross(b, c)) * L;
+    const float Q = 1.F + a_dot_b * inv_a * inv_b + c_dot_a * inv_a * inv_c +
+                    b_dot_c * inv_b * inv_c;
+
+    const float T_bc = r_b * r_c + b_dot_c;
+    const float T_ca = r_c * r_a + c_dot_a;
+    const float T_ab = r_a * r_b + a_dot_b;
+
+    // m = sum_dN = bxc + cxa + axb = (v1-v0)x(v2-v0): independent of q, and
+    // better conditioned in float than summing the three cross products.
+    const Vec3 m = Vec3::cross(v1 - v0, v2 - v0);
+    const Vec3 sD = hat_a * T_bc + b * r_c + c * r_b + hat_b * T_ca + c * r_a +
+                    a * r_c + hat_c * T_ab + a * r_b + b * r_a;
+    const Vec3 Sigma = hat_a * inv_a + hat_b * inv_b + hat_c * inv_c;
+
+    // grad_q P, grad_q Q
+    const Vec3 gP = Sigma * P - m * L;
+    const Vec3 gQ = Sigma * Q - sD * L;
+
+    // ---- Derivatives of Theta(P, Q) --------------------------------------
+    float t_P;
+    float t_Q;
+    float t_PP;
+    float t_PQ;
+    float t_QQ;
+    bool regularized = false;
+    if constexpr (!std::is_same_v<Reg, RegSharp>) {
+      regularized = ctx.inv_eps_angle2 > 0.F;
+    }
+
+    if (regularized) {
+      float eps_angle = 0.F;
+      float inv_eps_angle = 0.F;
+      float inv_eps_angle2 = 0.F;
+      if constexpr (!std::is_same_v<Reg, RegSharp>) {
+        eps_angle = ctx.eps_angle;
+        inv_eps_angle = ctx.inv_eps_angle;
+        inv_eps_angle2 = ctx.inv_eps_angle2;
+      }
+      const float u = (P * P + Q * Q) * inv_eps_angle2;
+      const float w = angular_bump(u);
+      const float wp = angular_bump_prime(u);
+      const float wpp = angular_bump_prime2(u);
+
+      const float c_bump = eps_angle * INV_SQRT2 * w;
+      const float alpha = SQRT2 * wp * inv_eps_angle; // dc/dz = alpha z
+      const float beta = 2.F * SQRT2 * wpp * inv_eps_angle *
+                         inv_eps_angle2; // d(alpha)/dz = beta z
+
+      const float P_reg = P + c_bump;
+      const float Q_reg = Q + c_bump;
+      const float inv_D = 1.F / (P_reg * P_reg + Q_reg * Q_reg);
+      const float inv_D2 = inv_D * inv_D;
+      const float QmP = Q - P;
+
+      t_P = (Q_reg + alpha * P * QmP) * inv_D;
+      t_Q = (-P_reg + alpha * Q * QmP) * inv_D;
+
+      // Hessian of atan2(y = P_reg, x = Q_reg) in (P_reg, Q_reg)
+      const float h_PP = -2.F * P_reg * Q_reg * inv_D2;
+      const float h_PQ = (P_reg * P_reg - Q_reg * Q_reg) * inv_D2;
+      const float h_QQ = 2.F * P_reg * Q_reg * inv_D2;
+
+      // Jacobian of (P_reg, Q_reg) w.r.t. (P, Q): I + alpha * [1 1]^T [P Q]
+      const float j00 = 1.F + alpha * P;
+      const float j01 = alpha * Q;
+      const float j10 = alpha * P;
+      const float j11 = 1.F + alpha * Q;
+      const float hj00 = h_PP * j00 + h_PQ * j10;
+      const float hj01 = h_PP * j01 + h_PQ * j11;
+      const float hj10 = h_PQ * j00 + h_QQ * j10;
+      const float hj11 = h_PQ * j01 + h_QQ * j11;
+
+      // J^T H J + (Q-P)/D_reg * d2c/dz2,   d2c/dz2 = alpha I + beta z z^T
+      const float kc = QmP * inv_D;
+      t_PP = j00 * hj00 + j10 * hj10 + kc * (alpha + beta * P * P);
+      t_PQ = j00 * hj01 + j10 * hj11 + kc * (beta * P * Q);
+      t_QQ = j01 * hj01 + j11 * hj11 + kc * (alpha + beta * Q * Q);
+    } else {
+      const float denom = P * P + Q * Q;
+      if (denom < 1e-12F) {
+        return SymMat3x3::zero();
+      }
+      const float inv_D = 1.F / denom;
+      const float inv_D2 = inv_D * inv_D;
+      t_P = Q * inv_D;
+      t_Q = -P * inv_D;
+      t_PP = -2.F * P * Q * inv_D2;
+      t_PQ = (P * P - Q * Q) * inv_D2;
+      t_QQ = 2.F * P * Q * inv_D2;
+    }
+
+    // ---- Assemble ---------------------------------------------------------
+    // Hess w * 2pi/g = w_M * M + L t_Q Hess D - L sym(t_P m + t_Q sD, Sigma)
+    //                  + t_PP gP gP^T + t_PQ sym(gP, gQ) + t_QQ gQ gQ^T
+    // with w_M = t_P P + t_Q Q.
+    const float w_M = t_P * P + t_Q * Q;
+    const float LtQ = L * t_Q;
+
+    // Hess_a r_x = hs_x I + k_x x x^T
+    const float hs_a = ra.hat_scale;
+    const float hs_b = rb.hat_scale;
+    const float hs_c = rc.hat_scale;
+    const float k_a = ra.hess_scale;
+    const float k_b = rb.hess_scale;
+    const float k_c = rc.hess_scale;
+
+    // Identity part: M has -sum hs_k/r_k, Hess D has sum T_k hs_k + 2 sum r_k
+    const float id_M = -(hs_a * inv_a + hs_b * inv_b + hs_c * inv_c);
+    const float id_D =
+        T_bc * hs_a + T_ca * hs_b + T_ab * hs_c + 2.F * (r_a + r_b + r_c);
+    SymMat3x3 H = SymMat3x3::identity() * (w_M * id_M + LtQ * id_D);
+
+    // x x^T parts (M: -(k/r - hs^2/r^2);  Hess D: T_k * k_k)
+    H += SymMat3x3::outer(a) *
+         (w_M * (hs_a * hs_a * inv_a * inv_a - k_a * inv_a) + LtQ * T_bc * k_a);
+    H += SymMat3x3::outer(b) *
+         (w_M * (hs_b * hs_b * inv_b * inv_b - k_b * inv_b) + LtQ * T_ca * k_b);
+    H += SymMat3x3::outer(c) *
+         (w_M * (hs_c * hs_c * inv_c * inv_c - k_c * inv_c) + LtQ * T_ab * k_c);
+
+    // Sigma Sigma^T from M
+    H += SymMat3x3::outer(Sigma) * w_M;
+
+    // Mixed terms of Hess D
+    H += SymMat3x3::sym_outer(hat_a, hat_b) * (LtQ * r_c);
+    H += SymMat3x3::sym_outer(hat_a, hat_c) * (LtQ * r_b);
+    H += SymMat3x3::sym_outer(hat_b, hat_c) * (LtQ * r_a);
+    H += SymMat3x3::sym_outer(hat_a, b + c) * LtQ;
+    H += SymMat3x3::sym_outer(hat_b, a + c) * LtQ;
+    H += SymMat3x3::sym_outer(hat_c, a + b) * LtQ;
+
+    // -L sym(t_P m + t_Q sD, Sigma)
+    H -= SymMat3x3::sym_outer(m * t_P + sD * t_Q, Sigma) * L;
+
+    // Chain-rule second-order terms
+    H += SymMat3x3::outer(gP) * t_PP;
+    H += SymMat3x3::sym_outer(gP, gQ) * t_PQ;
+    H += SymMat3x3::outer(gQ) * t_QQ;
+
+    return H * (g * INV_TWO_PI);
+  }
+
   [[nodiscard]] auto dump() const -> std::string {
     return std::format("v0:({:.2f}, {:.2f}, {:.2f}) | v1:({:.2f}, {:.2f}, "
                        "{:.2f}) | v2:({:.2f}, {:.2f}, {:.2f})",
@@ -866,24 +1119,36 @@ struct PointNormal {
   __host__ __device__ __forceinline__ auto ieee_add(const PointNormal &o) const
       -> PointNormal {
     return {
-        .p = {.x = ::ieee_add(p.x, o.p.x),
-              .y = ::ieee_add(p.y, o.p.y),
-              .z = ::ieee_add(p.z, o.p.z)},
-        .n = {.x = ::ieee_add(n.x, o.n.x),
-              .y = ::ieee_add(n.y, o.n.y),
-              .z = ::ieee_add(n.z, o.n.z)},
+        .p =
+            {
+                .x = ::ieee_add(p.x, o.p.x),
+                .y = ::ieee_add(p.y, o.p.y),
+                .z = ::ieee_add(p.z, o.p.z),
+            },
+        .n =
+            {
+                .x = ::ieee_add(n.x, o.n.x),
+                .y = ::ieee_add(n.y, o.n.y),
+                .z = ::ieee_add(n.z, o.n.z),
+            },
     };
   }
 
   __host__ __device__ __forceinline__ auto ieee_sub(const PointNormal &o) const
       -> PointNormal {
     return {
-        .p = {.x = ::ieee_sub(p.x, o.p.x),
-              .y = ::ieee_sub(p.y, o.p.y),
-              .z = ::ieee_sub(p.z, o.p.z)},
-        .n = {.x = ::ieee_sub(n.x, o.n.x),
-              .y = ::ieee_sub(n.y, o.n.y),
-              .z = ::ieee_sub(n.z, o.n.z)},
+        .p =
+            {
+                .x = ::ieee_sub(p.x, o.p.x),
+                .y = ::ieee_sub(p.y, o.p.y),
+                .z = ::ieee_sub(p.z, o.p.z),
+            },
+        .n =
+            {
+                .x = ::ieee_sub(n.x, o.n.x),
+                .y = ::ieee_sub(n.y, o.n.y),
+                .z = ::ieee_sub(n.z, o.n.z),
+            },
     };
   }
 
@@ -914,7 +1179,7 @@ struct PointNormal {
     const Vec3 d = p - query;
     const float dist2 = d.length2();
 
-#if defined(__CUDA_ARCH__)
+#ifdef __CUDA_ARCH__
     const float inv_distance = rsqrtf(dist2 + 1e-20F);
 #else
     const float inv_distance = 1.F / sqrtf(dist2 + 1e-20F);
@@ -946,7 +1211,7 @@ struct PointNormal {
     const Vec3 d = p - q;
     const float dist2 = d.x * d.x + d.y * d.y + d.z * d.z;
 
-#if defined(__CUDA_ARCH__)
+#ifdef __CUDA_ARCH__
     const float inv_dist = rsqrtf(dist2 + 1e-20F);
 #else
     const float inv_dist = 1.F / sqrtf(dist2 + 1e-20F);
@@ -977,7 +1242,7 @@ struct PointNormal {
       // Mid field:
       const float s_over_dist3 = S_regularization(t) * inv_dist3;
       const float t2 = t * t;
-#if defined(__CUDA_ARCH__)
+#ifdef __CUDA_ARCH__
       const float exp_t2 = __expf(-t2);
 #else
       const float exp_t2 = expf(-t2);
@@ -1001,13 +1266,20 @@ struct PointNormal {
     }
 
     return GeometryGradient<PointNormal>{
-        .geometry = PointNormal{.p = Vec3{.x = scale_n * n.x + scale_d * d.x,
-                                          .y = scale_n * n.y + scale_d * d.y,
-                                          .z = scale_n * n.z + scale_d * d.z},
-                                .n = Vec3{.x = scale_n * d.x,
-                                          .y = scale_n * d.y,
-                                          .z = scale_n * d.z}},
-        .epsilon = eps_grad};
+        .geometry = PointNormal{.p =
+                                    Vec3{
+                                        .x = scale_n * n.x + scale_d * d.x,
+                                        .y = scale_n * n.y + scale_d * d.y,
+                                        .z = scale_n * n.z + scale_d * d.z,
+                                    },
+                                .n =
+                                    Vec3{
+                                        .x = scale_n * d.x,
+                                        .y = scale_n * d.y,
+                                        .z = scale_n * d.z,
+                                    }},
+        .epsilon = eps_grad,
+    };
   }
 
   __host__ __device__ __forceinline__ auto
@@ -1017,7 +1289,7 @@ struct PointNormal {
     const Vec3 d = p - q;
     const float dist2 = d.x * d.x + d.y * d.y + d.z * d.z;
 
-#if defined(__CUDA_ARCH__)
+#ifdef __CUDA_ARCH__
     const float inv_dist = rsqrtf(dist2 + 1e-20F);
 #else
     const float inv_dist = 1.F / sqrtf(dist2 + 1e-20F);
@@ -1041,7 +1313,7 @@ struct PointNormal {
     } else if (t < 2.F) {
       const float s_over_dist3 = S_regularization(t) * inv_dist3;
       const float t2 = t * t;
-#if defined(__CUDA_ARCH__)
+#ifdef __CUDA_ARCH__
       const float exp_t2 = __expf(-t2);
 #else
       const float exp_t2 = expf(-t2);
@@ -1064,6 +1336,63 @@ struct PointNormal {
     };
   }
 
+  // Hessian of w_i(q) w.r.t. q, scaled by g.
+  // w = 1/(4 pi) (n.d) f(r),  d = p - q,  f(r) = S(r/eps)/r^3.
+  //   Hess_q w = 1/(4 pi) [ A (n d^T + d n^T) + s (A I + C/r^2 d d^T) ]
+  // with s = n.d, A = f'(r)/r, C = f''(r) - f'(r)/r.
+  __host__ __device__ __forceinline__ auto
+  queryHessianContribution(const Vec3 &q, const float g,
+                           const PointNormalContext ctx) const -> SymMat3x3 {
+    const Vec3 d = p - q;
+    const float dist2 = d.x * d.x + d.y * d.y + d.z * d.z;
+
+#ifdef __CUDA_ARCH__
+    const float inv_dist = rsqrtf(dist2 + 1e-20F);
+#else
+    const float inv_dist = 1.F / sqrtf(dist2 + 1e-20F);
+#endif
+    const float inv_dist2 = inv_dist * inv_dist;
+    const float inv_dist5 = inv_dist2 * inv_dist2 * inv_dist;
+
+    const float distance = dist2 * inv_dist;
+    const float t = distance * ctx.inv_eps_length;
+    const float s = n.x * d.x + n.y * d.y + n.z * d.z;
+
+    float A; // f'(r) / r
+    float C; // f''(r) - f'(r)/r
+
+    if (ctx.inv_eps_length <= 0.F || t >= 2.F) {
+      A = -3.F * inv_dist5;
+      C = 15.F * inv_dist5;
+    } else if (t < 0.1F) {
+      A = 0.F;
+      C = 0.F;
+    } else {
+      const float S_t = S_regularization(t);
+      const float t2 = t * t;
+#ifdef __CUDA_ARCH__
+      const float beta = __expf(-t2);
+#else
+      const float beta = expf(-t2);
+#endif
+      constexpr float C1 = 2.2567583341910251F; // 4/sqrt(pi)
+      const float t3 = t2 * t;
+      const float t5 = t3 * t2;
+      A = (C1 * t3 * beta - 3.F * S_t) * inv_dist5;
+      C = (-2.F * C1 * t5 * beta - 5.F * C1 * t3 * beta + 15.F * S_t) *
+          inv_dist5;
+    }
+
+    const float pref = g * INV_FOUR_PI;
+    const float t_xy = pref * A;
+    const float t_ij = pref * s * C * inv_dist2;
+
+    SymMat3x3 H = SymMat3x3::sym_outer(d, n) * t_xy;
+    H += SymMat3x3::identity() * (t_xy * s);
+    H += SymMat3x3::outer(d) * t_ij;
+    return H;
+  }
+
   [[nodiscard]] auto dump() const -> std::string {
     return std::format(
         "Pos:({:.2f}, {:.2f}, {:.2f}) | Norm:({:.2f}, {:.2f}, {:.2f})", p.x,
@@ -1078,19 +1407,29 @@ __host__ __device__ __forceinline__ auto
 Triangle::load(const SoAView<Triangle> &view, uint32_t idx, uint32_t count)
     -> Triangle {
   if (idx < count) {
-    return {.v0 = Vec3{.x = view.base_ptr[0 * view.stride + idx],
-                       .y = view.base_ptr[1 * view.stride + idx],
-                       .z = view.base_ptr[2 * view.stride + idx]},
-            .v1 = Vec3{.x = view.base_ptr[3 * view.stride + idx],
-                       .y = view.base_ptr[4 * view.stride + idx],
-                       .z = view.base_ptr[5 * view.stride + idx]},
-            .v2 = Vec3{.x = view.base_ptr[6 * view.stride + idx],
-                       .y = view.base_ptr[7 * view.stride + idx],
-                       .z = view.base_ptr[8 * view.stride + idx]}};
+    return {.v0 =
+                Vec3{
+                    .x = view.base_ptr[0 * view.stride + idx],
+                    .y = view.base_ptr[1 * view.stride + idx],
+                    .z = view.base_ptr[2 * view.stride + idx],
+                },
+            .v1 =
+                Vec3{
+                    .x = view.base_ptr[3 * view.stride + idx],
+                    .y = view.base_ptr[4 * view.stride + idx],
+                    .z = view.base_ptr[5 * view.stride + idx],
+                },
+            .v2 = Vec3{
+                .x = view.base_ptr[6 * view.stride + idx],
+                .y = view.base_ptr[7 * view.stride + idx],
+                .z = view.base_ptr[8 * view.stride + idx],
+            }};
   }
-  return {.v0 = {.x = 1e38F, .y = 1e38F, .z = 1e38F},
-          .v1 = {.x = 1e38F, .y = 1e38F, .z = 1e38F},
-          .v2 = {.x = 1e38F, .y = 1e38F, .z = 1e38F}};
+  return {
+      .v0 = {.x = 1e38F, .y = 1e38F, .z = 1e38F},
+      .v1 = {.x = 1e38F, .y = 1e38F, .z = 1e38F},
+      .v2 = {.x = 1e38F, .y = 1e38F, .z = 1e38F},
+  };
 }
 
 __host__ __device__ __forceinline__ auto Triangle::get_scaled_normal() const
@@ -1102,15 +1441,35 @@ __host__ __device__ __forceinline__ auto
 PointNormal::load(const SoAView<PointNormal> &view, uint32_t idx,
                   uint32_t count) -> PointNormal {
   if (idx < count) {
-    return {.p = Vec3{.x = view.base_ptr[0 * view.stride + idx],
-                      .y = view.base_ptr[1 * view.stride + idx],
-                      .z = view.base_ptr[2 * view.stride + idx]},
-            .n = Vec3{.x = view.base_ptr[3 * view.stride + idx],
-                      .y = view.base_ptr[4 * view.stride + idx],
-                      .z = view.base_ptr[5 * view.stride + idx]}};
+    return {
+        .p =
+            Vec3{
+                .x = view.base_ptr[0 * view.stride + idx],
+                .y = view.base_ptr[1 * view.stride + idx],
+                .z = view.base_ptr[2 * view.stride + idx],
+            },
+        .n =
+            Vec3{
+                .x = view.base_ptr[3 * view.stride + idx],
+                .y = view.base_ptr[4 * view.stride + idx],
+                .z = view.base_ptr[5 * view.stride + idx],
+            },
+    };
   }
-  return {.p = {.x = 1e38F, .y = 1e38F, .z = 1e38F},
-          .n = {.x = 0.F, .y = 0.F, .z = 0.F}};
+  return {
+      .p =
+          {
+              .x = 1e38F,
+              .y = 1e38F,
+              .z = 1e38F,
+          },
+      .n =
+          {
+              .x = 0.F,
+              .y = 0.F,
+              .z = 0.F,
+          },
+  };
 }
 
 __host__ __device__ __forceinline__ auto PointNormal::get_bounds() const
@@ -1146,7 +1505,8 @@ Triangle::get_taylor_terms(const Vec3 &p_center, bool is_active,
 
     constexpr float one_over_three = 1.F / 3.F;
     const SymMat3x3 Ct = {
-        (outer_sym(m_ij) + outer_sym(m_jk) + outer_sym(m_ki)) * one_over_three};
+        (outer_sym(m_ij) + outer_sym(m_jk) + outer_sym(m_ki)) * one_over_three,
+    };
 
     zero_order = n;
     first_order = d.outer_product(n);
@@ -1224,14 +1584,14 @@ __device__ __forceinline__ void kahan_add(PointNormal &gradient,
                                           PointNormal &compensation) {
   PointNormal y = x.ieee_sub(compensation);
   PointNormal t = gradient.ieee_add(y);
-  compensation = (t.ieee_sub(gradient)).ieee_sub(y);
+  compensation = t.ieee_sub(gradient).ieee_sub(y);
   gradient = t;
 };
 __device__ __forceinline__ void kahan_add(Triangle &gradient, const Triangle &x,
                                           Triangle &compensation) {
   Triangle y = x.ieee_sub(compensation);
   Triangle t = gradient.ieee_add(y);
-  compensation = (t.ieee_sub(gradient)).ieee_sub(y);
+  compensation = t.ieee_sub(gradient).ieee_sub(y);
   gradient = t;
 };
 
@@ -1250,6 +1610,7 @@ concept IsGeometry =
       { g.get_taylor_terms(p, active, z, m, t) } -> std::same_as<void>;
       { g.contributionToQuery(p, ctx) } -> std::same_as<float>;
       { g.queryGradContribution(p, f, ctx) } -> std::same_as<Vec3>;
+      { g.queryHessianContribution(p, f, ctx) } -> std::same_as<SymMat3x3>;
     };
 
 template <typename T>
