@@ -3366,58 +3366,69 @@ template void compute_payload_triangle_gradients<128>(
 // with  M0 = sum g, M1 = sum g (q-c), M2 = sum g (q-c)(q-c)^T.
 // ===========================================================================
 
-// Payload channels accumulated per traversal pass (MaxAcc).
+// ---------------------------------------------------------------------------
+// MaxAcc: payload channels accumulated per traversal pass.
+//
 // Every pass redoes the traversal and w_i / grad w_i / Hess w_i, so a larger
-// MaxAcc means fewer passes (D / MaxAcc) but more accumulator registers
-// (2 * MaxAcc with Kahan, MaxAcc without). Override per build for profiling:
-//   -DWINDER_PGRAD_MAXACC_TRIANGLE=32 ...
-
-#ifndef WINDER_PGRAD_MAXACC_POINT_NORMAL
-#define WINDER_PGRAD_MAXACC_POINT_NORMAL 16
-#endif
-#ifndef WINDER_PGRAD_MAXACC_POINT_NORMAL_KAHAN
-#define WINDER_PGRAD_MAXACC_POINT_NORMAL_KAHAN 16
-#endif
-#ifndef WINDER_PGRAD_MAXACC_TRIANGLE
-#define WINDER_PGRAD_MAXACC_TRIANGLE 32
-#endif
-#ifndef WINDER_PGRAD_MAXACC_TRIANGLE_KAHAN
-#define WINDER_PGRAD_MAXACC_TRIANGLE_KAHAN 16
-#endif
-
+// MaxAcc means fewer passes (ceil(D / MaxAcc)) but more accumulator registers
+// (2 * MaxAcc with Kahan, MaxAcc without) and a larger shared-memory slice.
+// The optimum depends on the architecture, so it is chosen at compile time
+// per device pass from __CUDA_ARCH__.
+//
+// NOTE: This is device code!
+//
+// Measured: sm75 (RTX 2080 + TITAN RTX, minimax over both), sm86 (RTX 3090),
+// sm89 (RTX 4090), sm120 (RTX PRO 6000 Blackwell). sm80 and sm121+ are guesses.
+// The result never exceeds D.
 // ---------------------------------------------------------------------------
-// Build-time diagnostic: print the resolved MaxAcc cap for each kernel variant
-// so you can confirm in the build log that -DWINDER_PGRAD_MAXACC_* actually
-// reached this code.
-// //
-// ---------------------------------------------------------------------------
-#define WINDER_STRINGIFY_IMPL(x) #x
-#define WINDER_STRINGIFY(x) WINDER_STRINGIFY_IMPL(x)
-
-#define WINDER_DO_PRAGMA(x) _Pragma(#x)
-#define WINDER_PRAGMA_MESSAGE(msg) WINDER_DO_PRAGMA(message(msg))
-
-WINDER_PRAGMA_MESSAGE(
-    "WINDER_PGRAD_MAXACC_POINT_NORMAL        = " WINDER_STRINGIFY(
-        WINDER_PGRAD_MAXACC_POINT_NORMAL))
-WINDER_PRAGMA_MESSAGE(
-    "WINDER_PGRAD_MAXACC_POINT_NORMAL_KAHAN  = " WINDER_STRINGIFY(
-        WINDER_PGRAD_MAXACC_POINT_NORMAL_KAHAN))
-WINDER_PRAGMA_MESSAGE(
-    "WINDER_PGRAD_MAXACC_TRIANGLE            = " WINDER_STRINGIFY(
-        WINDER_PGRAD_MAXACC_TRIANGLE))
-WINDER_PRAGMA_MESSAGE(
-    "WINDER_PGRAD_MAXACC_TRIANGLE_KAHAN      = " WINDER_STRINGIFY(
-        WINDER_PGRAD_MAXACC_TRIANGLE_KAHAN))
-
 template <typename Geometry, uint32_t D, bool UseKahan>
-constexpr auto payload_grad_max_acc() -> uint32_t {
-  constexpr uint32_t cap =
-      std::is_same_v<Geometry, Triangle>
-          ? (UseKahan ? WINDER_PGRAD_MAXACC_TRIANGLE_KAHAN
-                      : WINDER_PGRAD_MAXACC_TRIANGLE)
-          : (UseKahan ? WINDER_PGRAD_MAXACC_POINT_NORMAL_KAHAN
-                      : WINDER_PGRAD_MAXACC_POINT_NORMAL);
+__host__ __device__ constexpr auto payload_grad_max_acc() -> uint32_t {
+  constexpr bool kTriangle = std::is_same_v<Geometry, Triangle>;
+  uint32_t cap = 16;
+
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ < 800)
+  // sm75 (Turing). 2080 and TITAN RTX disagree on PointNormal without Kahan
+  // (2080 slightly prefers 16, TITAN 32 by ~10 %); 32 minimizes the worst case.
+  if constexpr (kTriangle) {
+    cap = UseKahan ? 16 : (D >= 128 ? 128 : 32); // one pass wins at D = 128
+  } else {
+    cap = UseKahan ? 8 : 32;
+  }
+
+#elif defined(__CUDA_ARCH__) && (__CUDA_ARCH__ < 860)
+  // sm80: no data. Same generation as sm86, so use the sm86 rule.
+  if constexpr (kTriangle) {
+    cap = UseKahan ? 16 : 32;
+  } else {
+    cap = UseKahan ? (D <= 16 ? 16 : 8) : 16;
+  }
+
+#elif defined(__CUDA_ARCH__) && (__CUDA_ARCH__ < 890)
+  // sm86 (RTX 3090)
+  if constexpr (kTriangle) {
+    cap = UseKahan ? 16 : 32;
+  } else {
+    cap = UseKahan ? (D <= 16 ? 16 : 8) : 16;
+  }
+
+#elif defined(__CUDA_ARCH__) && (__CUDA_ARCH__ < 1200)
+  // sm89 (RTX 4090), also used for sm90 (no data)
+  if constexpr (kTriangle) {
+    cap = UseKahan ? 16 : 64;
+  } else {
+    cap = UseKahan ? 8 : 16;
+  }
+
+#else
+  // sm120 (RTX PRO 6000 Blackwell) and, without data, sm121 and above.
+  // Also the value the host pass sees (unused there, see note above).
+  if constexpr (kTriangle) {
+    cap = UseKahan ? 32 : 64;
+  } else {
+    cap = UseKahan ? 16 : 32;
+  }
+#endif
+
   return D < cap ? D : cap;
 }
 
@@ -3562,9 +3573,11 @@ payload_grad_taylor_accumulate(const Geometry &geom, const Vec3 &com,
 // Single-leaf kernel
 // One thread per geometry element, loops over all queries.
 // ===========================================================================
-template <IsGeometry Geometry, uint32_t D, uint32_t MaxAcc, bool UseKahan>
+template <IsGeometry Geometry, uint32_t D, bool UseKahan>
 __global__ void compute_gradient_wrt_payload_single_leaf_kernel(
     __grid_constant__ const GradWRTPayloadKernelParams<Geometry, D> params) {
+
+  constexpr uint32_t MaxAcc = payload_grad_max_acc<Geometry, D, UseKahan>();
 
   const uint32_t my_geometry_idx = blockIdx.x * blockDim.x + threadIdx.x;
 
@@ -3631,9 +3644,11 @@ __global__ void compute_gradient_wrt_payload_single_leaf_kernel(
 // Main kernel -- warp-based BVH traversal over the query tree (query_count >
 // 32)
 // ===========================================================================
-template <IsGeometry Geometry, uint32_t D, uint32_t MaxAcc, bool UseKahan>
+template <IsGeometry Geometry, uint32_t D, bool UseKahan>
 __global__ void __launch_bounds__(128) compute_gradient_wrt_payload_kernel(
     __grid_constant__ const GradWRTPayloadKernelParams<Geometry, D> params) {
+
+  constexpr uint32_t MaxAcc = payload_grad_max_acc<Geometry, D, UseKahan>();
 
   const uint32_t warp_id = threadIdx.x / 32;
   const uint32_t lane_id = threadIdx.x % 32;
@@ -3860,14 +3875,11 @@ template <IsGeometry Geometry, uint32_t D, bool UseKahan>
 void launch_gradient_wrt_payload(
     const GradWRTPayloadKernelParams<Geometry, D> &kernel_params, int device_id,
     const cudaStream_t &stream) {
-  constexpr uint32_t MaxAcc = payload_grad_max_acc<Geometry, D, UseKahan>();
-
   if (kernel_params.query_count <= 32) {
     constexpr uint32_t threads = 256;
     const uint32_t blocks =
         (kernel_params.geometry_count + threads - 1) / threads;
-    compute_gradient_wrt_payload_single_leaf_kernel<Geometry, D, MaxAcc,
-                                                    UseKahan>
+    compute_gradient_wrt_payload_single_leaf_kernel<Geometry, D, UseKahan>
         <<<blocks, threads, 0, stream>>>(kernel_params);
     CUDA_CHECK(cudaGetLastError());
     return;
@@ -3881,13 +3893,12 @@ void launch_gradient_wrt_payload(
   int sm_count = 0;
   CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(
       &blocks_per_sm,
-      compute_gradient_wrt_payload_kernel<Geometry, D, MaxAcc, UseKahan>,
-      threads, 0));
+      compute_gradient_wrt_payload_kernel<Geometry, D, UseKahan>, threads, 0));
   CUDA_CHECK(cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount,
                                     device_id));
   const int blocks = std::max(blocks_per_sm, 1) * sm_count;
 
-  compute_gradient_wrt_payload_kernel<Geometry, D, MaxAcc, UseKahan>
+  compute_gradient_wrt_payload_kernel<Geometry, D, UseKahan>
       <<<blocks, threads, 0, stream>>>(kernel_params);
   CUDA_CHECK(cudaGetLastError());
 }

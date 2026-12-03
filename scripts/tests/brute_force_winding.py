@@ -671,6 +671,161 @@ def pytorch_point_normal_query_grads_chunked_64(
 
 
 # =============================================================================
+# Forward references (float64, no autograd graph)
+# =============================================================================
+def pytorch_triangle_winding_forward_chunked_64(
+    vertices: torch.Tensor,
+    queries: torch.Tensor,
+    eps_tensor: torch.Tensor,
+    scale: float,
+    reg_mode: str = "sharp",
+    chunk_size: int = 50,
+) -> torch.Tensor:
+    """Exact float64 forward winding numbers for a triangle soup.
+
+    Matches `brute_force_winding_numbers_triangle_soup`.
+    Returns a (M,) float64 tensor.
+    """
+    num_queries = queries.shape[0]
+    inv_two_pi = 1.0 / (2.0 * math.pi)
+    inv_sqrt2 = 1.0 / math.sqrt(2.0)
+    apply_bump = float(eps_tensor.detach()) > 0.0
+
+    out = torch.zeros(num_queries, dtype=torch.float64, device=queries.device)
+
+    v0 = vertices[:, 0, :][None, :, :]
+    v1 = vertices[:, 1, :][None, :, :]
+    v2 = vertices[:, 2, :][None, :, :]
+
+    for i in range(0, num_queries, chunk_size):
+        q_chunk = queries[i : i + chunk_size]
+        eps_world = eps_tensor * scale
+
+        qbc = q_chunk[:, None, :]
+        a = v0 - qbc
+        b = v1 - qbc
+        c = v2 - qbc
+
+        r_a, r_b, r_c = torch_regularized_edge_lengths(a, b, c, eps_world, reg_mode)
+        inv_a = 1.0 / r_a
+        inv_b = 1.0 / r_b
+        inv_c = 1.0 / r_c
+
+        cos_ab = torch.sum(a * b, dim=-1) * inv_a * inv_b
+        cos_ac = torch.sum(a * c, dim=-1) * inv_a * inv_c
+        cos_bc = torch.sum(b * c, dim=-1) * inv_b * inv_c
+
+        cross_bc = torch.cross(b, c, dim=-1)
+        det_norm = torch.sum(a * cross_bc, dim=-1) * inv_a * inv_b * inv_c
+        div_norm = 1.0 + cos_ab + cos_ac + cos_bc
+
+        if apply_bump:
+            u = (det_norm * det_norm + div_norm * div_norm) / (eps_tensor * eps_tensor)
+            w = torch_angular_bump(u)
+            shift = eps_tensor * inv_sqrt2 * w
+            det_norm = det_norm + shift
+            div_norm = div_norm + shift
+
+        sol_angle = torch.atan2(det_norm, div_norm) * inv_two_pi
+        out[i : i + chunk_size] = sol_angle.sum(dim=-1)
+
+    return out
+
+
+def pytorch_mesh_winding_forward_chunked_64(
+    vertices: torch.Tensor,
+    indices: torch.Tensor,
+    queries: torch.Tensor,
+    eps_tensor: torch.Tensor,
+    scale: float,
+    reg_mode: str = "sharp",
+    chunk_size: int = 50,
+) -> torch.Tensor:
+    """Exact float64 forward winding numbers for a shared-vertex mesh.
+
+    Matches `brute_force_winding_numbers_mesh`.
+    """
+    tri_v = vertices[indices]  # (N, 3, 3)
+    return pytorch_triangle_winding_forward_chunked_64(
+        tri_v,
+        queries,
+        eps_tensor,
+        scale,
+        reg_mode=reg_mode,
+        chunk_size=chunk_size,
+    )
+
+
+def pytorch_point_normal_winding_forward_chunked_64(
+    points: torch.Tensor,
+    normals: torch.Tensor,
+    queries: torch.Tensor,
+    eps_tensor: torch.Tensor,
+    scale: float,
+    s_regularization_fn: Optional[Callable[[torch.Tensor], torch.Tensor]] = None,
+    chunk_size: int = 50,
+) -> torch.Tensor:
+    """Exact float64 forward winding numbers for point-normal surfels.
+
+    Matches `brute_force_winding_numbers_point_normal`.
+    """
+    num_queries = queries.shape[0]
+    four_over_3sqrt_pi = 4.0 / (3.0 * math.sqrt(math.pi))
+    inv_four_pi = 1.0 / (4.0 * math.pi)
+
+    eps_value = float(eps_tensor.detach())
+    use_reg = eps_value > 0.0
+    if use_reg and s_regularization_fn is None:
+        raise ValueError(
+            "s_regularization_fn is required when eps > 0 "
+            "(the CUDA kernel uses S_regularization for the mid field)."
+        )
+
+    out = torch.zeros(num_queries, dtype=torch.float64, device=queries.device)
+
+    p_bc = points[None, :, :]
+    n_bc = normals[None, :, :]
+
+    for i in range(0, num_queries, chunk_size):
+        q_chunk = queries[i : i + chunk_size]
+        q_bc = q_chunk[:, None, :]
+
+        if use_reg:
+            inv_epsilon_world = 1.0 / (eps_tensor * scale)
+            near_limit_constant = four_over_3sqrt_pi * (inv_epsilon_world**3)
+        else:
+            inv_epsilon_world = None
+            near_limit_constant = None
+
+        d = p_bc - q_bc
+        dist2 = torch.sum(d * d, dim=-1)
+
+        inv_distance = torch.rsqrt(dist2 + 1e-30)
+        inv_dist2 = inv_distance * inv_distance
+        inv_dist3 = inv_dist2 * inv_distance
+
+        dot_n_d = torch.sum(n_bc * d, dim=-1)
+
+        if use_reg:
+            distance = dist2 * inv_distance
+            t = distance * inv_epsilon_world
+            s_val = s_regularization_fn(t)
+            s_reg_term = s_val * inv_dist3
+            s_over_dist3 = torch.where(
+                t < 0.1,
+                near_limit_constant,
+                torch.where(t < 2.0, s_reg_term, inv_dist3),
+            )
+        else:
+            s_over_dist3 = inv_dist3
+
+        contributions = dot_n_d * inv_four_pi * s_over_dist3
+        out[i : i + chunk_size] = contributions.sum(dim=-1)
+
+    return out
+
+
+# =============================================================================
 # Validation
 # =============================================================================
 def validate_gradients(
@@ -870,11 +1025,87 @@ def _as_eps_tensor(
     return eps_grad_64.detach().to(torch.float32).reshape(1)
 
 
+def validate_forward_winding(
+    cuda_wn: torch.Tensor,
+    ref_wn: torch.Tensor,
+    label: str,
+    abs_tol: float = 5e-4,
+    rel_norm_tol: float = 1e-4,
+    rel_max_tol: float = 5e-3,
+    signal_threshold: float = 1e-5,
+) -> bool:
+    """Compare forward winding numbers between CUDA and float64 reference."""
+    cuda_flat = cuda_wn.detach().float().cpu().reshape(-1)
+    ref_flat = ref_wn.detach().float().cpu().reshape(-1)
+
+    abs_diff = (cuda_flat - ref_flat).abs()
+    max_abs_err = abs_diff.max().item()
+    mean_abs_err = abs_diff.mean().item()
+
+    norm_ref = torch.linalg.norm(ref_flat).item()
+    norm_cuda = torch.linalg.norm(cuda_flat).item()
+    norm_diff = torch.linalg.norm(cuda_flat - ref_flat).item()
+    rel_norm_err = norm_diff / (norm_ref + 1e-30)
+
+    max_ref = ref_flat.abs().max().item()
+
+    if norm_ref > 1e-9 and norm_cuda > 1e-9:
+        cosine = torch.dot(cuda_flat, ref_flat).item() / (norm_ref * norm_cuda)
+    else:
+        cosine = float("nan")
+
+    signal_mask = ref_flat.abs() > signal_threshold
+    if signal_mask.any():
+        rel_err = abs_diff[signal_mask] / ref_flat[signal_mask].abs()
+        max_rel_err = rel_err.max().item()
+        mean_rel_err = rel_err.mean().item()
+        p99_rel_err = torch.quantile(rel_err, 0.99).item()
+    else:
+        max_rel_err = mean_rel_err = p99_rel_err = float("nan")
+
+    print(f"\n=== Forward Winding Numbers: {label} ===")
+    print(f"  Shape:                       {tuple(cuda_wn.shape)}")
+    print(f"  Reference |w| max:           {max_ref:.6e}")
+    print(f"  Max Absolute Error:          {max_abs_err:.6e}")
+    print(f"  Mean Absolute Error:         {mean_abs_err:.6e}")
+    print(
+        f"  Relative Norm Error:         {rel_norm_err:.6e}   (tol {rel_norm_tol:.1e})"
+    )
+    print(f"  Global Cosine Similarity:    {cosine:.8f}")
+    if signal_mask.any():
+        print(
+            f"  Signal coverage:             "
+            f"{signal_mask.sum().item()}/{signal_mask.numel()}"
+        )
+        print(f"  Masked Rel Err | mean:       {mean_rel_err:.6e}")
+        print(f"  Masked Rel Err | p99:        {p99_rel_err:.6e}")
+        print(
+            f"  Masked Rel Err | max:        {max_rel_err:.6e}   (tol {rel_max_tol:.1e})"
+        )
+
+    passed = (
+        max_abs_err < abs_tol
+        and rel_norm_err < rel_norm_tol
+        and (math.isnan(max_rel_err) or max_rel_err < rel_max_tol)
+    )
+    if passed:
+        print(f"\n\033[92m  ✓ SUCCESS: {label} forward winding numbers match.\033[0m")
+    else:
+        print(f"\n\033[91m  ✗ FAILURE: {label} forward winding numbers.\033[0m")
+    return passed
+
+
 # =============================================================================
 # Tests
 # =============================================================================
 def test_triangle_gradients(
-    vertices, indices, query_mode, query_count, epsilon, reg_mode, seed=0,
+    vertices,
+    indices,
+    query_mode,
+    query_count,
+    epsilon,
+    reg_mode,
+    seed=0,
 ) -> dict[str, bool]:
     """Verify triangle-soup primitive AND query gradients against autograd."""
     print(f"\n=== Triangle Gradients: eps={epsilon:g}, reg={reg_mode} ===")
@@ -898,12 +1129,22 @@ def test_triangle_gradients(
 
     # --- Primitive gradients ---
     winder.brute_force_gradients_triangle_soup(
-        g_out_tensor, t_tensor, q_tensor, cuda_grads, cuda_eps_grad,
-        epsilon, stream,
+        g_out_tensor,
+        t_tensor,
+        q_tensor,
+        cuda_grads,
+        cuda_eps_grad,
+        epsilon,
+        stream,
     )
     # --- Query gradients ---
     winder.brute_force_query_gradients_triangle_soup(
-        g_out_tensor, t_tensor, q_tensor, cuda_q_grads, epsilon, stream,
+        g_out_tensor,
+        t_tensor,
+        q_tensor,
+        cuda_q_grads,
+        epsilon,
+        stream,
     )
 
     print(
@@ -916,7 +1157,12 @@ def test_triangle_gradients(
     # Primitive reference
     eps_t = torch.tensor(epsilon, dtype=torch.float64, requires_grad=True)
     ref_grads_64, ref_eps_grad_64 = pytorch_triangle_winding_grads_chunked_64(
-        t_64, q_64, g_out_64, eps_tensor=eps_t, scale=scale, reg_mode=reg_mode,
+        t_64,
+        q_64,
+        g_out_64,
+        eps_tensor=eps_t,
+        scale=scale,
+        reg_mode=reg_mode,
     )
     ref_grads_32 = ref_grads_64.to(torch.float32)
     ref_eps_32 = _as_eps_tensor(ref_eps_grad_64)
@@ -924,27 +1170,70 @@ def test_triangle_gradients(
     # Query reference (fresh eps tensor so its .grad doesn't contaminate)
     eps_t_q = torch.tensor(epsilon, dtype=torch.float64, requires_grad=True)
     ref_q_64 = pytorch_triangle_query_grads_chunked_64(
-        t_64, q_64, g_out_64, eps_tensor=eps_t_q, scale=scale, reg_mode=reg_mode,
+        t_64,
+        q_64,
+        g_out_64,
+        eps_tensor=eps_t_q,
+        scale=scale,
+        reg_mode=reg_mode,
     )
     ref_q_32 = ref_q_64.to(torch.float32)
 
     ok_geom = validate_gradients(
-        cuda_grads, ref_grads_32,
+        cuda_grads,
+        ref_grads_32,
         f"Triangles eps={epsilon:g} reg={reg_mode}",
     )
     ok_eps = validate_scalar_gradient(
-        cuda_eps_grad, ref_eps_32,
+        cuda_eps_grad,
+        ref_eps_32,
         f"Triangles eps={epsilon:g} reg={reg_mode}",
     )
+
     ok_q = validate_gradients(
-        cuda_q_grads, ref_q_32,
+        cuda_q_grads,
+        ref_q_32,
         f"Triangle query eps={epsilon:g} reg={reg_mode}",
     )
-    return {"primitive": ok_geom and ok_eps, "query": ok_q}
+
+    # --- Forward winding numbers ---
+    cuda_wn = torch.empty(query_count, dtype=torch.float32).cuda()
+    winder.brute_force_winding_numbers_triangle_soup(
+        t_tensor,
+        q_tensor,
+        cuda_wn,
+        epsilon,
+        stream,
+    )
+    eps_t_fwd = torch.tensor(epsilon, dtype=torch.float64)
+    ref_wn_64 = pytorch_triangle_winding_forward_chunked_64(
+        t_64,
+        q_64,
+        eps_t_fwd,
+        scale,
+        reg_mode=reg_mode,
+    )
+    ok_fwd = validate_forward_winding(
+        cuda_wn,
+        ref_wn_64,
+        f"Triangle forward eps={epsilon:g} reg={reg_mode}",
+    )
+
+    return {
+        "forward": ok_fwd,
+        "primitive": ok_geom and ok_eps,
+        "query": ok_q,
+    }
 
 
 def test_mesh_gradients(
-    vertices, indices, query_mode, query_count, epsilon, reg_mode, seed=0,
+    vertices,
+    indices,
+    query_mode,
+    query_count,
+    epsilon,
+    reg_mode,
+    seed=0,
 ) -> dict[str, bool]:
     """Verify shared-vertex mesh primitive AND query gradients against autograd."""
     print(f"\n=== Mesh Gradients: eps={epsilon:g}, reg={reg_mode} ===")
@@ -967,11 +1256,23 @@ def test_mesh_gradients(
     stream = torch.cuda.current_stream().cuda_stream
 
     winder.brute_force_gradients_mesh(
-        g_out_tensor, v_tensor, idx_u32, q_tensor, cuda_grads, cuda_eps_grad,
-        epsilon, stream,
+        g_out_tensor,
+        v_tensor,
+        idx_u32,
+        q_tensor,
+        cuda_grads,
+        cuda_eps_grad,
+        epsilon,
+        stream,
     )
     winder.brute_force_query_gradients_mesh(
-        g_out_tensor, v_tensor, idx_u32, q_tensor, cuda_q_grads, epsilon, stream,
+        g_out_tensor,
+        v_tensor,
+        idx_u32,
+        q_tensor,
+        cuda_q_grads,
+        epsilon,
+        stream,
     )
 
     print(f"Evaluating PyTorch float64 autograd across {len(vertices)} vertices...")
@@ -981,7 +1282,12 @@ def test_mesh_gradients(
 
     eps_t = torch.tensor(epsilon, dtype=torch.float64, requires_grad=True)
     ref_grads_64, ref_eps_grad_64 = pytorch_mesh_winding_grads_chunked_64(
-        v_64, idx_i64, q_64, g_out_64, eps_tensor=eps_t, scale=scale,
+        v_64,
+        idx_i64,
+        q_64,
+        g_out_64,
+        eps_tensor=eps_t,
+        scale=scale,
         reg_mode=reg_mode,
     )
     ref_grads_32 = ref_grads_64.to(torch.float32)
@@ -989,28 +1295,72 @@ def test_mesh_gradients(
 
     eps_t_q = torch.tensor(epsilon, dtype=torch.float64, requires_grad=True)
     ref_q_64 = pytorch_mesh_query_grads_chunked_64(
-        v_64, idx_i64, q_64, g_out_64, eps_tensor=eps_t_q, scale=scale,
+        v_64,
+        idx_i64,
+        q_64,
+        g_out_64,
+        eps_tensor=eps_t_q,
+        scale=scale,
         reg_mode=reg_mode,
     )
     ref_q_32 = ref_q_64.to(torch.float32)
 
     ok_geom = validate_gradients(
-        cuda_grads, ref_grads_32,
+        cuda_grads,
+        ref_grads_32,
         f"Mesh eps={epsilon:g} reg={reg_mode}",
     )
     ok_eps = validate_scalar_gradient(
-        cuda_eps_grad, ref_eps_32,
+        cuda_eps_grad,
+        ref_eps_32,
         f"Mesh eps={epsilon:g} reg={reg_mode}",
     )
+
     ok_q = validate_gradients(
-        cuda_q_grads, ref_q_32,
+        cuda_q_grads,
+        ref_q_32,
         f"Mesh query eps={epsilon:g} reg={reg_mode}",
     )
-    return {"primitive": ok_geom and ok_eps, "query": ok_q}
+
+    # --- Forward winding numbers ---
+    cuda_wn = torch.empty(query_count, dtype=torch.float32).cuda()
+    winder.brute_force_winding_numbers_mesh(
+        v_tensor,
+        idx_u32,
+        q_tensor,
+        cuda_wn,
+        epsilon,
+        stream,
+    )
+    eps_t_fwd = torch.tensor(epsilon, dtype=torch.float64)
+    ref_wn_64 = pytorch_mesh_winding_forward_chunked_64(
+        v_64,
+        idx_i64,
+        q_64,
+        eps_t_fwd,
+        scale,
+        reg_mode=reg_mode,
+    )
+    ok_fwd = validate_forward_winding(
+        cuda_wn,
+        ref_wn_64,
+        f"Mesh forward eps={epsilon:g} reg={reg_mode}",
+    )
+
+    return {
+        "forward": ok_fwd,
+        "primitive": ok_geom and ok_eps,
+        "query": ok_q,
+    }
 
 
 def test_point_normal_gradients(
-    vertices, indices, query_mode, query_count, epsilon, seed=0,
+    vertices,
+    indices,
+    query_mode,
+    query_count,
+    epsilon,
+    seed=0,
 ) -> dict[str, bool]:
     """Verify point-normal primitive AND query gradients against autograd."""
     print(f"\n=== PointNormal Gradients: eps={epsilon:g} ===")
@@ -1040,11 +1390,22 @@ def test_point_normal_gradients(
     stream = torch.cuda.current_stream().cuda_stream
 
     winder.brute_force_gradients_point_normal(
-        g_out_tensor, p_tensor, n_tensor, q_tensor, cuda_grads, cuda_eps_grad,
-        epsilon, stream,
+        g_out_tensor,
+        p_tensor,
+        n_tensor,
+        q_tensor,
+        cuda_grads,
+        cuda_eps_grad,
+        epsilon,
+        stream,
     )
     winder.brute_force_query_gradients_point_normal(
-        g_out_tensor, p_tensor, n_tensor, q_tensor, cuda_q_grads, epsilon,
+        g_out_tensor,
+        p_tensor,
+        n_tensor,
+        q_tensor,
+        cuda_q_grads,
+        epsilon,
         stream,
     )
 
@@ -1060,7 +1421,12 @@ def test_point_normal_gradients(
     eps_t = torch.tensor(epsilon, dtype=torch.float64, requires_grad=True)
     ref_p_grad_64, ref_n_grad_64, ref_eps_grad_64 = (
         pytorch_point_normal_grads_chunked_64(
-            p_64, n_64, q_64, g_out_64, eps_tensor=eps_t, scale=scale,
+            p_64,
+            n_64,
+            q_64,
+            g_out_64,
+            eps_tensor=eps_t,
+            scale=scale,
             s_regularization_fn=cuda_s_regularization,
         )
     )
@@ -1070,24 +1436,69 @@ def test_point_normal_gradients(
 
     eps_t_q = torch.tensor(epsilon, dtype=torch.float64, requires_grad=True)
     ref_q_64 = pytorch_point_normal_query_grads_chunked_64(
-        p_64, n_64, q_64, g_out_64, eps_tensor=eps_t_q, scale=scale,
+        p_64,
+        n_64,
+        q_64,
+        g_out_64,
+        eps_tensor=eps_t_q,
+        scale=scale,
         s_regularization_fn=cuda_s_regularization,
     )
     ref_q_32 = ref_q_64.to(torch.float32)
 
     ok_n = validate_gradients(
-        cuda_n_grads, ref_n_grad_32, f"PointNormal(n) eps={epsilon:g}",
+        cuda_n_grads,
+        ref_n_grad_32,
+        f"PointNormal(n) eps={epsilon:g}",
     )
     ok_p = validate_gradients(
-        cuda_p_grads, ref_p_grad_32, f"PointNormal(p) eps={epsilon:g}",
+        cuda_p_grads,
+        ref_p_grad_32,
+        f"PointNormal(p) eps={epsilon:g}",
     )
     ok_eps = validate_scalar_gradient(
-        cuda_eps_grad, ref_eps_32, f"PointNormal(eps) eps={epsilon:g}",
+        cuda_eps_grad,
+        ref_eps_32,
+        f"PointNormal(eps) eps={epsilon:g}",
     )
+
     ok_q = validate_gradients(
-        cuda_q_grads, ref_q_32, f"PointNormal(query) eps={epsilon:g}",
+        cuda_q_grads,
+        ref_q_32,
+        f"PointNormal(query) eps={epsilon:g}",
     )
-    return {"primitive": ok_n and ok_p and ok_eps, "query": ok_q}
+
+    # --- Forward winding numbers ---
+    cuda_wn = torch.empty(query_count, dtype=torch.float32).cuda()
+    winder.brute_force_winding_numbers_point_normal(
+        p_tensor,
+        n_tensor,
+        q_tensor,
+        cuda_wn,
+        epsilon,
+        stream,
+    )
+    eps_t_fwd = torch.tensor(epsilon, dtype=torch.float64)
+    ref_wn_64 = pytorch_point_normal_winding_forward_chunked_64(
+        p_64,
+        n_64,
+        q_64,
+        eps_t_fwd,
+        scale,
+        s_regularization_fn=cuda_s_regularization,
+    )
+    ok_fwd = validate_forward_winding(
+        cuda_wn,
+        ref_wn_64,
+        f"PointNormal forward eps={epsilon:g}",
+    )
+
+    return {
+        "forward": ok_fwd,
+        "primitive": ok_n and ok_p and ok_eps,
+        "query": ok_q,
+    }
+
 
 # =============================================================================
 # Mesh slicing helpers
@@ -1187,51 +1598,69 @@ def main() -> None:
 
         if args.geometry_type in ["Triangle", "all"]:
             per_eps["Triangle"] = test_triangle_gradients(
-                vertices, indices, args.query_mode, args.query_count,
-                eps, args.reg_mode, seed=args.seed,
+                vertices,
+                indices,
+                args.query_mode,
+                args.query_count,
+                eps,
+                args.reg_mode,
+                seed=args.seed,
             )
 
         if args.geometry_type in ["Mesh", "all"]:
             per_eps["Mesh"] = test_mesh_gradients(
-                vertices, indices, args.query_mode, args.query_count,
-                eps, args.reg_mode, seed=args.seed,
+                vertices,
+                indices,
+                args.query_mode,
+                args.query_count,
+                eps,
+                args.reg_mode,
+                seed=args.seed,
             )
 
         if args.geometry_type in ["PointNormal", "all"]:
             per_eps["PointNormal"] = test_point_normal_gradients(
-                vertices, indices, args.query_mode, args.query_count,
-                eps, seed=args.seed,
+                vertices,
+                indices,
+                args.query_mode,
+                args.query_count,
+                eps,
+                seed=args.seed,
             )
 
         results.append((eps, per_eps))
 
-    print(f"\n{'=' * 84}")
+    print(f"\n{'=' * 108}")
     print("  Summary")
-    print(f"{'=' * 84}")
+    print(f"{'=' * 108}")
     print(
         f"  {'epsilon':>9} | {'reg':>8} | "
-        f"{'Tri':>5} | {'Tri-q':>6} | "
-        f"{'Mesh':>5} | {'Mesh-q':>7} | "
-        f"{'PN':>5} | {'PN-q':>6}"
+        f"{'Tri-fw':>6} {'Tri':>5} {'Tri-q':>5} | "
+        f"{'Mesh-fw':>7} {'Mesh':>5} {'Mesh-q':>6} | "
+        f"{'PN-fw':>5} {'PN':>5} {'PN-q':>5}"
     )
-    print("-" * 84)
+    print("-" * 108)
 
     def _cell(per_eps, geom, kind):
         if geom not in per_eps:
-            return "  n/a "
-        return "  ✓   " if per_eps[geom].get(kind, False) else "  ✗   "
+            return " n/a "
+        return "  ✓  " if per_eps[geom].get(kind, False) else "  ✗  "
 
     for eps, per_eps in results:
         print(
             f"  {eps:>9.5f} | {args.reg_mode:>8} | "
-            f"{_cell(per_eps, 'Triangle', 'primitive')} | "
-            f"{_cell(per_eps, 'Triangle', 'query')} | "
-            f"{_cell(per_eps, 'Mesh', 'primitive')} | "
-            f"{_cell(per_eps, 'Mesh', 'query')} | "
-            f"{_cell(per_eps, 'PointNormal', 'primitive')} | "
-            f"{_cell(per_eps, 'PointNormal', 'query')}"
+            f"{_cell(per_eps, 'Triangle', 'forward'):>6} "
+            f"{_cell(per_eps, 'Triangle', 'primitive'):>5} "
+            f"{_cell(per_eps, 'Triangle', 'query'):>5} | "
+            f"{_cell(per_eps, 'Mesh', 'forward'):>7} "
+            f"{_cell(per_eps, 'Mesh', 'primitive'):>5} "
+            f"{_cell(per_eps, 'Mesh', 'query'):>6} | "
+            f"{_cell(per_eps, 'PointNormal', 'forward'):>5} "
+            f"{_cell(per_eps, 'PointNormal', 'primitive'):>5} "
+            f"{_cell(per_eps, 'PointNormal', 'query'):>5}"
         )
-    print(f"{'=' * 84}")
+    print(f"{'=' * 108}")
+
 
 
 if __name__ == "__main__":
