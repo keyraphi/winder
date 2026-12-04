@@ -1,10 +1,11 @@
 from . import types
 
 from .winder_module import (
+
         WindingField,
         WindingFieldAdjoint,
         PayloadField,
-        PayloadFieldGeometryGradient,
+        PayloadFieldAdjoint,
         brute_force_winding_numbers_mesh,
         brute_force_winding_numbers_point_normal,
         brute_force_winding_numbers_triangle_soup,
@@ -29,10 +30,10 @@ from .winder_module import (
 )
 
 __all__ = [
-
     "WindingField",
     "WindingFieldAdjoint",
     "PayloadField",
+    "PayloadFieldAdjoint",
     "brute_force_winding_numbers_mesh",
     "brute_force_winding_numbers_point_normal",
     "brute_force_winding_numbers_triangle_soup",
