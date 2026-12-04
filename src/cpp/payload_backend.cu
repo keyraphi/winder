@@ -493,7 +493,7 @@ auto PayloadFieldImpl<Geometry, D>::evaluate(
   CUDA_CHECK(
       cudaMallocAsync(&global_counter, sizeof(uint32_t), compute_stream));
 
-  ComputePayloadWindingNumbersParams<Geometry, D> params{
+  PayloadFieldParams<Geometry, D> params{
       .queries = queries_vec3,
       .sort_indirections = queries_to_internal,
       .bvh8_nodes = m_bvh8_nodes,
@@ -513,7 +513,7 @@ auto PayloadFieldImpl<Geometry, D>::evaluate(
       .scene_scale = scene_scale,
       .norm = m_norm};
 
-  compute_payload_winding_numbers<Geometry, D>(params, m_device, compute_stream,
+  payload_field<Geometry, D>(params, m_device, compute_stream,
                                                use_kahan);
 
   CUDA_CHECK(cudaFreeAsync(queries_to_internal, compute_stream));
@@ -566,7 +566,7 @@ auto PayloadFieldImpl<Geometry, D>::query_gradients(
   CUDA_CHECK(
       cudaMallocAsync(&global_counter, sizeof(uint32_t), compute_stream));
 
-  ComputePayloadQueryGradientParams<Geometry, D> params{
+  PayloadFieldGradWRTQueryParams<Geometry, D> params{
       .queries = queries_vec3,
       .sort_indirections = queries_to_internal,
       .bvh8_nodes = m_bvh8_nodes,
@@ -587,7 +587,7 @@ auto PayloadFieldImpl<Geometry, D>::query_gradients(
       .scene_scale = scene_scale,
       .norm = m_norm};
 
-  query_gradient_traversal_payload<Geometry, D>(params, m_device,
+  payload_field_grad_wrt_queries<Geometry, D>(params, m_device,
                                                 compute_stream, use_kahan);
 
   CUDA_CHECK(cudaFreeAsync(queries_to_internal, compute_stream));

@@ -122,7 +122,7 @@ def main():
     normals = 15 * torch.randn([args.geometry_count, 3], device=device)
     # points = torch.tensor([[0, 0, 0]], dtype=torch.float32, device=device)
     # normals = torch.tensor([[0, 1, 0]], dtype=torch.float32, device=device)
-    engine = winder.WindingNumberEngine(points, normals)
+    engine = winder.WindingField(points, normals)
     torch.cuda.synchronize()
 
     queries = create_query_grid(args.query_grid_resolution, args.grid_extend)

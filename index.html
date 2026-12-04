@@ -1506,7 +1506,7 @@
                   over $j$ in the first case and over $i$ in the second. Both gradients have to be evaluated independently.
                   That is why Winder exposes both a primitive-side pass
                   (<code>brute_force_gradients_*</code>, <code>WindingFieldAdjoint</code>) and a query-side pass
-                  (<code>brute_force_winding_number_grad_wrt_queries_*</code>, <code>WindingNumberEngine.compute_query_gradients</code>).
+                  (<code>brute_force_winding_number_grad_wrt_queries_*</code>, <code>WindingField.compute_query_gradients</code>).
               </p>
           </div>
 
@@ -1669,7 +1669,7 @@
                   $\mathcal{O}(M \log N)$ for $M$ queries over $N$ primitives. In contrast to the primitive gradient pass
                   (which requires the query tree to be built once and re-used across many primitive traversals), the query
                   gradient pass uses the geometry BVH8 built at engine construction time — which is exactly why
-                  <code>WindingNumberEngine.compute_query_gradients</code> can be called repeatedly with different adjoints
+                  <code>WindingField.compute_query_gradients</code> can be called repeatedly with different adjoints
                   without paying any tree-construction cost.
               </p>
           </div>

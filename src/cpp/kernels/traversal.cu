@@ -519,8 +519,8 @@ __global__ void traverse_single_leaf_kernel(
 }
 
 template <IsGeometry Geometry>
-void compute_winding_numbers(
-    const ComputeWindingNumbersParams<Geometry> &params, int device_id,
+void winding_field(
+    const WindingFieldParams<Geometry> &params, int device_id,
     const cudaStream_t &stream) {
   if (params.query_count == 0) {
     return;
@@ -574,8 +574,8 @@ void compute_winding_numbers(
 }
 
 template <IsGeometry Geometry>
-void query_gradient_traversal(
-    const ComputeQueryGradientParams<Geometry> &params, int device_id,
+void winding_field_grad_wrt_queries(
+    const WindingFieldGradWRTQueryParams<Geometry> &params, int device_id,
     const cudaStream_t &stream) {
   if (params.query_count == 0) {
     return;
@@ -628,7 +628,7 @@ void query_gradient_traversal(
   CUDA_CHECK(cudaGetLastError());
 }
 
-__global__ void compute_point_normal_gradient_single_leaf_kernel(
+__global__ void winding_field_grad_wrt_geometry_point_normal_single_leaf_kernel(
     const Vec3 *__restrict__ points, const Vec3 *__restrict__ normals,
     const uint32_t *__restrict__ sort_indirections,
     const SoAView<Vec3> sorted_queries,
@@ -681,7 +681,7 @@ __global__ void compute_point_normal_gradient_single_leaf_kernel(
 }
 
 // Parameter struct to save registers
-struct PointNormalGradientKernelParams {
+struct WindingFieldGradWrtPointNormalKernelParams {
   const Vec3 *points;
   const Vec3 *normals;
   const uint32_t *sort_indirections;
@@ -701,8 +701,8 @@ struct PointNormalGradientKernelParams {
   SceneNormalization norm;
 };
 
-__global__ void __launch_bounds__(128) compute_point_normal_gradient_kernel(
-    __grid_constant__ const PointNormalGradientKernelParams params) {
+__global__ void __launch_bounds__(128) winding_field_grad_wrt_geometry_point_normal_kernel(
+    __grid_constant__ const WindingFieldGradWrtPointNormalKernelParams params) {
   const uint32_t warp_id = threadIdx.x / 32;
   const uint32_t lane_id = threadIdx.x % 32;
 
@@ -907,8 +907,8 @@ __global__ void __launch_bounds__(128) compute_point_normal_gradient_kernel(
   } // grid while
 }
 
-void compute_point_normal_gradients(
-    const ComputeGradientsPointNormalParams &params, int device_id,
+void winding_field_grad_wrt_point_normal(
+    const WindingFieldGradWRTPointNormalParams &params, int device_id,
     const cudaStream_t &stream) {
   if (params.geometry_count == 0) {
     return;
@@ -919,7 +919,7 @@ void compute_point_normal_gradients(
   if (params.query_count <= 32) {
     uint32_t threads = 256;
     uint32_t blocks = (params.geometry_count + threads - 1) / threads;
-    compute_point_normal_gradient_single_leaf_kernel<<<blocks, threads, 0,
+    winding_field_grad_wrt_geometry_point_normal_single_leaf_kernel<<<blocks, threads, 0,
                                                        stream>>>(
         params.points, params.normals, params.sort_indirections,
         params.sorted_queries, params.sorted_grad_outputs, params.query_count,
@@ -939,13 +939,13 @@ void compute_point_normal_gradients(
                              cudaMemcpyHostToDevice, stream));
 
   cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-      &blocks_per_sm, compute_point_normal_gradient_kernel, threads, 0);
+      &blocks_per_sm, winding_field_grad_wrt_geometry_point_normal_kernel, threads, 0);
 
   cudaDeviceProp deviceProp;
   cudaGetDeviceProperties(&deviceProp, device_id);
   int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
 
-  PointNormalGradientKernelParams kernel_params{
+  WindingFieldGradWrtPointNormalKernelParams kernel_params{
       .points = params.points,
       .normals = params.normals,
       .sort_indirections = params.sort_indirections,
@@ -963,12 +963,12 @@ void compute_point_normal_gradients(
       .beta = params.beta,
       .reg_context = ctx,
       .norm = params.norm};
-  compute_point_normal_gradient_kernel<<<blocks, threads, 0, stream>>>(
+  winding_field_grad_wrt_geometry_point_normal_kernel<<<blocks, threads, 0, stream>>>(
       kernel_params);
   CUDA_CHECK(cudaGetLastError());
 }
 
-__global__ void compute_triangle_gradient_single_leaf_kernel(
+__global__ void winding_field_grad_wrt_geometry_triangle_single_leaf_kernel(
     const Triangle *__restrict__ triangles,
     const uint32_t *__restrict__ sort_indirections,
     const SoAView<Vec3> sorted_queries,
@@ -1025,7 +1025,7 @@ __global__ void compute_triangle_gradient_single_leaf_kernel(
 }
 
 // Parameter struct to save registers
-struct TriangleGradientKernelParams {
+struct WindingFieldGradWRTTriangleKernelParams {
   const Triangle *triangles;
   const uint32_t *sort_indirections;
   const BVH8Node *bvh8_nodes;
@@ -1045,8 +1045,8 @@ struct TriangleGradientKernelParams {
 };
 
 // Kernel signature using __grid_constant__
-__global__ void __launch_bounds__(128) compute_triangle_gradient_kernel(
-    __grid_constant__ const TriangleGradientKernelParams params) {
+__global__ void __launch_bounds__(128) winding_field_grad_wrt_geometry_triangle_kernel(
+    __grid_constant__ const WindingFieldGradWRTTriangleKernelParams params) {
   const uint32_t warp_id = threadIdx.x / 32;
   const uint32_t lane_id = threadIdx.x % 32;
 
@@ -1249,7 +1249,7 @@ __global__ void __launch_bounds__(128) compute_triangle_gradient_kernel(
   } // grid while
 }
 
-void compute_triangle_gradients(const ComputeGradientsTriangleParams &params,
+void winding_field_grad_wrt_triangle(const WindingFieldGradWRTTriangleParams &params,
                                 int device_id, const cudaStream_t &stream) {
   if (params.geometry_count == 0) {
     return;
@@ -1261,7 +1261,7 @@ void compute_triangle_gradients(const ComputeGradientsTriangleParams &params,
   if (params.query_count <= 32) {
     uint32_t threads = 256;
     uint32_t blocks = (params.geometry_count + threads - 1) / threads;
-    compute_triangle_gradient_single_leaf_kernel<<<blocks, threads, 0,
+    winding_field_grad_wrt_geometry_triangle_single_leaf_kernel<<<blocks, threads, 0,
                                                    stream>>>(
         params.triangles, params.sort_indirections, params.sorted_queries,
         params.sorted_grad_outputs, params.query_count, params.geometry_count,
@@ -1279,13 +1279,13 @@ void compute_triangle_gradients(const ComputeGradientsTriangleParams &params,
                              cudaMemcpyHostToDevice, stream));
 
   cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-      &blocks_per_sm, compute_triangle_gradient_kernel, threads, 0);
+      &blocks_per_sm, winding_field_grad_wrt_geometry_triangle_kernel, threads, 0);
 
   cudaDeviceProp deviceProp;
   cudaGetDeviceProperties(&deviceProp, device_id);
   int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
 
-  TriangleGradientKernelParams kernel_params{
+  WindingFieldGradWRTTriangleKernelParams kernel_params{
       .triangles = params.triangles,
       .sort_indirections = params.sort_indirections,
       .bvh8_nodes = params.bvh8_nodes,
@@ -1302,22 +1302,22 @@ void compute_triangle_gradients(const ComputeGradientsTriangleParams &params,
       .beta = params.beta,
       .reg_context = ctx,
       .norm = params.norm};
-  compute_triangle_gradient_kernel<<<blocks, threads, 0, stream>>>(
+  winding_field_grad_wrt_geometry_triangle_kernel<<<blocks, threads, 0, stream>>>(
       kernel_params);
   CUDA_CHECK(cudaGetLastError());
 }
 
-template void compute_winding_numbers<PointNormal>(
-    const ComputeWindingNumbersParams<PointNormal> &params, int device_id,
+template void winding_field<PointNormal>(
+    const WindingFieldParams<PointNormal> &params, int device_id,
     const cudaStream_t &stream);
-template void compute_winding_numbers<Triangle>(
-    const ComputeWindingNumbersParams<Triangle> &params, int device_id,
+template void winding_field<Triangle>(
+    const WindingFieldParams<Triangle> &params, int device_id,
     const cudaStream_t &stream);
-template void query_gradient_traversal<PointNormal>(
-    const ComputeQueryGradientParams<PointNormal> &params, int device_id,
+template void winding_field_grad_wrt_queries<PointNormal>(
+    const WindingFieldGradWRTQueryParams<PointNormal> &params, int device_id,
     const cudaStream_t &stream);
-template void query_gradient_traversal<Triangle>(
-    const ComputeQueryGradientParams<Triangle> &params, int device_id,
+template void winding_field_grad_wrt_queries<Triangle>(
+    const WindingFieldGradWRTQueryParams<Triangle> &params, int device_id,
     const cudaStream_t &stream);
 
 template <uint32_t D>
@@ -1336,7 +1336,7 @@ static_assert(threads_per_query<128> <= 32,
 //
 // Forward: payload winding field
 template <IsGeometry Geometry, uint32_t D, bool UseKahan>
-__global__ void __launch_bounds__(128) traverse_payload_winding_numbers_kernel(
+__global__ void __launch_bounds__(128) payload_field_kernel(
     const Vec3 *__restrict__ queries,
     const uint32_t *__restrict__ sort_indirections,
     const BVH8Node *__restrict__ bvh8_nodes,
@@ -1631,7 +1631,7 @@ __global__ void __launch_bounds__(128) traverse_payload_winding_numbers_kernel(
 // Single-leaf fallback (geometry_count <= 32)
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D, bool UseKahan>
-__global__ void traverse_payload_single_leaf_kernel(
+__global__ void payload_field_single_leaf_kernel(
     const Vec3 *__restrict__ queries,
     const uint32_t *__restrict__ sort_indirections,
     const SoAView<Geometry> sorted_geometry,
@@ -1735,8 +1735,8 @@ __global__ void traverse_payload_single_leaf_kernel(
 }
 
 template <IsGeometry Geometry, uint32_t D>
-void compute_payload_winding_numbers(
-    const ComputePayloadWindingNumbersParams<Geometry, D> &params,
+void payload_field(
+    const PayloadFieldParams<Geometry, D> &params,
     int device_id, cudaStream_t stream, bool use_kahan) {
   if (params.query_count == 0) {
     return;
@@ -1752,14 +1752,14 @@ void compute_payload_winding_numbers(
     const uint32_t blocks =
         (params.query_count + queries_per_block - 1) / queries_per_block;
     if (use_kahan) {
-      traverse_payload_single_leaf_kernel<Geometry, D, true>
+      payload_field_single_leaf_kernel<Geometry, D, true>
           <<<blocks, threads, 0, stream>>>(
               params.queries, params.sort_indirections, params.sorted_geometry,
               params.sorted_payload, params.payload_dim_user,
               params.query_count, params.geometry_count, params.out_payload,
               ctx, params.norm);
     } else {
-      traverse_payload_single_leaf_kernel<Geometry, D, false>
+      payload_field_single_leaf_kernel<Geometry, D, false>
           <<<blocks, threads, 0, stream>>>(
               params.queries, params.sort_indirections, params.sorted_geometry,
               params.sorted_payload, params.payload_dim_user,
@@ -1785,9 +1785,9 @@ void compute_payload_winding_numbers(
   if (use_kahan) {
     cudaOccupancyMaxActiveBlocksPerMultiprocessor(
         &blocks_per_sm,
-        traverse_payload_winding_numbers_kernel<Geometry, D, true>, threads, 0);
+        payload_field_kernel<Geometry, D, true>, threads, 0);
     int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
-    traverse_payload_winding_numbers_kernel<Geometry, D, true>
+    payload_field_kernel<Geometry, D, true>
         <<<blocks, threads, 0, stream>>>(
             params.queries, params.sort_indirections, params.bvh8_nodes,
             params.bvh8_leaf_pointers, params.node_coefficients,
@@ -1798,10 +1798,10 @@ void compute_payload_winding_numbers(
   } else {
     cudaOccupancyMaxActiveBlocksPerMultiprocessor(
         &blocks_per_sm,
-        traverse_payload_winding_numbers_kernel<Geometry, D, false>, threads,
+        payload_field_kernel<Geometry, D, false>, threads,
         0);
     int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
-    traverse_payload_winding_numbers_kernel<Geometry, D, false>
+    payload_field_kernel<Geometry, D, false>
         <<<blocks, threads, 0, stream>>>(
             params.queries, params.sort_indirections, params.bvh8_nodes,
             params.bvh8_leaf_pointers, params.node_coefficients,
@@ -1814,7 +1814,7 @@ void compute_payload_winding_numbers(
 }
 
 template <IsGeometry Geometry, uint32_t D, bool UseKahan>
-__global__ void __launch_bounds__(128) traverse_payload_query_gradient_kernel(
+__global__ void __launch_bounds__(128) payload_field_grad_wrt_query_kernel(
     const Vec3 *__restrict__ queries,
     const uint32_t *__restrict__ sort_indirections,
     const BVH8Node *__restrict__ bvh8_nodes,
@@ -2120,7 +2120,7 @@ __global__ void __launch_bounds__(128) traverse_payload_query_gradient_kernel(
 }
 
 template <IsGeometry Geometry, uint32_t D, bool UseKahan>
-__global__ void traverse_payload_query_grad_single_leaf_kernel(
+__global__ void payload_field_grad_wrt_query_single_leaf_kernel(
     const Vec3 *__restrict__ queries,
     const uint32_t *__restrict__ sort_indirections,
     const SoAView<Geometry> sorted_geometry,
@@ -2245,8 +2245,8 @@ __global__ void traverse_payload_query_grad_single_leaf_kernel(
 }
 
 template <IsGeometry Geometry, uint32_t D>
-void query_gradient_traversal_payload(
-    const ComputePayloadQueryGradientParams<Geometry, D> &params, int device_id,
+void payload_field_grad_wrt_queries(
+    const PayloadFieldGradWRTQueryParams<Geometry, D> &params, int device_id,
     cudaStream_t stream, bool use_kahan) {
   if (params.query_count == 0) {
     return;
@@ -2261,14 +2261,14 @@ void query_gradient_traversal_payload(
     const uint32_t blocks =
         (params.query_count + queries_per_block - 1) / queries_per_block;
     if (use_kahan) {
-      traverse_payload_query_grad_single_leaf_kernel<Geometry, D, true>
+      payload_field_grad_wrt_query_single_leaf_kernel<Geometry, D, true>
           <<<blocks, threads, 0, stream>>>(
               params.queries, params.sort_indirections, params.sorted_geometry,
               params.sorted_payload, params.payload_dim_user,
               params.grad_output, params.query_count, params.geometry_count,
               params.out_query_gradients, ctx, params.norm);
     } else {
-      traverse_payload_query_grad_single_leaf_kernel<Geometry, D, false>
+      payload_field_grad_wrt_query_single_leaf_kernel<Geometry, D, false>
           <<<blocks, threads, 0, stream>>>(
               params.queries, params.sort_indirections, params.sorted_geometry,
               params.sorted_payload, params.payload_dim_user,
@@ -2295,9 +2295,9 @@ void query_gradient_traversal_payload(
   if (use_kahan) {
     cudaOccupancyMaxActiveBlocksPerMultiprocessor(
         &blocks_per_sm,
-        traverse_payload_query_gradient_kernel<Geometry, D, true>, threads, 0);
+        payload_field_grad_wrt_query_kernel<Geometry, D, true>, threads, 0);
     int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
-    traverse_payload_query_gradient_kernel<Geometry, D, true>
+    payload_field_grad_wrt_query_kernel<Geometry, D, true>
         <<<blocks, threads, 0, stream>>>(
             params.queries, params.sort_indirections, params.bvh8_nodes,
             params.bvh8_leaf_pointers, params.node_coefficients,
@@ -2309,9 +2309,9 @@ void query_gradient_traversal_payload(
   } else {
     cudaOccupancyMaxActiveBlocksPerMultiprocessor(
         &blocks_per_sm,
-        traverse_payload_query_gradient_kernel<Geometry, D, false>, threads, 0);
+        payload_field_grad_wrt_query_kernel<Geometry, D, false>, threads, 0);
     int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
-    traverse_payload_query_gradient_kernel<Geometry, D, false>
+    payload_field_grad_wrt_query_kernel<Geometry, D, false>
         <<<blocks, threads, 0, stream>>>(
             params.queries, params.sort_indirections, params.bvh8_nodes,
             params.bvh8_leaf_pointers, params.node_coefficients,
@@ -2325,11 +2325,11 @@ void query_gradient_traversal_payload(
 }
 
 #define WINDER_INSTANTIATE_PAYLOAD_TRAVERSAL(GEOM, DIM)                        \
-  template void compute_payload_winding_numbers<GEOM, DIM>(                    \
-      const ComputePayloadWindingNumbersParams<GEOM, DIM> &, int,              \
+  template void payload_field<GEOM, DIM>(                    \
+      const PayloadFieldParams<GEOM, DIM> &, int,              \
       cudaStream_t, bool);                                                     \
-  template void query_gradient_traversal_payload<GEOM, DIM>(                   \
-      const ComputePayloadQueryGradientParams<GEOM, DIM> &, int, cudaStream_t, \
+  template void payload_field_grad_wrt_queries<GEOM, DIM>(                   \
+      const PayloadFieldGradWRTQueryParams<GEOM, DIM> &, int, cudaStream_t, \
       bool);
 
 WINDER_INSTANTIATE_PAYLOAD_TRAVERSAL(PointNormal, 1)
@@ -2365,7 +2365,7 @@ template <uint32_t D> constexpr auto shared_payload_capacity() -> uint32_t {
   return use_shared_payload_cache<D>() ? (4 * 32 * D) : 1;
 }
 
-template <uint32_t D> struct PointNormalPayloadGradientKernelParams {
+template <uint32_t D> struct PayloadFieldGradWRTPointNormalKernelParams {
   const Vec3 *points;
   const Vec3 *normals;
   const uint32_t *sort_indirections;
@@ -2392,8 +2392,8 @@ template <uint32_t D> struct PointNormalPayloadGradientKernelParams {
 // Single-leaf kernel — used when query_count <= 32.
 // ===========================================================================
 template <uint32_t D, bool UseKahan>
-__global__ void compute_payload_point_normal_gradient_single_leaf_kernel(
-    __grid_constant__ const PointNormalPayloadGradientKernelParams<D> params) {
+__global__ void payload_field_grad_wrt_geometry_point_normal_single_leaf_kernel(
+    __grid_constant__ const PayloadFieldGradWRTPointNormalKernelParams<D> params) {
 
   const uint32_t my_geometry_idx = blockIdx.x * blockDim.x + threadIdx.x;
 
@@ -2456,8 +2456,8 @@ __global__ void compute_payload_point_normal_gradient_single_leaf_kernel(
 // ===========================================================================
 template <uint32_t D, bool UseKahan>
 __global__ void
-__launch_bounds__(128) compute_payload_point_normal_gradient_kernel(
-    __grid_constant__ const PointNormalPayloadGradientKernelParams<D> params) {
+__launch_bounds__(128) payload_field_grad_wrt_geometry_point_normal_kernel(
+    __grid_constant__ const PayloadFieldGradWRTPointNormalKernelParams<D> params) {
 
   const uint32_t warp_id = threadIdx.x / 32;
   const uint32_t lane_id = threadIdx.x % 32;
@@ -2752,8 +2752,8 @@ __launch_bounds__(128) compute_payload_point_normal_gradient_kernel(
 // Dispatcher
 // ===========================================================================
 template <uint32_t D>
-void compute_payload_point_normal_gradients(
-    const ComputePayloadGradientsPointNormalParams<D> &params, int device_id,
+void payload_field_grad_wrt_geometry_point_normal(
+    const PayloadFieldGradWRTPointNormalParams<D> &params, int device_id,
     const cudaStream_t &stream, bool use_kahan) {
   if (params.geometry_count == 0) {
     return;
@@ -2761,7 +2761,7 @@ void compute_payload_point_normal_gradients(
 
   const auto ctx = PointNormalContext::make(params.epsilon, params.scene_scale);
 
-  PointNormalPayloadGradientKernelParams<D> kernel_params{
+  PayloadFieldGradWRTPointNormalKernelParams<D> kernel_params{
       .points = params.points,
       .normals = params.normals,
       .sort_indirections = params.sort_indirections,
@@ -2787,10 +2787,10 @@ void compute_payload_point_normal_gradients(
     constexpr uint32_t threads = 256;
     const uint32_t blocks = (params.geometry_count + threads - 1) / threads;
     if (use_kahan) {
-      compute_payload_point_normal_gradient_single_leaf_kernel<D, true>
+      payload_field_grad_wrt_geometry_point_normal_single_leaf_kernel<D, true>
           <<<blocks, threads, 0, stream>>>(kernel_params);
     } else {
-      compute_payload_point_normal_gradient_single_leaf_kernel<D, false>
+      payload_field_grad_wrt_geometry_point_normal_single_leaf_kernel<D, false>
           <<<blocks, threads, 0, stream>>>(kernel_params);
     }
     CUDA_CHECK(cudaGetLastError());
@@ -2810,17 +2810,17 @@ void compute_payload_point_normal_gradients(
 
   if (use_kahan) {
     cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-        &blocks_per_sm, compute_payload_point_normal_gradient_kernel<D, true>,
+        &blocks_per_sm, payload_field_grad_wrt_geometry_point_normal_kernel<D, true>,
         threads, 0);
     int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
-    compute_payload_point_normal_gradient_kernel<D, true>
+    payload_field_grad_wrt_geometry_point_normal_kernel<D, true>
         <<<blocks, threads, 0, stream>>>(kernel_params);
   } else {
     cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-        &blocks_per_sm, compute_payload_point_normal_gradient_kernel<D, false>,
+        &blocks_per_sm, payload_field_grad_wrt_geometry_point_normal_kernel<D, false>,
         threads, 0);
     int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
-    compute_payload_point_normal_gradient_kernel<D, false>
+    payload_field_grad_wrt_geometry_point_normal_kernel<D, false>
         <<<blocks, threads, 0, stream>>>(kernel_params);
   }
   CUDA_CHECK(cudaGetLastError());
@@ -2829,32 +2829,32 @@ void compute_payload_point_normal_gradients(
 // ===========================================================================
 // Explicit instantiations
 // ===========================================================================
-template void compute_payload_point_normal_gradients<1>(
-    const ComputePayloadGradientsPointNormalParams<1> &, int,
+template void payload_field_grad_wrt_geometry_point_normal<1>(
+    const PayloadFieldGradWRTPointNormalParams<1> &, int,
     const cudaStream_t &, bool);
-template void compute_payload_point_normal_gradients<2>(
-    const ComputePayloadGradientsPointNormalParams<2> &, int,
+template void payload_field_grad_wrt_geometry_point_normal<2>(
+    const PayloadFieldGradWRTPointNormalParams<2> &, int,
     const cudaStream_t &, bool);
-template void compute_payload_point_normal_gradients<3>(
-    const ComputePayloadGradientsPointNormalParams<3> &, int,
+template void payload_field_grad_wrt_geometry_point_normal<3>(
+    const PayloadFieldGradWRTPointNormalParams<3> &, int,
     const cudaStream_t &, bool);
-template void compute_payload_point_normal_gradients<4>(
-    const ComputePayloadGradientsPointNormalParams<4> &, int,
+template void payload_field_grad_wrt_geometry_point_normal<4>(
+    const PayloadFieldGradWRTPointNormalParams<4> &, int,
     const cudaStream_t &, bool);
-template void compute_payload_point_normal_gradients<8>(
-    const ComputePayloadGradientsPointNormalParams<8> &, int,
+template void payload_field_grad_wrt_geometry_point_normal<8>(
+    const PayloadFieldGradWRTPointNormalParams<8> &, int,
     const cudaStream_t &, bool);
-template void compute_payload_point_normal_gradients<16>(
-    const ComputePayloadGradientsPointNormalParams<16> &, int,
+template void payload_field_grad_wrt_geometry_point_normal<16>(
+    const PayloadFieldGradWRTPointNormalParams<16> &, int,
     const cudaStream_t &, bool);
-template void compute_payload_point_normal_gradients<32>(
-    const ComputePayloadGradientsPointNormalParams<32> &, int,
+template void payload_field_grad_wrt_geometry_point_normal<32>(
+    const PayloadFieldGradWRTPointNormalParams<32> &, int,
     const cudaStream_t &, bool);
-template void compute_payload_point_normal_gradients<64>(
-    const ComputePayloadGradientsPointNormalParams<64> &, int,
+template void payload_field_grad_wrt_geometry_point_normal<64>(
+    const PayloadFieldGradWRTPointNormalParams<64> &, int,
     const cudaStream_t &, bool);
-template void compute_payload_point_normal_gradients<128>(
-    const ComputePayloadGradientsPointNormalParams<128> &, int,
+template void payload_field_grad_wrt_geometry_point_normal<128>(
+    const PayloadFieldGradWRTPointNormalParams<128> &, int,
     const cudaStream_t &, bool);
 
 // ===========================================================================
@@ -2872,7 +2872,7 @@ constexpr auto shared_payload_capacity_triangle() -> uint32_t {
   return use_shared_payload_cache_triangle<D>() ? (4 * 32 * D) : 1;
 }
 
-template <uint32_t D> struct TrianglePayloadGradientKernelParams {
+template <uint32_t D> struct PayloadFieldGradWRTTriangleKernelParams {
   const Triangle *triangles;
   const uint32_t *sort_indirections;
   const BVH8Node *bvh8_nodes;
@@ -2898,8 +2898,8 @@ template <uint32_t D> struct TrianglePayloadGradientKernelParams {
 // Single-leaf kernel — used when query_count <= 32.
 // ===========================================================================
 template <uint32_t D, bool UseKahan>
-__global__ void compute_payload_triangle_gradient_single_leaf_kernel(
-    __grid_constant__ const TrianglePayloadGradientKernelParams<D> params) {
+__global__ void payload_field_grad_wrt_geometry_triangle_single_leaf_kernel(
+    __grid_constant__ const PayloadFieldGradWRTTriangleKernelParams<D> params) {
 
   const uint32_t my_geometry_idx = blockIdx.x * blockDim.x + threadIdx.x;
 
@@ -2960,8 +2960,8 @@ __global__ void compute_payload_triangle_gradient_single_leaf_kernel(
 // Main kernel — warp-based BVH traversal for query_count > 32.
 // ===========================================================================
 template <uint32_t D, bool UseKahan>
-__global__ void __launch_bounds__(128) compute_payload_triangle_gradient_kernel(
-    __grid_constant__ const TrianglePayloadGradientKernelParams<D> params) {
+__global__ void __launch_bounds__(128) payload_field_grad_wrt_geometry_triangle_kernel(
+    __grid_constant__ const PayloadFieldGradWRTTriangleKernelParams<D> params) {
 
   const uint32_t warp_id = threadIdx.x / 32;
   const uint32_t lane_id = threadIdx.x % 32;
@@ -3248,8 +3248,8 @@ __global__ void __launch_bounds__(128) compute_payload_triangle_gradient_kernel(
 // Dispatcher
 // ===========================================================================
 template <uint32_t D>
-void compute_payload_triangle_gradients(
-    const ComputePayloadGradientsTriangleParams<D> &params, int device_id,
+void payload_field_grad_wrt_geometry_triangle(
+    const PayloadFieldGradWRTTriangleParams<D> &params, int device_id,
     const cudaStream_t &stream, bool use_kahan) {
   if (params.geometry_count == 0) {
     return;
@@ -3257,7 +3257,7 @@ void compute_payload_triangle_gradients(
 
   const auto ctx = Triangle::Context::make(params.epsilon, params.scene_scale);
 
-  TrianglePayloadGradientKernelParams<D> kernel_params{
+  PayloadFieldGradWRTTriangleKernelParams<D> kernel_params{
       .triangles = params.triangles,
       .sort_indirections = params.sort_indirections,
       .bvh8_nodes = params.bvh8_nodes,
@@ -3283,10 +3283,10 @@ void compute_payload_triangle_gradients(
     constexpr uint32_t threads = 256;
     const uint32_t blocks = (params.geometry_count + threads - 1) / threads;
     if (use_kahan) {
-      compute_payload_triangle_gradient_single_leaf_kernel<D, true>
+      payload_field_grad_wrt_geometry_triangle_single_leaf_kernel<D, true>
           <<<blocks, threads, 0, stream>>>(kernel_params);
     } else {
-      compute_payload_triangle_gradient_single_leaf_kernel<D, false>
+      payload_field_grad_wrt_geometry_triangle_single_leaf_kernel<D, false>
           <<<blocks, threads, 0, stream>>>(kernel_params);
     }
     CUDA_CHECK(cudaGetLastError());
@@ -3306,17 +3306,17 @@ void compute_payload_triangle_gradients(
 
   if (use_kahan) {
     cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-        &blocks_per_sm, compute_payload_triangle_gradient_kernel<D, true>,
+        &blocks_per_sm, payload_field_grad_wrt_geometry_triangle_kernel<D, true>,
         threads, 0);
     int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
-    compute_payload_triangle_gradient_kernel<D, true>
+    payload_field_grad_wrt_geometry_triangle_kernel<D, true>
         <<<blocks, threads, 0, stream>>>(kernel_params);
   } else {
     cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-        &blocks_per_sm, compute_payload_triangle_gradient_kernel<D, false>,
+        &blocks_per_sm, payload_field_grad_wrt_geometry_triangle_kernel<D, false>,
         threads, 0);
     int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
-    compute_payload_triangle_gradient_kernel<D, false>
+    payload_field_grad_wrt_geometry_triangle_kernel<D, false>
         <<<blocks, threads, 0, stream>>>(kernel_params);
   }
   CUDA_CHECK(cudaGetLastError());
@@ -3325,32 +3325,32 @@ void compute_payload_triangle_gradients(
 // ===========================================================================
 // Explicit instantiations
 // ===========================================================================
-template void compute_payload_triangle_gradients<1>(
-    const ComputePayloadGradientsTriangleParams<1> &, int, const cudaStream_t &,
+template void payload_field_grad_wrt_geometry_triangle<1>(
+    const PayloadFieldGradWRTTriangleParams<1> &, int, const cudaStream_t &,
     bool);
-template void compute_payload_triangle_gradients<2>(
-    const ComputePayloadGradientsTriangleParams<2> &, int, const cudaStream_t &,
+template void payload_field_grad_wrt_geometry_triangle<2>(
+    const PayloadFieldGradWRTTriangleParams<2> &, int, const cudaStream_t &,
     bool);
-template void compute_payload_triangle_gradients<3>(
-    const ComputePayloadGradientsTriangleParams<3> &, int, const cudaStream_t &,
+template void payload_field_grad_wrt_geometry_triangle<3>(
+    const PayloadFieldGradWRTTriangleParams<3> &, int, const cudaStream_t &,
     bool);
-template void compute_payload_triangle_gradients<4>(
-    const ComputePayloadGradientsTriangleParams<4> &, int, const cudaStream_t &,
+template void payload_field_grad_wrt_geometry_triangle<4>(
+    const PayloadFieldGradWRTTriangleParams<4> &, int, const cudaStream_t &,
     bool);
-template void compute_payload_triangle_gradients<8>(
-    const ComputePayloadGradientsTriangleParams<8> &, int, const cudaStream_t &,
+template void payload_field_grad_wrt_geometry_triangle<8>(
+    const PayloadFieldGradWRTTriangleParams<8> &, int, const cudaStream_t &,
     bool);
-template void compute_payload_triangle_gradients<16>(
-    const ComputePayloadGradientsTriangleParams<16> &, int,
+template void payload_field_grad_wrt_geometry_triangle<16>(
+    const PayloadFieldGradWRTTriangleParams<16> &, int,
     const cudaStream_t &, bool);
-template void compute_payload_triangle_gradients<32>(
-    const ComputePayloadGradientsTriangleParams<32> &, int,
+template void payload_field_grad_wrt_geometry_triangle<32>(
+    const PayloadFieldGradWRTTriangleParams<32> &, int,
     const cudaStream_t &, bool);
-template void compute_payload_triangle_gradients<64>(
-    const ComputePayloadGradientsTriangleParams<64> &, int,
+template void payload_field_grad_wrt_geometry_triangle<64>(
+    const PayloadFieldGradWRTTriangleParams<64> &, int,
     const cudaStream_t &, bool);
-template void compute_payload_triangle_gradients<128>(
-    const ComputePayloadGradientsTriangleParams<128> &, int,
+template void payload_field_grad_wrt_geometry_triangle<128>(
+    const PayloadFieldGradWRTTriangleParams<128> &, int,
     const cudaStream_t &, bool);
 
 // ===========================================================================
@@ -3454,7 +3454,7 @@ template <> struct RawGeometryInput<Triangle> {
   }
 };
 
-template <IsGeometry Geometry, uint32_t D> struct GradWRTPayloadKernelParams {
+template <IsGeometry Geometry, uint32_t D> struct PayloadFieldGradWRTPayloadKernelParams {
   RawGeometryInput<Geometry> geometry_input;
   const uint32_t *sort_indirections;
   const BVH8Node *bvh8_nodes;
@@ -3574,8 +3574,8 @@ payload_grad_taylor_accumulate(const Geometry &geom, const Vec3 &com,
 // One thread per geometry element, loops over all queries.
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D, bool UseKahan>
-__global__ void compute_gradient_wrt_payload_single_leaf_kernel(
-    __grid_constant__ const GradWRTPayloadKernelParams<Geometry, D> params) {
+__global__ void payload_field_grad_wrt_payload_single_leaf_kernel(
+    __grid_constant__ const PayloadFieldGradWRTPayloadKernelParams<Geometry, D> params) {
 
   constexpr uint32_t MaxAcc = payload_grad_max_acc<Geometry, D, UseKahan>();
 
@@ -3645,8 +3645,8 @@ __global__ void compute_gradient_wrt_payload_single_leaf_kernel(
 // 32)
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D, bool UseKahan>
-__global__ void __launch_bounds__(128) compute_gradient_wrt_payload_kernel(
-    __grid_constant__ const GradWRTPayloadKernelParams<Geometry, D> params) {
+__global__ void __launch_bounds__(128) payload_field_grad_wrt_payload_kernel(
+    __grid_constant__ const PayloadFieldGradWRTPayloadKernelParams<Geometry, D> params) {
 
   constexpr uint32_t MaxAcc = payload_grad_max_acc<Geometry, D, UseKahan>();
 
@@ -3873,13 +3873,13 @@ __global__ void __launch_bounds__(128) compute_gradient_wrt_payload_kernel(
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D, bool UseKahan>
 void launch_gradient_wrt_payload(
-    const GradWRTPayloadKernelParams<Geometry, D> &kernel_params, int device_id,
+    const PayloadFieldGradWRTPayloadKernelParams<Geometry, D> &kernel_params, int device_id,
     const cudaStream_t &stream) {
   if (kernel_params.query_count <= 32) {
     constexpr uint32_t threads = 256;
     const uint32_t blocks =
         (kernel_params.geometry_count + threads - 1) / threads;
-    compute_gradient_wrt_payload_single_leaf_kernel<Geometry, D, UseKahan>
+    payload_field_grad_wrt_payload_single_leaf_kernel<Geometry, D, UseKahan>
         <<<blocks, threads, 0, stream>>>(kernel_params);
     CUDA_CHECK(cudaGetLastError());
     return;
@@ -3893,26 +3893,26 @@ void launch_gradient_wrt_payload(
   int sm_count = 0;
   CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(
       &blocks_per_sm,
-      compute_gradient_wrt_payload_kernel<Geometry, D, UseKahan>, threads, 0));
+      payload_field_grad_wrt_payload_kernel<Geometry, D, UseKahan>, threads, 0));
   CUDA_CHECK(cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount,
                                     device_id));
   const int blocks = std::max(blocks_per_sm, 1) * sm_count;
 
-  compute_gradient_wrt_payload_kernel<Geometry, D, UseKahan>
+  payload_field_grad_wrt_payload_kernel<Geometry, D, UseKahan>
       <<<blocks, threads, 0, stream>>>(kernel_params);
   CUDA_CHECK(cudaGetLastError());
 }
 
 template <uint32_t D>
-void compute_gradient_wrt_payload_point_normal(
-    const ComputeGradWRTPayloadPointNormalParams<D> &params, int device_id,
+void payload_field_grad_wrt_payload_point_normal(
+    const PayloadFieldGradWRTPayloadPointNormalParams<D> &params, int device_id,
     const cudaStream_t &stream, bool use_kahan) {
   if (params.geometry_count == 0) {
     return;
   }
   const auto ctx = PointNormalContext::make(params.epsilon, params.scene_scale);
 
-  const GradWRTPayloadKernelParams<PointNormal, D> kernel_params{
+  const PayloadFieldGradWRTPayloadKernelParams<PointNormal, D> kernel_params{
       .geometry_input = {.points = params.points, .normals = params.normals},
       .sort_indirections = params.sort_indirections,
       .bvh8_nodes = params.bvh8_nodes,
@@ -3942,15 +3942,15 @@ void compute_gradient_wrt_payload_point_normal(
 }
 
 template <uint32_t D>
-void compute_gradient_wrt_payload_triangle(
-    const ComputeGradWRTPayloadTriangleParams<D> &params, int device_id,
+void payload_field_grad_wrt_payload_triangle(
+    const PayloadFieldGradWRTPayloadTriangleParams<D> &params, int device_id,
     const cudaStream_t &stream, bool use_kahan) {
   if (params.geometry_count == 0) {
     return;
   }
   const auto ctx = Triangle::Context::make(params.epsilon, params.scene_scale);
 
-  const GradWRTPayloadKernelParams<Triangle, D> kernel_params{
+  const PayloadFieldGradWRTPayloadKernelParams<Triangle, D> kernel_params{
       .geometry_input = {.triangles = params.triangles},
       .sort_indirections = params.sort_indirections,
       .bvh8_nodes = params.bvh8_nodes,
@@ -3979,11 +3979,11 @@ void compute_gradient_wrt_payload_triangle(
 }
 
 #define WINDER_INSTANTIATE_GRAD_WRT_PAYLOAD(DIM)                               \
-  template void compute_gradient_wrt_payload_point_normal<DIM>(                \
-      const ComputeGradWRTPayloadPointNormalParams<DIM> &, int,                \
+  template void payload_field_grad_wrt_payload_point_normal<DIM>(                \
+      const PayloadFieldGradWRTPayloadPointNormalParams<DIM> &, int,                \
       const cudaStream_t &, bool);                                             \
-  template void compute_gradient_wrt_payload_triangle<DIM>(                    \
-      const ComputeGradWRTPayloadTriangleParams<DIM> &, int,                   \
+  template void payload_field_grad_wrt_payload_triangle<DIM>(                    \
+      const PayloadFieldGradWRTPayloadTriangleParams<DIM> &, int,                   \
       const cudaStream_t &, bool);
 
 WINDER_INSTANTIATE_GRAD_WRT_PAYLOAD(1)

@@ -315,7 +315,7 @@ def compute_winding_field(
 
     if mode == "PointNormal":
         if use_engine:
-            engine = winder.WindingNumberEngine(
+            engine = winder.WindingField(
                 geom_data["points"], geom_data["scaled_normals"], stream_handle
             )
             engine.compute(
@@ -333,7 +333,7 @@ def compute_winding_field(
             )
     elif mode == "Triangle":
         if use_engine:
-            engine = winder.WindingNumberEngine(geom_data["triangles"], stream_handle)
+            engine = winder.WindingField(geom_data["triangles"], stream_handle)
             engine.compute(
                 queries_buf, out_buf, float(beta), float(epsilon), stream_handle
             )
@@ -348,7 +348,7 @@ def compute_winding_field(
             )
     elif mode == "Mesh":
         if use_engine:
-            engine = winder.WindingNumberEngine(
+            engine = winder.WindingField(
                 geom_data["vertices"], geom_data["triangle_indices"], stream_handle
             )
             engine.compute(
@@ -473,7 +473,7 @@ def compute_query_gradients(
 
     if mode == "PointNormal":
         if use_engine:
-            engine = winder.WindingNumberEngine(
+            engine = winder.WindingField(
                 geom_data["points"], geom_data["scaled_normals"], stream_handle
             )
             engine.compute_query_gradients(
@@ -497,7 +497,7 @@ def compute_query_gradients(
             )
     elif mode == "Triangle":
         if use_engine:
-            engine = winder.WindingNumberEngine(geom_data["triangles"], stream_handle)
+            engine = winder.WindingField(geom_data["triangles"], stream_handle)
             engine.compute_query_gradients(
                 dL_dw_buf,
                 queries_buf,
@@ -518,7 +518,7 @@ def compute_query_gradients(
             )
     elif mode == "Mesh":
         if use_engine:
-            engine = winder.WindingNumberEngine(
+            engine = winder.WindingField(
                 geom_data["vertices"], geom_data["triangle_indices"], stream_handle
             )
             engine.compute_query_gradients(
@@ -1225,15 +1225,15 @@ def trace_query_streamlines(
     engine = None
     if use_engine:
         if mode == "PointNormal":
-            engine = winder.WindingNumberEngine(
+            engine = winder.WindingField(
                 geom_data["points"],
                 geom_data["scaled_normals"],
                 stream_handle,
             )
         elif mode == "Triangle":
-            engine = winder.WindingNumberEngine(geom_data["triangles"], stream_handle)
+            engine = winder.WindingField(geom_data["triangles"], stream_handle)
         else:
-            engine = winder.WindingNumberEngine(
+            engine = winder.WindingField(
                 geom_data["vertices"],
                 geom_data["triangle_indices"],
                 stream_handle,
@@ -1518,17 +1518,17 @@ def dump_forward_bvh(geom_data, stream=None):
     mode = geom_data["mode"]
     stream_handle = _get_stream_handle(stream)
     if mode == "PointNormal":
-        engine = winder.WindingNumberEngine(
+        engine = winder.WindingField(
             geom_data["points"],
             geom_data["scaled_normals"],
             stream=stream_handle,
         )
     elif mode == "Triangle":
-        engine = winder.WindingNumberEngine(
+        engine = winder.WindingField(
             geom_data["triangles"], stream=stream_handle
         )
     elif mode == "Mesh":
-        engine = winder.WindingNumberEngine(
+        engine = winder.WindingField(
             geom_data["vertices"],
             geom_data["triangle_indices"],
             stream=stream_handle,

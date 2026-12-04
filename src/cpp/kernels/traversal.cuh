@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <driver_types.h>
 
-template <IsGeometry Geometry> struct ComputeWindingNumbersParams {
+template <IsGeometry Geometry> struct WindingFieldParams {
   const Vec3 *queries;
   const uint32_t *sort_indirections;
   const BVH8Node *bvh8_nodes;
@@ -27,7 +27,7 @@ template <IsGeometry Geometry> struct ComputeWindingNumbersParams {
   const SceneNormalization norm;
 };
 
-template <IsGeometry Geometry> struct ComputeQueryGradientParams {
+template <IsGeometry Geometry> struct WindingFieldGradWRTQueryParams {
   const Vec3 *queries;
   const uint32_t *sort_indirections;
   const BVH8Node *bvh8_nodes;
@@ -48,16 +48,15 @@ template <IsGeometry Geometry> struct ComputeQueryGradientParams {
 };
 
 template <IsGeometry Geometry>
-void compute_winding_numbers(
-    const ComputeWindingNumbersParams<Geometry> &params, int device_id,
-    const cudaStream_t &stream);
+void winding_field(const WindingFieldParams<Geometry> &params, int device_id,
+                   const cudaStream_t &stream);
 
 template <IsGeometry Geometry>
-void query_gradient_traversal(
-    const ComputeQueryGradientParams<Geometry> &params, int device_id,
+void winding_field_grad_wrt_queries(
+    const WindingFieldGradWRTQueryParams<Geometry> &params, int device_id,
     const cudaStream_t &stream);
 
-struct ComputeGradientsPointNormalParams {
+struct WindingFieldGradWRTPointNormalParams {
   const Vec3 *points;
   const Vec3 *normals;
   const uint32_t *sort_indirections;
@@ -78,11 +77,11 @@ struct ComputeGradientsPointNormalParams {
   const SceneNormalization norm;
 };
 
-void compute_point_normal_gradients(
-    const ComputeGradientsPointNormalParams &params, int device_id,
+void winding_field_grad_wrt_point_normal(
+    const WindingFieldGradWRTPointNormalParams &params, int device_id,
     const cudaStream_t &stream);
 
-struct ComputeGradientsTriangleParams {
+struct WindingFieldGradWRTTriangleParams {
   const Triangle *triangles;
   const uint32_t *sort_indirections;
   const BVH8Node *bvh8_nodes;
@@ -102,11 +101,12 @@ struct ComputeGradientsTriangleParams {
   const SceneNormalization norm;
 };
 
-void compute_triangle_gradients(const ComputeGradientsTriangleParams &params,
-                                int device_id, const cudaStream_t &stream);
+void winding_field_grad_wrt_triangle(
+    const WindingFieldGradWRTTriangleParams &params, int device_id,
+    const cudaStream_t &stream);
 
 template <IsGeometry Geometry, uint32_t D>
-struct ComputePayloadWindingNumbersParams {
+struct PayloadFieldParams {
   const Vec3 *queries;
   const uint32_t *sort_indirections;
   const BVH8Node *bvh8_nodes;
@@ -128,7 +128,7 @@ struct ComputePayloadWindingNumbersParams {
 };
 
 template <IsGeometry Geometry, uint32_t D>
-struct ComputePayloadQueryGradientParams {
+struct PayloadFieldGradWRTQueryParams {
   const Vec3 *queries;
   const uint32_t *sort_indirections;
   const BVH8Node *bvh8_nodes;
@@ -154,7 +154,7 @@ struct ComputePayloadQueryGradientParams {
 // Backward (gradient) engine for the payload field.
 // ===========================================================================
 
-template <uint32_t D> struct ComputePayloadGradientsPointNormalParams {
+template <uint32_t D> struct PayloadFieldGradWRTPointNormalParams {
   const Vec3 *points;
   const Vec3 *normals;
   const uint32_t *sort_indirections;
@@ -178,7 +178,7 @@ template <uint32_t D> struct ComputePayloadGradientsPointNormalParams {
   SceneNormalization norm;
 };
 
-template <uint32_t D> struct ComputePayloadGradientsTriangleParams {
+template <uint32_t D> struct PayloadFieldGradWRTTriangleParams {
   const Triangle *triangles;
   const uint32_t *sort_indirections;
   const BVH8Node *bvh8_nodes;
@@ -202,29 +202,29 @@ template <uint32_t D> struct ComputePayloadGradientsTriangleParams {
 };
 
 template <IsGeometry Geometry, uint32_t D>
-void compute_payload_winding_numbers(
-    const ComputePayloadWindingNumbersParams<Geometry, D> &params,
+void payload_field(
+    const PayloadFieldParams<Geometry, D> &params,
     int device_id, cudaStream_t stream, bool use_kahan = false);
 
 template <IsGeometry Geometry, uint32_t D>
-void query_gradient_traversal_payload(
-    const ComputePayloadQueryGradientParams<Geometry, D> &params, int device_id,
+void payload_field_grad_wrt_queries(
+    const PayloadFieldGradWRTQueryParams<Geometry, D> &params, int device_id,
     cudaStream_t stream, bool use_kahan = false);
 
 template <uint32_t D>
-void compute_payload_point_normal_gradients(
-    const ComputePayloadGradientsPointNormalParams<D> &params, int device_id,
+void payload_field_grad_wrt_geometry_point_normal(
+    const PayloadFieldGradWRTPointNormalParams<D> &params, int device_id,
     const cudaStream_t &stream, bool use_kahan);
 
 template <uint32_t D>
-void compute_payload_triangle_gradients(
-    const ComputePayloadGradientsTriangleParams<D> &params, int device_id,
+void payload_field_grad_wrt_geometry_triangle(
+    const PayloadFieldGradWRTTriangleParams<D> &params, int device_id,
     const cudaStream_t &stream, bool use_kahan);
 
 // ===========================================================================
 // Gradient w.r.t. the payload:  dL/dv_i^d = sum_j w_i(q_j) g_j^d
 // ===========================================================================
-template <uint32_t D> struct ComputeGradWRTPayloadPointNormalParams {
+template <uint32_t D> struct PayloadFieldGradWRTPayloadPointNormalParams {
   const Vec3 *points;
   const Vec3 *normals;
   const uint32_t *sort_indirections;
@@ -246,7 +246,7 @@ template <uint32_t D> struct ComputeGradWRTPayloadPointNormalParams {
   SceneNormalization norm;
 };
 
-template <uint32_t D> struct ComputeGradWRTPayloadTriangleParams {
+template <uint32_t D> struct PayloadFieldGradWRTPayloadTriangleParams {
   const Triangle *triangles;
   const uint32_t *sort_indirections;
   const BVH8Node *bvh8_nodes;
@@ -267,20 +267,12 @@ template <uint32_t D> struct ComputeGradWRTPayloadTriangleParams {
   SceneNormalization norm;
 };
 
-
 template <uint32_t D>
-void compute_gradient_wrt_payload_point_normal(
-    const ComputeGradWRTPayloadPointNormalParams<D> &params, int device_id,
-    const cudaStream_t &stream, bool use_kahan);
- 
-template <uint32_t D>
-void compute_gradient_wrt_payload_triangle(
-    const ComputeGradWRTPayloadTriangleParams<D> &params, int device_id,
+void payload_field_grad_wrt_payload_point_normal(
+    const PayloadFieldGradWRTPayloadPointNormalParams<D> &params, int device_id,
     const cudaStream_t &stream, bool use_kahan);
 
-extern template void compute_winding_numbers<PointNormal>(
-    const ComputeWindingNumbersParams<PointNormal> &params, int device_id,
-    const cudaStream_t &stream);
-extern template void compute_winding_numbers<Triangle>(
-    const ComputeWindingNumbersParams<Triangle> &params, int device_id,
-    const cudaStream_t &stream);
+template <uint32_t D>
+void payload_field_grad_wrt_payload_triangle(
+    const PayloadFieldGradWRTPayloadTriangleParams<D> &params, int device_id,
+    const cudaStream_t &stream, bool use_kahan);

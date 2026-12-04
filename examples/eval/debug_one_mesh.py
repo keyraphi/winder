@@ -215,8 +215,8 @@ def main():
             return
 
     if args.stage == "all" or args.stage in ("engine", "compute"):
-        print("[STEP] constructing WindingNumberEngine")
-        engine = winder.WindingNumberEngine(t_tri, stream=0)
+        print("[STEP] constructing WindingField")
+        engine = winder.WindingField(t_tri, stream=0)
         torch.cuda.synchronize()
         print("        OK")
         if args.stage == "engine":

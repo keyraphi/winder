@@ -2,7 +2,7 @@
 Comprehensive correctness & timing test for the BVH-accelerated payload
 gradients:
 
-    PayloadFieldGeometryGradient.compute_payload_gradients_{point_normal,
+    PayloadFieldAdjoint.compute_payload_gradients_{point_normal,
         triangle_soup, mesh}
 vs. the brute-force reference:
 
@@ -338,7 +338,7 @@ def _call_brute(
 
 
 def _make_engine(queries, grad_output):
-    return winder.PayloadFieldGeometryGradient(queries, grad_output, stream=cstream())
+    return winder.PayloadFieldAdjoint(queries, grad_output, stream=cstream())
 
 
 def _call_fast(
@@ -349,19 +349,19 @@ def _call_fast(
     if geom_type == "point_normal":
         points, sn = mesh_to_point_normal(mesh)
         out = torch.empty(points.shape[0], D, device=device)
-        engine.compute_payload_gradients_point_normal(
+        engine.payload_gradients_point_normal(
             points, sn, out, beta=beta, epsilon=epsilon, stream=stream, use_kahan=kahan
         )
         return out
     if geom_type == "triangle_soup":
         out = torch.empty(mesh.N, D, device=device)
-        engine.compute_payload_gradients_triangle_soup(
+        engine.payload_gradients_triangle(
             mesh.tris, out, beta=beta, epsilon=epsilon, stream=stream, use_kahan=kahan
         )
         return out
     if geom_type == "mesh":
         out = torch.empty(mesh.N, D, device=device)
-        engine.compute_payload_gradients_mesh(
+        engine.payload_gradients_mesh(
             mesh.verts,
             mesh.faces,
             out,
@@ -569,7 +569,7 @@ def run_broken_geometry_tests(
         use_kahan=True,
     )
     fast_pn = torch.empty_like(brute_pn)
-    engine.compute_payload_gradients_point_normal(
+    engine.payload_gradients_point_normal(
         points_noisy,
         sn_noisy,
         fast_pn,
@@ -652,7 +652,7 @@ def run_timing(
                     if gt == "point_normal":
                         points, sn = ps
                         out = torch.empty(points.shape[0], d, device=device)
-                        eng.compute_payload_gradients_point_normal(
+                        eng.payload_gradients_point_normal(
                             points,
                             sn,
                             out,
@@ -740,7 +740,7 @@ def run_scaling(
         def run_fast():
             engine = _make_engine(queries, grad_output)  # fresh engine => rebuild BVH
             out = torch.empty(src.N, D, device=device)
-            engine.compute_payload_gradients_triangle_soup(
+            engine.payload_gradients_triangle(
                 src.tris, out, beta=1e4, epsilon=epsilon, stream=stream, use_kahan=kahan
             )
 

@@ -542,7 +542,7 @@ def test_d1_ones_winding(
     # Scalar winding (fast path) — reference
     t = _to_cuda(triangles)
     scalar_tri = torch.empty(M, device="cuda:0", dtype=torch.float32)
-    winder.WindingNumberEngine(t, stream=_current_stream()).compute(
+    winder.WindingField(t, stream=_current_stream()).compute(
         q,
         scalar_tri,
         -1,
@@ -554,7 +554,7 @@ def test_d1_ones_winding(
     p = _to_cuda(points)
     n = _to_cuda(normals)
     scalar_pn = torch.empty(M, device="cuda:0", dtype=torch.float32)
-    winder.WindingNumberEngine(p, n, stream=_current_stream()).compute(
+    winder.WindingField(p, n, stream=_current_stream()).compute(
         q,
         scalar_pn,
         -1,

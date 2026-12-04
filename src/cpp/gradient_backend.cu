@@ -344,7 +344,7 @@ auto WindingFieldAdjointImpl::point_normal_gradients(const float *points, const 
   CUDA_CHECK(cudaMallocAsync(&epsilon_gradients, geometry_count * sizeof(float),
                              compute_stream));
 
-  ComputeGradientsPointNormalParams params{
+  WindingFieldGradWRTPointNormalParams params{
       .points = points_vec3,
       .normals = normals_vec3,
       .sort_indirections = geometry_to_internal,
@@ -364,7 +364,7 @@ auto WindingFieldAdjointImpl::point_normal_gradients(const float *points, const 
       .epsilon = epsilon,
       .scene_scale = scene_scale,
       .norm = m_norm};
-  compute_point_normal_gradients(params, m_device, compute_stream);
+  winding_field_grad_wrt_point_normal(params, m_device, compute_stream);
 
   // free temporary memory
   CUDA_CHECK(cudaFreeAsync(geometry_to_internal, compute_stream));
@@ -429,7 +429,7 @@ auto WindingFieldAdjointImpl::triangle_gradients(const float *triangles_float,
   CUDA_CHECK(cudaMallocAsync(&epsilon_gradients, geometry_count * sizeof(float),
                              compute_stream));
 
-  ComputeGradientsTriangleParams params{
+  WindingFieldGradWRTTriangleParams params{
       .triangles = triangles,
       .sort_indirections = geometry_to_internal,
       .bvh8_nodes = m_bvh8_nodes,
@@ -448,7 +448,7 @@ auto WindingFieldAdjointImpl::triangle_gradients(const float *triangles_float,
       .epsilon = epsilon,
       .scene_scale = scene_scale,
       .norm = m_norm};
-  compute_triangle_gradients(params, m_device, compute_stream);
+  winding_field_grad_wrt_triangle(params, m_device, compute_stream);
 
   // free temporary memory
   CUDA_CHECK(cudaFreeAsync(geometry_to_internal, compute_stream));

@@ -1,4 +1,4 @@
-"""Compare fast WindingNumberEngine (BVH8) against brute-force winding numbers.
+"""Compare fast WindingField (BVH8) against brute-force winding numbers.
 
 Usage:
     # Basic
@@ -320,7 +320,7 @@ def run_brute_force_triangle(triangles, queries, epsilon=DEFAULT_EPSILON, out=No
     q = _to_cuda(queries)
     if out is None:
         out = torch.empty([queries.shape[0]], device="cuda:0", dtype=torch.float32)
-    winder.brute_force_winding_numbers(
+    winder.brute_force_winding_numbers_triangle_soup(
         t, q, out, epsilon=epsilon,
         stream=torch.cuda.current_stream().cuda_stream,
     )
@@ -333,7 +333,7 @@ def run_fast_triangle(triangles, queries, beta, epsilon=DEFAULT_EPSILON, out=Non
     q = _to_cuda(queries)
     if out is None:
         out = torch.empty([queries.shape[0]], device="cuda:0", dtype=torch.float32)
-    engine = winder.WindingNumberEngine(
+    engine = winder.WindingField(
         t, stream=torch.cuda.current_stream().cuda_stream
     )
     engine.compute(
@@ -355,7 +355,7 @@ def run_brute_force_mesh(vertices, indices, queries, epsilon=DEFAULT_EPSILON, ou
         out = torch.empty([queries.shape[0]], device="cuda:0", dtype=torch.float32)
     print("DEBUG: shapes:", v.shape, idx.shape, q.shape, out.shape, epsilon)
     print("DEBUG: types:", v.dtype, idx.dtype, q.dtype, out.dtype)
-    winder.brute_force_winding_numbers(
+    winder.brute_force_winding_numbers_mesh(
         v, idx, q, out, epsilon=epsilon,
         stream=torch.cuda.current_stream().cuda_stream,
     )
@@ -369,7 +369,7 @@ def run_fast_mesh(vertices, indices, queries, beta, epsilon=DEFAULT_EPSILON, out
     q = _to_cuda(queries)
     if out is None:
         out = torch.empty([queries.shape[0]], device="cuda:0", dtype=torch.float32)
-    engine = winder.WindingNumberEngine(
+    engine = winder.WindingField(
         v, idx, stream=torch.cuda.current_stream().cuda_stream
     )
     engine.compute(
@@ -389,7 +389,7 @@ def run_brute_force_point_normal(points, scaled_normals, queries, epsilon, out=N
     q = _to_cuda(queries)
     if out is None:
         out = torch.empty([queries.shape[0]], device="cuda:0", dtype=torch.float32)
-    winder.brute_force_winding_numbers(
+    winder.brute_force_winding_numbers_point_normal(
         p, n, q, out, epsilon=epsilon,
         stream=torch.cuda.current_stream().cuda_stream,
     )
@@ -403,7 +403,7 @@ def run_fast_point_normal(points, scaled_normals, queries, beta, epsilon, out=No
     q = _to_cuda(queries)
     if out is None:
         out = torch.empty([queries.shape[0]], device="cuda:0", dtype=torch.float32)
-    engine = winder.WindingNumberEngine(
+    engine = winder.WindingField(
         p, n, stream=torch.cuda.current_stream().cuda_stream
     )
     engine.compute(

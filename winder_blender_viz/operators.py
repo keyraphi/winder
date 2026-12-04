@@ -844,7 +844,7 @@ class WM_OT_dump_forward_bvh(bpy.types.Operator):
     bl_idname = "winder.dump_forward_bvh"
     bl_label = "Visualize Forward BVH8"
     bl_description = (
-        "Parse WindingNumberEngine BVH8 .dot representation and create a "
+        "Parse WindingField BVH8 .dot representation and create a "
         "colorized 3D wireframe mesh"
     )
 

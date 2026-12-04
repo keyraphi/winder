@@ -14,13 +14,13 @@ import torch
 try:
     from ..winder_module import (
         WindingFieldAdjoint,
-        WindingNumberEngine,
+        WindingField,
         brute_force_gradients,
         brute_force_winding_numbers,
     )
 except ImportError:
     WindingFieldAdjoint = Any  # type: ignore
-    WindingNumberEngine = Any  # type: ignore
+    WindingField = Any  # type: ignore
     brute_force_gradients = Any  # type: ignore
     brute_force_winding_numbers = Any  # type: ignore
 
@@ -49,7 +49,7 @@ class _MeshWindingAutograd(torch.autograd.Function):
         winding_numbers = torch.empty([queries.shape[0]], dtype=torch.float32, device=queries.device)
 
         if mode == "fast":
-            engine = WindingNumberEngine(vertices.contiguous(), indices.contiguous(), stream=stream)
+            engine = WindingField(vertices.contiguous(), indices.contiguous(), stream=stream)
             engine.compute(queries.contiguous(), winding_numbers, beta=beta_forward, stream=stream)
         else:
             brute_force_winding_numbers(
@@ -155,7 +155,7 @@ class _TriangleWindingAutograd(torch.autograd.Function):
 
         winding_numbers = torch.empty([queries.shape[0]], dtype=torch.float32, device=queries.device)
         if mode == "fast":
-            engine = WindingNumberEngine(triangles.contiguous(), stream=stream)
+            engine = WindingField(triangles.contiguous(), stream=stream)
             engine.compute(queries.contiguous(), winding_numbers, beta=beta_forward, stream=stream)
         else:
             brute_force_winding_numbers(
@@ -241,7 +241,7 @@ class _PointNormalWindingAutograd(torch.autograd.Function):
         winding_numbers = torch.empty([queries.shape[0]], dtype=torch.float32, device=queries.device)
 
         if mode == "fast":
-            engine = WindingNumberEngine(points.contiguous(), scaled_normals.contiguous(), stream=stream)
+            engine = WindingField(points.contiguous(), scaled_normals.contiguous(), stream=stream)
             engine.compute(
                 queries.contiguous(), winding_numbers, beta=beta_forward, epsilon=epsilon, stream=stream
             )

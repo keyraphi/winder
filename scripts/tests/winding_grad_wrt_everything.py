@@ -622,7 +622,7 @@ def run_fast_triangle_gradients(
         )
     eps_out = _empty_eps_grad()
     engine = winder.WindingFieldAdjoint(q, g, stream=_stream())
-    engine.compute_triangle_soup(
+    engine.triangle_gradients(
         t, out, eps_out, -1.0 if beta is None else beta, epsilon, _stream()
     )
     torch.cuda.synchronize()
@@ -670,7 +670,7 @@ def run_fast_mesh_gradients(
         out = torch.empty_like(v)
     eps_out = _empty_eps_grad()
     engine = winder.WindingFieldAdjoint(q, g, stream=_stream())
-    engine.compute_mesh(
+    engine.mesh_gradients(
         v, idx, out, eps_out, -1.0 if beta is None else beta, epsilon, _stream()
     )
     torch.cuda.synchronize()
@@ -724,7 +724,7 @@ def run_fast_point_normal_gradients(
         )
     eps_out = _empty_eps_grad()
     engine = winder.WindingFieldAdjoint(q, g, stream=_stream())
-    engine.compute_point_normal(
+    engine.point_normal_gradients(
         p, n, out, eps_out, -1.0 if beta is None else beta, epsilon, _stream()
     )
     torch.cuda.synchronize()
@@ -769,8 +769,8 @@ def run_fast_triangle_query_gradients(
         out = torch.empty(
             [queries.shape[0], 3], device="cuda:0", dtype=torch.float32
         )
-    engine = winder.WindingNumberEngine(t, stream=_stream())
-    engine.compute_query_gradients(
+    engine = winder.WindingField(t, stream=_stream())
+    engine.query_gradients(
         g, q, out, -1.0 if beta is None else beta, epsilon, _stream()
     )
     torch.cuda.synchronize()
@@ -819,8 +819,8 @@ def run_fast_mesh_query_gradients(
         out = torch.empty(
             [queries.shape[0], 3], device="cuda:0", dtype=torch.float32
         )
-    engine = winder.WindingNumberEngine(v, idx, stream=_stream())
-    engine.compute_query_gradients(
+    engine = winder.WindingField(v, idx, stream=_stream())
+    engine.query_gradients(
         g, q, out, -1.0 if beta is None else beta, epsilon, _stream()
     )
     torch.cuda.synchronize()
@@ -871,8 +871,8 @@ def run_fast_point_normal_query_gradients(
         out = torch.empty(
             [queries.shape[0], 3], device="cuda:0", dtype=torch.float32
         )
-    engine = winder.WindingNumberEngine(p, n, stream=_stream())
-    engine.compute_query_gradients(
+    engine = winder.WindingField(p, n, stream=_stream())
+    engine.query_gradients(
         g, q, out, -1.0 if beta is None else beta, epsilon, _stream()
     )
     torch.cuda.synchronize()

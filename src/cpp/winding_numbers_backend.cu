@@ -527,7 +527,7 @@ auto WindingFieldImpl<Geometry>::evaluate(const float *queries,
   uint32_t *global_counter;
   CUDA_CHECK(
       cudaMallocAsync(&global_counter, sizeof(uint32_t), compute_stream));
-  ComputeWindingNumbersParams<Geometry> params{
+  WindingFieldParams<Geometry> params{
       queries_vec3,
       queries_to_internal,
       m_bvh8_nodes,
@@ -544,7 +544,7 @@ auto WindingFieldImpl<Geometry>::evaluate(const float *queries,
       epsilon,
       scene_scale,
       m_norm};
-  compute_winding_numbers<Geometry>(params, m_device, compute_stream);
+  winding_field<Geometry>(params, m_device, compute_stream);
   // free temporary memory
   CUDA_CHECK(cudaFreeAsync(queries_to_internal, compute_stream));
   CUDA_CHECK(cudaFreeAsync(global_counter, compute_stream));
@@ -610,7 +610,7 @@ auto WindingFieldImpl<Geometry>::query_gradients(
   uint32_t *global_counter;
   CUDA_CHECK(
       cudaMallocAsync(&global_counter, sizeof(uint32_t), compute_stream));
-  ComputeQueryGradientParams<Geometry> params{
+  WindingFieldGradWRTQueryParams<Geometry> params{
       .queries = queries_vec3,
       .sort_indirections = queries_to_internal,
       .bvh8_nodes = m_bvh8_nodes,
@@ -628,7 +628,7 @@ auto WindingFieldImpl<Geometry>::query_gradients(
       .epsilon = epsilon,
       .scene_scale = scene_scale,
       .norm = m_norm};
-  query_gradient_traversal(params, m_device, compute_stream);
+  winding_field_grad_wrt_queries(params, m_device, compute_stream);
   // free temporary memory
   CUDA_CHECK(cudaFreeAsync(queries_to_internal, compute_stream));
   CUDA_CHECK(cudaFreeAsync(global_counter, compute_stream));

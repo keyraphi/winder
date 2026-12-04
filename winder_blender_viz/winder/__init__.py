@@ -1,7 +1,7 @@
 from . import types
 
 from .winder_module import (
-        WindingNumberEngine,
+        WindingField,
         WindingFieldAdjoint,
         PayloadField,
         PayloadFieldGeometryGradient,
@@ -30,7 +30,7 @@ from .winder_module import (
 
 __all__ = [
 
-    "WindingNumberEngine",
+    "WindingField",
     "WindingFieldAdjoint",
     "PayloadField",
     "brute_force_winding_numbers_mesh",

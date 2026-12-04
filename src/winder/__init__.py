@@ -2,10 +2,10 @@ from . import types
 
 try:
     from .winder_module import (
-        WindingNumberEngine,
+        WindingField,
         WindingFieldAdjoint,
         PayloadField,
-        PayloadFieldGeometryGradient,
+        PayloadFieldAdjoint,
         brute_force_winding_numbers_mesh,
         brute_force_winding_numbers_point_normal,
         brute_force_winding_numbers_triangle_soup,
@@ -40,10 +40,10 @@ except ImportError as e:
 
 
 __all__ = [
-    "WindingNumberEngine",
+    "WindingField",
     "WindingFieldAdjoint",
     "PayloadField",
-    "PayloadFieldGeometryGradient",
+    "PayloadFieldAdjoint",
     "brute_force_winding_numbers_mesh",
     "brute_force_winding_numbers_point_normal",
     "brute_force_winding_numbers_triangle_soup",

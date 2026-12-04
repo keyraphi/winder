@@ -245,7 +245,7 @@ def create_vis_mesh(
 
             print("Building winder engine...")
             start_build_time = time()
-            engine = winder.WindingNumberEngine(vertices_torch, indices_torch)
+            engine = winder.WindingField(vertices_torch, indices_torch)
             torch.cuda.synchronize()
             end_build_time = time()
             print(

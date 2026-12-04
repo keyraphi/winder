@@ -56,7 +56,7 @@ Tests the gradients wrt. the payload in PayloadFieldGeometryGradient against the
 Tests the gradients wrt. queries in PayloadField against the brute force implementations with timing comparisions.
 
 ### winding_forward.py
-Tests the forward functions in WindingNumberEngine against the brute force implementations with timing comparisons.
+Tests the forward functions in WindingField against the brute force implementations with timing comparisons.
 
 ### winding_grad_wrt_everything.py
-Tests the query gradients in WindingNumberEngine and the GradEngine for the gradients wrt. geometry against the brute force implementations.
+Tests the query gradients in WindingField and the GradEngine for the gradients wrt. geometry against the brute force implementations.

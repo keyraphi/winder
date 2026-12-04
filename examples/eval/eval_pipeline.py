@@ -545,7 +545,7 @@ def _forward_triangle_engines(batch: MeshBatch, args, ws, epsilon: float):
     )
 
     def _fast():
-        eng = winder.WindingNumberEngine(t_tri, h)
+        eng = winder.WindingField(t_tri, h)
         eng.compute(t_q, wn_fast, float(args.beta), float(epsilon), h)
 
     t_fast = _cuda_time(_fast, ws)
@@ -568,7 +568,7 @@ def _forward_point_normal_engines(batch: MeshBatch, args, ws, epsilon: float):
     )
 
     def _fast():
-        eng = winder.WindingNumberEngine(p, n, h)
+        eng = winder.WindingField(p, n, h)
         eng.compute(q, wn_fast, float(args.beta), float(epsilon), h)
 
     t_fast = _cuda_time(_fast, ws)

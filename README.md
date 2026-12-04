@@ -100,7 +100,7 @@ triangles = torch.tensor([[
 queries = torch.rand((1_000_000, 3), dtype=torch.float32, device=device)
 
 # Build the BVH once; reuse for many queries.
-engine = winder.WindingNumberEngine(triangles, stream)
+engine = winder.WindingField(triangles, stream)
 
 out = torch.empty(queries.shape[0], dtype=torch.float32, device=device)
 engine.compute(queries, out, beta=-1.0, epsilon=0.004, stream=stream)
@@ -566,7 +566,7 @@ that the forward pass built:
 | Vertex positions (mesh) | `WindingFieldAdjoint` | `compute_mesh` |
 | Triangle vertices (soup) | `WindingFieldAdjoint` | `compute_triangle_soup` |
 | Point positions + normals | `WindingFieldAdjoint` | `compute_point_normal` |
-| Query positions (scalar field) | `WindingNumberEngine` | `compute_query_gradients` |
+| Query positions (scalar field) | `WindingField` | `compute_query_gradients` |
 | Query positions (payload field) | `PayloadField` | `compute_query_gradients` |
 | Vertex/triangle/point (payload field) | `PayloadFieldGeometryGradient` | matching `compute_*` |
 | Regularization ε (all of the above) | returned in `epsilon_gradient` | |
@@ -586,7 +586,7 @@ grad_output = torch.randn(1_000_000, device=device)
 triangles = torch.randn(1_000, 3, 3, device=device)
 
 # Winding numbers and query-position gradients
-wn_engine = winder.WindingNumberEngine(triangles, stream)
+wn_engine = winder.WindingField(triangles, stream)
 
 w = torch.empty(queries.shape[0], device=device)
 wn_engine.compute(queries, w, stream=stream)

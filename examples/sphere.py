@@ -243,7 +243,7 @@ def main():
                 triangles.dtype,
                 triangles.device,
             )
-            engine = winder.WindingNumberEngine(triangles)
+            engine = winder.WindingField(triangles)
         case "mesh":
             vertices = []
             indices = []
@@ -255,7 +255,7 @@ def main():
             indices = torch.concatenate(indices, dim=0)
             print("DEBUG: vertices", vertices.shape, vertices.dtype, vertices.device)
             print("DEBUG: indices", indices.shape, indices.dtype, indices.device)
-            engine = winder.WindingNumberEngine(vertices, indices)
+            engine = winder.WindingField(vertices, indices)
         case "points":
             points = []
             normals = []
@@ -267,7 +267,7 @@ def main():
             normals = torch.concatenate(normals, dim=0)
             print("DEBUG: points", points.shape, points.dtype, points.device)
             print("DEBUG: normals", normals.shape, normals.dtype, normals.device)
-            engine = winder.WindingNumberEngine(points, normals)
+            engine = winder.WindingField(points, normals)
         case _:
             raise RuntimeError("Unknown geometry_type")
 

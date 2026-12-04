@@ -414,7 +414,7 @@ def create_vis_points(
 
             print("Building winder engine...")
             start_build_time = time()
-            engine = winder.WindingNumberEngine(points_torch, normals_torch)
+            engine = winder.WindingField(points_torch, normals_torch)
             torch.cuda.synchronize()
             end_build_time = time()
             print(

@@ -344,7 +344,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
   CUDA_CHECK(cudaMallocAsync(&epsilon_gradients, geometry_count * sizeof(float),
                              compute_stream));
 
-  ComputePayloadGradientsPointNormalParams<D> params{
+  PayloadFieldGradWRTPointNormalParams<D> params{
       .points = points,
       .normals = scaled_normals,
       .sort_indirections = geometry_to_internal,
@@ -368,7 +368,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
       .scene_scale = scene_scale,
       .norm = m_norm};
 
-  compute_payload_point_normal_gradients<D>(params, m_device, compute_stream,
+  payload_field_grad_wrt_geometry_point_normal<D>(params, m_device, compute_stream,
                                             use_kahan);
 
   CUDA_CHECK(cudaFreeAsync(sorted_payload, compute_stream));
@@ -443,7 +443,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
   CUDA_CHECK(cudaMallocAsync(&epsilon_gradients, geometry_count * sizeof(float),
                              compute_stream));
 
-  ComputePayloadGradientsTriangleParams<D> params{
+  PayloadFieldGradWRTTriangleParams<D> params{
       .triangles = triangles,
       .sort_indirections = geometry_to_internal,
       .bvh8_nodes = m_bvh8_nodes,
@@ -467,7 +467,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
       .norm = m_norm};
 
   // NOTE: needs `compute_payload_triangle_gradients<D>` dispatcher.
-  compute_payload_triangle_gradients<D>(params, m_device, compute_stream,
+  payload_field_grad_wrt_geometry_triangle<D>(params, m_device, compute_stream,
                                         use_kahan);
 
   CUDA_CHECK(cudaFreeAsync(sorted_payload, compute_stream));
@@ -599,7 +599,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
   CUDA_CHECK(
       cudaMallocAsync(&global_counter, sizeof(uint32_t), compute_stream));
 
-  ComputeGradWRTPayloadPointNormalParams<D> params{
+  PayloadFieldGradWRTPayloadPointNormalParams<D> params{
       .points = points,
       .normals = scaled_normals,
       .sort_indirections = sorted.to_internal,
@@ -622,7 +622,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
       .norm = m_norm,
   };
 
-  compute_gradient_wrt_payload_point_normal<D>(params, m_device, compute_stream,
+  payload_field_grad_wrt_payload_point_normal<D>(params, m_device, compute_stream,
                                                use_kahan);
 
   CUDA_CHECK(cudaFreeAsync(sorted.to_internal, compute_stream));
@@ -668,7 +668,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
   CUDA_CHECK(
       cudaMallocAsync(&global_counter, sizeof(uint32_t), compute_stream));
 
-  ComputeGradWRTPayloadTriangleParams<D> params{
+  PayloadFieldGradWRTPayloadTriangleParams<D> params{
       .triangles = triangles,
       .sort_indirections = sorted.to_internal,
       .bvh8_nodes = m_bvh8_nodes,
@@ -690,7 +690,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
       .norm = m_norm,
   };
 
-  compute_gradient_wrt_payload_triangle<D>(params, m_device, compute_stream,
+  payload_field_grad_wrt_payload_triangle<D>(params, m_device, compute_stream,
                                            use_kahan);
 
   CUDA_CHECK(cudaFreeAsync(sorted.to_internal, compute_stream));

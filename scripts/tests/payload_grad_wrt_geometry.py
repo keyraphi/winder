@@ -1,4 +1,4 @@
-"""Validate PayloadFieldGeometryGradient against brute-force reference.
+"""Validate PayloadFieldAdjoint against brute-force reference.
 
 Tests the *geometry* gradient of the payload field, i.e.
     dL/dp_i   for each primitive i
@@ -203,7 +203,7 @@ def generate_queries(vertices: np.ndarray, num_queries: int, seed: int) -> np.nd
 # =============================================================================
 # Fast / brute runners - payload GEOMETRY gradients
 #
-# Fast path: PayloadFieldGeometryGradient (constructed per (queries, grad_output))
+# Fast path: PayloadFieldAdjoint (constructed per (queries, grad_output))
 # Brute path: brute_force_payload_field_grad_wrt_geometry_<geometry>
 #
 # Output for PN        : (N, 2, 3)  -- [i, 0] = dL/dn_i, [i, 1] = dL/dp_i
@@ -232,8 +232,8 @@ def run_fast_gg_payload_point_normal(
     N = pl.shape[0]
     out = torch.zeros((N, 2, 3), device="cuda:0", dtype=torch.float32)
     eps_g = torch.zeros((1,), device="cuda:0", dtype=torch.float32)
-    eng = winder.PayloadFieldGeometryGradient(q, g, stream)
-    eng.compute_point_normal(
+    eng = winder.PayloadFieldAdjoint(q, g, stream)
+    eng.point_normal_gradients(
         p, n, pl, out, eps_g, beta, epsilon, stream, bool(use_kahan)
     )
     torch.cuda.synchronize()
@@ -291,8 +291,8 @@ def run_fast_gg_payload_triangle(
     N = pl.shape[0]
     out = torch.zeros((N, 3, 3), device="cuda:0", dtype=torch.float32)
     eps_g = torch.zeros((1,), device="cuda:0", dtype=torch.float32)
-    eng = winder.PayloadFieldGeometryGradient(q, g, stream)
-    eng.compute_triangle_soup(t, pl, out, eps_g, beta, epsilon, stream, bool(use_kahan))
+    eng = winder.PayloadFieldAdjoint(q, g, stream)
+    eng.triangle_gradients(t, pl, out, eps_g, beta, epsilon, stream, bool(use_kahan))
     torch.cuda.synchronize()
     return out, eps_g
 
@@ -347,8 +347,8 @@ def run_fast_gg_payload_mesh(
     K = v.shape[0]
     out = torch.zeros((K, 3), device="cuda:0", dtype=torch.float32)
     eps_g = torch.zeros((1,), device="cuda:0", dtype=torch.float32)
-    eng = winder.PayloadFieldGeometryGradient(q, g, stream)
-    eng.compute_mesh(v, idx, pl, out, eps_g, beta, epsilon, stream, bool(use_kahan))
+    eng = winder.PayloadFieldAdjoint(q, g, stream)
+    eng.mesh_gradients(v, idx, pl, out, eps_g, beta, epsilon, stream, bool(use_kahan))
     torch.cuda.synchronize()
     return out, eps_g
 
@@ -1268,7 +1268,7 @@ def test_gg_payload_d1_scalar_match(
     g_payload = np.ones((M, 1), dtype=np.float32)
     stream = _current_stream()
 
-    # --- Fast path: scalar WindingNumberEngine, triangle soup ---
+    # --- Fast path: scalar WindingField, triangle soup ---
     t_cuda = _to_cuda(triangles)
     q_cuda = _to_cuda(queries)
     g_cuda = _to_cuda(g_scalar)
@@ -1276,7 +1276,7 @@ def test_gg_payload_d1_scalar_match(
     scalar_out = torch.zeros((N, 3, 3), device="cuda:0", dtype=torch.float32)
     scalar_eps = torch.zeros((1,), device="cuda:0", dtype=torch.float32)
     scalar_eng = winder.WindingFieldAdjoint(q_cuda, g_cuda, stream)
-    scalar_eng.compute_triangle_soup(
+    scalar_eng.triangle_gradients(
         t_cuda,
         scalar_out,
         scalar_eps,
@@ -1310,14 +1310,14 @@ def test_gg_payload_d1_scalar_match(
         )
     )
 
-    # --- Fast path: scalar WindingNumberEngine, point normal ---
+    # --- Fast path: scalar WindingField, point normal ---
     p_cuda = _to_cuda(points)
     n_cuda = _to_cuda(normals)
     N_pn = len(points)
     scalar_pn_out = torch.zeros((N_pn, 2, 3), device="cuda:0", dtype=torch.float32)
     scalar_pn_eps = torch.zeros((1,), device="cuda:0", dtype=torch.float32)
     scalar_pn_eng = winder.WindingFieldAdjoint(q_cuda, g_cuda, stream)
-    scalar_pn_eng.compute_point_normal(
+    scalar_pn_eng.point_normal_gradients(
         p_cuda,
         n_cuda,
         scalar_pn_out,
@@ -1492,13 +1492,13 @@ def test_gg_timing(
         bf_ms = _time(brute_fn, warmup=1, iters=3)[1] * 1000
 
         def build_fn():
-            return winder.PayloadFieldGeometryGradient(q, g, stream)
+            return winder.PayloadFieldAdjoint(q, g, stream)
 
         build_ms = _time(build_fn, warmup=1, iters=3)[1] * 1000
-        eng = winder.PayloadFieldGeometryGradient(q, g, stream)
+        eng = winder.PayloadFieldAdjoint(q, g, stream)
 
         def compute_only():
-            eng.compute_triangle_soup(
+            eng.triangle_gradients(
                 t,
                 pl,
                 out,
@@ -1677,8 +1677,8 @@ def test_gg_scale_timing(
                 bf_ref = None
                 bf_tag = "*"
 
-            eng = winder.PayloadFieldGeometryGradient(qc, g, stream)
-            eng.compute_triangle_soup(
+            eng = winder.PayloadFieldAdjoint(qc, g, stream)
+            eng.triangle_gradients(
                 t,
                 pl,
                 out,
@@ -1691,7 +1691,7 @@ def test_gg_scale_timing(
             torch.cuda.synchronize()
 
             def fast_fn():
-                eng.compute_triangle_soup(
+                eng.triangle_gradients(
                     t,
                     pl,
                     out,
@@ -1963,14 +1963,14 @@ def test_gg_real_meshes(
                     bf_ref = None
                     bf_tag = "*"
 
-                eng = winder.PayloadFieldGeometryGradient(qc, g, stream)
-                eng.compute_triangle_soup(
+                eng = winder.PayloadFieldAdjoint(qc, g, stream)
+                eng.triangle_gradients(
                     t, pl, out, eps_g, beta, epsilon, stream, True
                 )
                 torch.cuda.synchronize()
 
                 def fast_fn():
-                    eng.compute_triangle_soup(
+                    eng.triangle_gradients(
                         t, pl, out, eps_g, beta, epsilon, stream, True
                     )
 

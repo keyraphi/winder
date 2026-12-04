@@ -214,7 +214,7 @@ def benchmark_mesh(
     }
 
     # ---------- 1. Winding number forward ----------
-    wn_engine = winder.WindingNumberEngine(verts, faces, stream)
+    wn_engine = winder.WindingField(verts, faces, stream)
     wn_fast = torch.empty(M_fast, dtype=torch.float32, device="cuda")
     res["wn_fast_ms"] = timed(
         lambda: wn_engine.compute(q_fast, wn_fast, float(beta), stream=stream)
@@ -319,7 +319,7 @@ def benchmark_mesh(
     gg_fast = torch.empty(n_verts, 3, dtype=torch.float32, device="cuda")
     eg_fast = torch.empty(1, dtype=torch.float32, device="cuda")
     res["gg_fast_ms"] = timed(
-        lambda: ge.compute_mesh(
+        lambda: ge.mesh_gradients(
             verts, faces, gg_fast, eg_fast, float(beta), stream=stream
         )
     )
@@ -330,7 +330,7 @@ def benchmark_mesh(
         )
         gg_fast_small = torch.empty(n_verts, 3, dtype=torch.float32, device="cuda")
         eg_fast_small = torch.empty(1, dtype=torch.float32, device="cuda")
-        ge_small.compute_mesh(
+        ge_small.mesh_gradients(
             verts, faces, gg_fast_small, eg_fast_small, float(beta), stream=stream
         )
 
@@ -352,22 +352,22 @@ def benchmark_mesh(
         res["gg_egrad_abs"] = absdiff_scalar(eg_fast_small, eg_brute)
 
     # ---------- 6. Geometry gradients (mesh, payload) ----------
-    pgg = winder.PayloadFieldGeometryGradient(q_fast, g_payload, stream)
+    pgg = winder.PayloadFieldAdjoint(q_fast, g_payload, stream)
     pgg_fast = torch.empty(n_verts, 3, dtype=torch.float32, device="cuda")
     peg_fast = torch.empty(1, dtype=torch.float32, device="cuda")
     res["pgg_fast_ms"] = timed(
-        lambda: pgg.compute_mesh(
+        lambda: pgg.mesh_gradients(
             verts, faces, payload, pgg_fast, peg_fast, float(beta), stream=stream
         )
     )
 
     if do_brute:
-        pgg_small = winder.PayloadFieldGeometryGradient(
+        pgg_small = winder.PayloadFieldAdjoint(
             q_brute, g_payload[:M_brute].contiguous(), stream
         )
         pgg_fast_small = torch.empty(n_verts, 3, dtype=torch.float32, device="cuda")
         peg_fast_small = torch.empty(1, dtype=torch.float32, device="cuda")
-        pgg_small.compute_mesh(
+        pgg_small.mesh_gradients(
             verts,
             faces,
             payload,

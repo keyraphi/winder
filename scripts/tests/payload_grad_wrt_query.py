@@ -1,4 +1,4 @@
-"""Validate PayloadField and WindingNumberEngine query gradients.
+"""Validate PayloadField and WindingField query gradients.
 
 Tests every kernel path:
   - Scalar winding query gradients
@@ -212,7 +212,7 @@ def run_fast_qg_scalar_point_normal(
     g = _to_cuda(grad_output)
     M = q.shape[0]
     out = torch.empty((M, 3), device="cuda:0", dtype=torch.float32)
-    eng = winder.WindingNumberEngine(p, n, stream)
+    eng = winder.WindingField(p, n, stream)
     eng.compute_query_gradients(g, q, out, beta, epsilon, stream)
     torch.cuda.synchronize()
     return out
@@ -247,7 +247,7 @@ def run_fast_qg_scalar_triangle(triangles, queries, grad_output, epsilon, beta, 
     g = _to_cuda(grad_output)
     M = q.shape[0]
     out = torch.empty((M, 3), device="cuda:0", dtype=torch.float32)
-    eng = winder.WindingNumberEngine(t, stream)
+    eng = winder.WindingField(t, stream)
     eng.compute_query_gradients(g, q, out, beta, epsilon, stream)
     torch.cuda.synchronize()
     return out
@@ -283,7 +283,7 @@ def run_fast_qg_scalar_mesh(
     g = _to_cuda(grad_output)
     M = q.shape[0]
     out = torch.empty((M, 3), device="cuda:0", dtype=torch.float32)
-    eng = winder.WindingNumberEngine(v, idx, stream)
+    eng = winder.WindingField(v, idx, stream)
     eng.compute_query_gradients(g, q, out, beta, epsilon, stream)
     torch.cuda.synchronize()
     return out

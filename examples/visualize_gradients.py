@@ -266,7 +266,7 @@ def evaluate_point_normal_field(
         result: torch.Tensor = torch.empty(
             [q.shape[0]], dtype=torch.float32, device="cuda:0"
         )
-        engine = winder.WindingNumberEngine(
+        engine = winder.WindingField(
             p.contiguous().float().to("cuda:0"), n.contiguous().float().to("cuda:0")
         )
         engine.compute(q.contiguous().float().to("cuda:0"), result, epsilon=1/inv_epsilon)
@@ -309,7 +309,7 @@ def evaluate_triangle_field(
         result: torch.Tensor = torch.empty(
             [q.shape[0]], dtyp=torch.float32, device="cuda:0"
         )
-        engine = winder.WindingNumberEngine(v.contiguous().float().to("cuda:0"))
+        engine = winder.WindingField(v.contiguous().float().to("cuda:0"))
         engine.compute(q.contiguous().float().to("cuda:0"), result)
         return result.cpu()
 

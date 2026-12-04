@@ -111,7 +111,7 @@ def main():
     # Test 2: WindingNumbersEngine Variant
     # -------------------------------------------------------------
     print("\n--- Running WindingNumbersEngine Variant ---")
-    engine = winder.WindingNumberEngine(pts_buf, normals_buf, stream=stream_handle)
+    engine = winder.WindingField(pts_buf, normals_buf, stream=stream_handle)
     engine.compute(queries_buf, out_eng_buf, float(beta), float(epsilon), stream_handle)
 
     out_eng_np = np.zeros(num_queries, dtype=np.float32)
