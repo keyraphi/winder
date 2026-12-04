@@ -10,9 +10,10 @@
 > ⚠️ **Beta.** The API is usable but pre-1.0, so expect additions and the occasional rename.
 
 <video controls autoplay loop muted playsinline width="100%">
-  <source src="media/readme.mp4" type="video/mp4">
-  <a href="media/readme.mp4">Download the demo video</a>
+  <source src="https://raw.githubusercontent.com/keyraphi/winder/main/media/readme.mp4" type="video/mp4">
+  <a href="https://raw.githubusercontent.com/keyraphi/winder/main/media/readme.mp4">Download the demo video</a>
 </video>
+
 
 ## What is winder?
 
