@@ -1,0 +1,332 @@
+"""JAX bindings for differentiable winding numbers and payload fields.
+
+Mirrors :mod:`winder.torch`. Float32 CUDA arrays; triangle indices uint32. 
+``D`` = per-primitive payload dimension. Gradients w.r.t. geometry, queries, 
+scalar ``epsilon``, and (payload) payload. Built on :func:`jax.custom_vjp`. 
+
+Scalar ``winding_*`` output ``(M,)``; ``payload_*`` output ``(M, D)``. 
+``mode="fast"`` (BVH) or ``"brute_force"``. ``beta`` Barnes-Hut accuracy 
+(``-1`` library default); ``epsilon`` regularization. 
+
+Optimization::
+
+    def loss_fn(v, eps):
+        return jnp.square(winding_mesh(v, faces, queries, epsilon=eps)).mean()
+    g = jax.grad(loss_fn, argnums=(0, 1))(verts, eps)   # grads wrt any diff arg
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+import jax
+import jax.numpy as jnp
+import torch
+
+from winder.winder_module import (  # type: ignore
+    PayloadField, PayloadFieldAdjoint, WindingField, WindingFieldAdjoint,
+    brute_force_payload_field_grad_wrt_geometry_mesh,
+    brute_force_payload_field_grad_wrt_geometry_point_normal,
+    brute_force_payload_field_grad_wrt_geometry_triangle_soup,
+    brute_force_payload_field_grad_wrt_payload_mesh,
+    brute_force_payload_field_grad_wrt_payload_point_normal,
+    brute_force_payload_field_grad_wrt_payload_triangle_soup,
+    brute_force_payload_field_grad_wrt_queries_mesh,
+    brute_force_payload_field_grad_wrt_queries_point_normal,
+    brute_force_payload_field_grad_wrt_queries_triangle_soup,
+    brute_force_payload_field_mesh, brute_force_payload_field_point_normal,
+    brute_force_payload_field_triangle_soup,
+    brute_force_winding_number_grad_wrt_geometry_mesh,
+    brute_force_winding_number_grad_wrt_geometry_point_normal,
+    brute_force_winding_number_grad_wrt_geometry_triangle_soup,
+    brute_force_winding_numbers_grad_wrt_queries_mesh,
+    brute_force_winding_numbers_grad_wrt_queries_point_normal,
+    brute_force_winding_numbers_grad_wrt_queries_triangle_soup,
+    brute_force_winding_numbers_mesh, brute_force_winding_numbers_point_normal,
+    brute_force_winding_numbers_triangle_soup,
+)
+
+ModeType = Literal["fast", "brute_force"]
+_STREAM = 0
+
+
+def _f32(x) -> jnp.ndarray:
+    return jnp.asarray(x, dtype=jnp.float32)
+
+
+def _out(shape) -> jnp.ndarray:
+    return jnp.zeros(shape, dtype=jnp.float32)
+
+
+def _sync(x):
+    try:
+        jax.block_until_ready(x)
+    except Exception:
+        pass
+    return x
+
+
+# --- interop: `winder` speaks DLPack but its nanobind matchers reject JAX
+# arrays in this build; round-trip through torch CUDA (zero-copy DLPack). ---
+def _j2t(x):
+    t = torch.utils.dlpack.from_dlpack(x)
+    return t
+
+
+def _t2j(x):
+    return jax.dlpack.from_dlpack(x)
+
+
+def _j2t_u32(x):
+    return _j2t(x).to(torch.uint32)
+
+
+def _torch_zeros(shape, like):
+    return torch.zeros(shape, dtype=torch.float32, device=like.device)
+
+
+def _zeros(shape):
+    return jnp.zeros(shape, dtype=jnp.float32)
+
+
+# ===========================================================================
+def winding_mesh(vertices, triangle_indices, queries, *, beta_forward=-1.0, beta_backward=-1.0, epsilon=0.004, mode="fast"):
+    r"""Differentiable scalar winding number for an indexed triangle mesh.
+
+    Parameters
+    ----------
+    vertices : jax.Array
+        ``(V, 3)`` float32 shared vertices.
+    triangle_indices : jax.Array
+        ``(N, 3)`` uint32 triangle indices, counter-clockwise. N triangles.
+    queries : jax.Array
+        ``(M, 3)`` float32 evaluation positions.
+    beta_forward, beta_backward : float
+        Barnes-Hut accuracy; larger=slower+more precise; ``-1``=library 
+        default. Default ``-1.0``.
+    epsilon : float
+        Regularization scale (fraction of scene diagonal); ``<0`` disables. 
+        Default ``0.004``.
+    mode : {"fast", "brute_force"}
+        BVH accelerated or exact. Default ``"fast"``.
+
+    Returns
+    -------
+    jax.Array
+        ``(M,)`` float32 winding numbers (~1 inside, ~0 outside). 
+
+    Notes
+    -----
+    Gradients flow to ``vertices``, ``queries``, scalar ``epsilon``. 
+    """
+    v0 = _f32(vertices); i0 = triangle_indices; q0 = _f32(queries); e0 = _f32(epsilon)
+    m = mode; bf = float(beta_forward); bb = float(beta_backward); sh = _STREAM
+
+    @jax.custom_vjp
+    def run(v, q, e):
+        eps_val = float(e); vt = _j2t(v); it = _j2t_u32(i0); qt = _j2t(q); out = _torch_zeros((qt.shape[0],), qt)
+        if m == "fast":
+            WindingField(vt, it, sh).compute(qt, out, bf, eps_val, sh)
+        else:
+            brute_force_winding_numbers_mesh(vt, it, qt, out, eps_val, sh, True)
+        torch.cuda.synchronize(); return _sync(_t2j(out))
+
+    def fwd(v, q, e):
+        return run(v, q, e), (v, q, e)
+
+    def bwd(res, g):
+        v, q, e = res; g_t = _j2t(_f32(g)); eps_val = float(e); nv = v.shape[0]; n = i0.shape[0]
+        vt = _j2t(v); it = _j2t_u32(i0); qt = _j2t(q); sh_dev = qt.device
+        grad_v_t = _torch_zeros(v.shape, vt); grad_q_t = _torch_zeros(q.shape, qt); eps_g_t = _torch_zeros((1,), qt)
+        if m == "fast":
+            adj = WindingFieldAdjoint(qt, g_t, sh); adj.mesh_gradients(vt, it, grad_v_t, eps_g_t, bb, eps_val, sh); 
+            wf = WindingField(vt, it, sh); wf.query_gradients(g_t, qt, grad_q_t, bb, eps_val, sh); 
+        else:
+            brute_force_winding_number_grad_wrt_geometry_mesh(g_t, vt, it, qt, grad_v_t, eps_g_t, eps_val, sh, False); 
+            brute_force_winding_numbers_grad_wrt_queries_mesh(g_t, vt, it, qt, grad_q_t, eps_val, sh); 
+        torch.cuda.synchronize()
+        return (_t2j(grad_v_t), _t2j(grad_q_t), _t2j(eps_g_t)[0])
+
+    run.defvjp(fwd, bwd); return run(v0, q0, e0)
+
+
+def winding_triangles(triangles, queries, *, beta_forward=-1.0, beta_backward=-1.0, epsilon=0.004, mode="fast"):
+    r"""Differentiable scalar winding number for an explicit triangle soup.
+
+    ``triangles`` ``(N,3,3)`` independent per-triangle vertices; no shared
+    connectivity; ``queries`` ``(M,3)``. Returns ``(M,)``. Gradients wrt each 
+    triangle's 3 vertices independently, ``queries``, ``epsilon``. 
+    See :func:`winding_mesh`. 
+    """
+    t0 = _f32(triangles); q0 = _f32(queries); e0 = _f32(epsilon); m = mode; bf = float(beta_forward); bb = float(beta_backward); sh = _STREAM
+
+    @jax.custom_vjp
+    def run(t, q, e):
+        ev = float(e); tt = _j2t(t); qt = _j2t(q); out = _torch_zeros((qt.shape[0],), qt)
+        if m == "fast":
+            WindingField(tt, sh).compute(qt, out, bf, ev, sh)
+        else:
+            brute_force_winding_numbers_triangle_soup(tt, qt, out, ev, sh, True)
+        torch.cuda.synchronize(); return _sync(_t2j(out))
+
+    def fwd(t, q, e): return run(t, q, e), (t, q, e)
+
+    def bwd(res, g):
+        t, q, e = res; g_t = _j2t(_f32(g)); ev = float(e); n = t.shape[0]; tt = _j2t(t); qt = _j2t(q)
+        grad_t_t = _torch_zeros(t.shape, tt); grad_q_t = _torch_zeros(q.shape, qt); eps_g_t = _torch_zeros((1,), qt)
+        if m == "fast":
+            adj = WindingFieldAdjoint(qt, g_t, sh); adj.triangle_gradients(tt, grad_t_t, eps_g_t, bb, ev, sh); 
+            wf = WindingField(tt, sh); wf.query_gradients(g_t, qt, grad_q_t, bb, ev, sh); 
+        else:
+            brute_force_winding_number_grad_wrt_geometry_triangle_soup(g_t, tt, qt, grad_t_t, eps_g_t, ev, sh); 
+            brute_force_winding_numbers_grad_wrt_queries_triangle_soup(g_t, tt, qt, grad_q_t, ev, sh); 
+        torch.cuda.synchronize(); return (_t2j(grad_t_t), _t2j(grad_q_t), _t2j(eps_g_t)[0])
+
+    run.defvjp(fwd, bwd); return run(t0, q0, e0)
+
+
+def winding_point_normals(points, scaled_normals, queries, *, beta_forward=-1.0, beta_backward=-1.0, epsilon=-1.0, mode="fast"):
+    r"""Differentiable scalar winding number for an oriented point cloud.
+
+    ``points``/``scaled_normals`` ``(N,3)``; scaled_normals area-scaled 
+    (direction=normal, magnitude=area). ``epsilon`` ``<0`` = library default. 
+    ``queries`` ``(M,3)``. Returns ``(M,)``. Gradients wrt points, 
+    scaled_normals, queries, epsilon. ``point_normal_gradients`` order 
+    ``[i,0]=dL/d(scaled_normal)``, ``[i,1]=dL/d(point)``. See :func:`winding_mesh`. 
+    """
+    p0 = _f32(points); n0 = _f32(scaled_normals); q0 = _f32(queries); e0 = _f32(epsilon); m = mode; bf = float(beta_forward); bb = float(beta_backward); sh = _STREAM
+
+    @jax.custom_vjp
+    def run(p, n, q, e):
+        ev = float(e); pt = _j2t(p); nt = _j2t(n); qt = _j2t(q); out = _torch_zeros((qt.shape[0],), qt)
+        if m == "fast":
+            WindingField(pt, nt, sh).compute(qt, out, bf, ev, sh)
+        else:
+            brute_force_winding_numbers_point_normal(pt, nt, qt, out, ev, sh, True)
+        torch.cuda.synchronize(); return _sync(_t2j(out))
+
+    def fwd(p, n, q, e): return run(p, n, q, e), (p, n, q, e)
+
+    def bwd(res, g):
+        p, n, q, e = res; g_t = _j2t(_f32(g)); ev = float(e); num = p.shape[0]; pt = _j2t(p); nt = _j2t(n); qt = _j2t(q)
+        both_t = _torch_zeros((num, 2, 3), pt); grad_q_t = _torch_zeros(q.shape, qt); eps_g_t = _torch_zeros((1,), qt)
+        if m == "fast":
+            adj = WindingFieldAdjoint(qt, g_t, sh); adj.point_normal_gradients(pt, nt, both_t, eps_g_t, bb, ev, sh); 
+            wf = WindingField(pt, nt, sh); wf.query_gradients(g_t, qt, grad_q_t, bb, ev, sh); 
+        else:
+            brute_force_winding_number_grad_wrt_geometry_point_normal(g_t, pt, nt, qt, both_t, eps_g_t, ev, sh); 
+            brute_force_winding_numbers_grad_wrt_queries_point_normal(g_t, pt, nt, qt, grad_q_t, ev, sh); 
+        torch.cuda.synchronize(); both_j=_t2j(both_t); return (both_j[:, 1, :], both_j[:, 0, :], _t2j(grad_q_t), _t2j(eps_g_t)[0])
+
+    run.defvjp(fwd, bwd); return run(p0, n0, q0, e0)
+
+
+# ===========================================================================
+def payload_mesh(vertices, triangle_indices, payload, queries, *, beta_forward=-1.0, beta_backward=-1.0, epsilon=0.004, mode="fast", use_kahan=False):
+    r"""Differentiable per-triangle payload field on an indexed triangle mesh.
+
+    ``vertices`` ``(V,3)``; ``triangle_indices`` ``(N,3)`` uint32; ``payload`` 
+    ``(N,D)`` per-triangle; ``queries`` ``(M,3)``. Returns ``(M,D)``. 
+
+    ``W_c(q)=Σ_i w_i(q) v_{i,c}``; payload per-triangle; outside ``W→0``. 
+    Gradients wrt **payload**, **geometry**, **queries**, **epsilon**. Field 
+    affine in payload. ``mode``,``beta_*`` see :func:`winding_mesh`; 
+    ``use_kahan`` compensated summation. 
+    """
+    v0=_f32(vertices); i0=triangle_indices; p0=_f32(payload); q0=_f32(queries); e0=_f32(epsilon); m=mode; bf=float(beta_forward); bb=float(beta_backward); kah=bool(use_kahan); sh=_STREAM
+
+    @jax.custom_vjp
+    def run(v, p, q, e):
+        D = p.shape[1]; ev=float(e); vt=_j2t(v); it=_j2t_u32(i0); pt=_j2t(p); qt=_j2t(q); out=_torch_zeros((qt.shape[0], D), qt)
+        if m == "fast": PayloadField(vt, it, pt, sh).compute(qt, out, bf, ev, sh, kah)
+        else: brute_force_payload_field_mesh(vt, it, pt, qt, out, ev, sh, kah)
+        torch.cuda.synchronize(); return _sync(_t2j(out))
+
+    def fwd(v,p,q,e): return run(v,p,q,e),(v,p,q,e)
+
+    def bwd(res,g):
+        v,p,q,e=res; g_t=_j2t(_f32(g)); ev=float(e); n_tri=i0.shape[0]; num=n_tri; vt=_j2t(v); it=_j2t_u32(i0); pt=_j2t(p); qt=_j2t(q)
+        grad_v_t=_torch_zeros(v.shape,vt); grad_p_t=_torch_zeros(p.shape,pt); grad_q_t=_torch_zeros(q.shape,qt); eps_g_t=_torch_zeros((1,),qt)
+        if m=="fast":
+            adj=PayloadFieldAdjoint(qt,g_t,sh); adj.mesh_gradients(vt,it,pt,grad_v_t,eps_g_t,bb,ev,sh,kah); 
+            a2=PayloadFieldAdjoint(qt,g_t,sh); a2.payload_gradients_mesh(vt,it,grad_p_t,bb,ev,sh,kah); 
+            pf=PayloadField(vt,it,pt,sh); pf.query_gradients(g_t,qt,grad_q_t,bb,ev,sh,kah); 
+        else:
+            brute_force_payload_field_grad_wrt_geometry_mesh(g_t,vt,it,pt,qt,grad_v_t,eps_g_t,ev,sh,kah); 
+            brute_force_payload_field_grad_wrt_payload_mesh(g_t,vt,it,qt,grad_p_t,ev,sh,kah); 
+            brute_force_payload_field_grad_wrt_queries_mesh(g_t,vt,it,pt,qt,grad_q_t,ev,sh,kah); 
+        torch.cuda.synchronize(); return (_t2j(grad_v_t),_t2j(grad_p_t),_t2j(grad_q_t),_t2j(eps_g_t)[0])
+
+    run.defvjp(fwd,bwd); return run(v0,p0,q0,e0)
+
+
+def payload_triangles(triangles, payload, queries, *, beta_forward=-1.0, beta_backward=-1.0, epsilon=0.004, mode="fast", use_kahan=False):
+    r"""Differentiable per-triangle payload field on an explicit triangle soup.
+
+    ``triangles`` ``(N,3,3)``; ``payload`` ``(N,D)``; ``queries`` ``(M,3)``. 
+    Returns ``(M,D)``. Gradients wrt triangle vertices (independently), 
+    payload, queries, epsilon. See :func:`payload_mesh`. 
+    """
+    t0=_f32(triangles); p0=_f32(payload); q0=_f32(queries); e0=_f32(epsilon); m=mode; bf=float(beta_forward); bb=float(beta_backward); kah=bool(use_kahan); sh=_STREAM
+
+    @jax.custom_vjp
+    def run(t,p,q,e):
+        D=p.shape[1]; ev=float(e); tt=_j2t(t); pt=_j2t(p); qt=_j2t(q); out=_torch_zeros((qt.shape[0],D),qt)
+        if m=="fast": PayloadField(tt,pt,sh).compute(qt,out,bf,ev,sh,kah)
+        else: brute_force_payload_field_triangle_soup(tt,pt,qt,out,ev,sh,kah)
+        torch.cuda.synchronize(); return _sync(_t2j(out))
+
+    def fwd(t,p,q,e): return run(t,p,q,e),(t,p,q,e)
+
+    def bwd(res,g):
+        t,p,q,e=res; g_t=_j2t(_f32(g)); ev=float(e); n=t.shape[0]; tt=_j2t(t); pt=_j2t(p); qt=_j2t(q)
+        grad_t_t=_torch_zeros(t.shape,tt); grad_p_t=_torch_zeros(p.shape,pt); grad_q_t=_torch_zeros(q.shape,qt); eps_g_t=_torch_zeros((1,),qt)
+        if m=="fast":
+            adj=PayloadFieldAdjoint(qt,g_t,sh); adj.triangle_gradients(tt,pt,grad_t_t,eps_g_t,bb,ev,sh,kah); 
+            a2=PayloadFieldAdjoint(qt,g_t,sh); a2.payload_gradients_triangle(tt,grad_p_t,bb,ev,sh,kah); 
+            pf=PayloadField(tt,pt,sh); pf.query_gradients(g_t,qt,grad_q_t,bb,ev,sh,kah); 
+        else:
+            brute_force_payload_field_grad_wrt_geometry_triangle_soup(g_t,tt,pt,qt,grad_t_t,eps_g_t,ev,sh,kah); 
+            brute_force_payload_field_grad_wrt_payload_triangle_soup(g_t,tt,qt,grad_p_t,ev,sh,kah); 
+            brute_force_payload_field_grad_wrt_queries_triangle_soup(g_t,tt,pt,qt,grad_q_t,ev,sh,kah); 
+        torch.cuda.synchronize(); return (_t2j(grad_t_t),_t2j(grad_p_t),_t2j(grad_q_t),_t2j(eps_g_t)[0])
+
+    run.defvjp(fwd,bwd); return run(t0,p0,q0,e0)
+
+
+def payload_point_normals(points, scaled_normals, payload, queries, *, beta_forward=-1.0, beta_backward=-1.0, epsilon=0.004, mode="fast", use_kahan=False):
+    r"""Differentiable per-primitive payload field on an oriented point cloud.
+
+    ``points``/``scaled_normals`` ``(N,3)``; ``payload`` ``(N,D)``; ``queries`` 
+    ``(M,3)``. Returns ``(M,D)``. Gradients wrt points, scaled_normals, 
+    payload, queries, epsilon. ``[i,0]=dL/dn``, ``[i,1]=dL/dp``. See 
+    :func:`payload_mesh`. 
+    """
+    p0=_f32(points); n0=_f32(scaled_normals); pl0=_f32(payload); q0=_f32(queries); e0=_f32(epsilon); m=mode; bf=float(beta_forward); bb=float(beta_backward); kah=bool(use_kahan); sh=_STREAM
+
+    @jax.custom_vjp
+    def run(p,n,pl,q,e):
+        D=pl.shape[1]; ev=float(e); p_t=_j2t(p); n_t=_j2t(n); pl_t=_j2t(pl); qt=_j2t(q); out=_torch_zeros((qt.shape[0],D),qt)
+        if m=="fast": PayloadField(p_t,n_t,pl_t,sh).compute(qt,out,bf,ev,sh,kah)
+        else: brute_force_payload_field_point_normal(p_t,n_t,pl_t,qt,out,ev,sh,kah)
+        torch.cuda.synchronize(); return _sync(_t2j(out))
+
+    def fwd(p,n,pl,q,e): return run(p,n,pl,q,e),(p,n,pl,q,e)
+
+    def bwd(res,g):
+        p,n,pl,q,e=res; g_t=_j2t(_f32(g)); ev=float(e); num=p.shape[0]; p_t=_j2t(p); n_t=_j2t(n); pl_t=_j2t(pl); qt=_j2t(q)
+        both_t=_torch_zeros((num,2,3),p_t); grad_payload_t=_torch_zeros(pl.shape,pl_t); grad_q_t=_torch_zeros(q.shape,qt); eps_g_t=_torch_zeros((1,),qt)
+        if m=="fast":
+            adj=PayloadFieldAdjoint(qt,g_t,sh); adj.point_normal_gradients(p_t,n_t,pl_t,both_t,eps_g_t,bb,ev,sh,kah); 
+            a2=PayloadFieldAdjoint(qt,g_t,sh); a2.payload_gradients_point_normal(p_t,n_t,grad_payload_t,bb,ev,sh,kah); 
+            pf=PayloadField(p_t,n_t,pl_t,sh); pf.query_gradients(g_t,qt,grad_q_t,bb,ev,sh,kah); 
+        else:
+            brute_force_payload_field_grad_wrt_geometry_point_normal(g_t,p_t,n_t,pl_t,qt,both_t,eps_g_t,ev,sh,kah); 
+            brute_force_payload_field_grad_wrt_payload_point_normal(g_t,p_t,n_t,qt,grad_payload_t,ev,sh,kah); 
+            brute_force_payload_field_grad_wrt_queries_point_normal(g_t,p_t,n_t,pl_t,qt,grad_q_t,ev,sh,kah); 
+        torch.cuda.synchronize(); both_j=_t2j(both_t); return (both_j[:,1,:], both_j[:,0,:], _t2j(grad_payload_t), _t2j(grad_q_t), _t2j(eps_g_t)[0])
+
+    run.defvjp(fwd,bwd); return run(p0,n0,pl0,q0,e0)
+
+
+__all__ = ["ModeType","winding_mesh","winding_triangles","winding_point_normals","payload_mesh","payload_triangles","payload_point_normals"]

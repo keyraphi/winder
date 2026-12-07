@@ -1,5 +1,12 @@
 from .modules import MeshWindingField, TriangleWindingField, PointNormalWindingField
-from .functional import winding_mesh, winding_triangles, winding_point_normals
+from .functional import (
+    winding_mesh,
+    winding_triangles,
+    winding_point_normals,
+    payload_mesh,
+    payload_triangles,
+    payload_point_normals,
+)
 
 __all__ = [
     "MeshWindingField",
@@ -8,4 +15,7 @@ __all__ = [
     "winding_mesh",
     "winding_triangles",
     "winding_point_normals",
+    "payload_mesh",
+    "payload_triangles",
+    "payload_point_normals",
 ]
