@@ -1,6 +1,6 @@
 """Gradient-descent with `winder.torch`: fit a source mesh + smoothing epsilon
 to a target mesh by matching winding-number fields (scalar), plus a payload-color
-example. Run: `CUDA_VISIBLE_DEVICES=1 python torch_winding_optimization.py`."""
+example. Run: `python torch_winding_optimization.py`."""
 
 import numpy as np
 import torch

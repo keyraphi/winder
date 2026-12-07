@@ -1196,7 +1196,7 @@ struct PointNormal {
     } else if (t < 0.1F) {
       s_over_dist3 = FOUR_OVER_3SQRT_PI * ctx.inv_eps_length *
                      ctx.inv_eps_length * ctx.inv_eps_length;
-    } else if (t < 2.F) {
+    } else if (t < 4.F) {
       s_over_dist3 = S_regularization(t) * inv_dist3;
     } else {
       s_over_dist3 = inv_dist3;
@@ -1238,7 +1238,7 @@ struct PointNormal {
       scale_n = g * ctx.near_field_g_denum;
       scale_d = 0.F;
       eps_grad = -3.F * inv_eps_angle * g * n_dot_d * ctx.near_field_g_denum;
-    } else if (t < 2.F) {
+    } else if (t < 4.F) {
       // Mid field:
       const float s_over_dist3 = S_regularization(t) * inv_dist3;
       const float t2 = t * t;
@@ -1310,7 +1310,7 @@ struct PointNormal {
     } else if (t < 0.1F) {
       scale_n = g * ctx.near_field_g_denum;
       scale_d = 0.F;
-    } else if (t < 2.F) {
+    } else if (t < 4.F) {
       const float s_over_dist3 = S_regularization(t) * inv_dist3;
       const float t2 = t * t;
 #ifdef __CUDA_ARCH__
@@ -1361,7 +1361,7 @@ struct PointNormal {
     float A; // f'(r) / r
     float C; // f''(r) - f'(r)/r
 
-    if (ctx.inv_eps_length <= 0.F || t >= 2.F) {
+    if (ctx.inv_eps_length <= 0.F || t >= 4.F) {
       A = -3.F * inv_dist5;
       C = 15.F * inv_dist5;
     } else if (t < 0.1F) {

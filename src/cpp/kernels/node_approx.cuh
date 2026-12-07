@@ -33,7 +33,7 @@ should_node_be_approximated(const PointNormal &geometry, const AABB &aabb,
     return dist_com2 > (one_plus_beta * one_plus_beta) * (R * R);
   }
   const float thresh_r = (1.F + beta) * R;
-  const float thresh_e = R + 2.F * ctx.eps_length;
+  const float thresh_e = R + 4.F * ctx.eps_length;
   const float thresh = fmaxf(thresh_r, thresh_e);
   return dist_com2 > thresh * thresh;
 }
@@ -54,7 +54,7 @@ should_node_be_approximated(const Triangle &geometry, const AABB &aabb,
   } else {
     // Regularized: ball must clear both the band and the BH opening cone.
     const float thresh_r = (1.F + beta) * R;
-    const float thresh_e = R + 2.F * ctx.eps_length;
+    const float thresh_e = R + 4.F * ctx.eps_length;
     const float thresh = fmaxf(thresh_r, thresh_e);
     return dist_com2 > thresh * thresh;
   }
