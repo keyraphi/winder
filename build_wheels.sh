@@ -25,7 +25,7 @@ set -e -x
 #   WINDER_SM="89;120" ./build_wheels.sh                   # base fatbin two SMs
 
 PER_ARCH="${PER_ARCH:-1}"
-WINDER_ARCHES="${WINDER_ARCHES:-75 80 86 89 90 120 121}"
+WINDER_ARCHES="${WINDER_ARCHES:-75 80 86 89 90 100 103 120 121}"
 BASE_PACKAGE="${BASE_PACKAGE:-winder}"
 
 # Clear out old builds

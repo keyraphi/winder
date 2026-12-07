@@ -52,6 +52,8 @@ pip install winder-sm80      # Ampere   sm_80   (A100)
 pip install winder-sm86      # Ampere   sm_86   (RTX 30)
 pip install winder-sm89      # Ada      sm_89   (RTX 40, L4)
 pip install winder-sm90      # Hopper   sm_90   (H100)
+pip install winder-sm100     # Blackwell sm_100   (B200, GB200)
+pip install winder-sm103     # Blackwell sm_103   (B300, GB300)
 pip install winder-sm120     # Blackwell sm_120
 pip install winder-sm121     # Blackwell sm_121
 ```
@@ -82,7 +84,7 @@ SM conversion accepted by the build wrapper: `sm89`→`89`, `sm120`→`120`,
 **Publishing** `build_wheels.sh`.** 
 
 ```bash
-PER_ARCH=1 WINDER_ARCHES="75 80 86 89 90 120 121" ./build_wheels.sh   # per-SM winder-smXX
+PER_ARCH=1 WINDER_ARCHES="75 80 86 89 90 100 103 120 121" ./build_wheels.sh   # per-SM winder-smXX
 PER_ARCH=0 WINDER_SM=89 ./build_wheels.sh                             # base only
 PER_ARCH=0 WINDER_SM="89;120" ./build_wheels.sh                       # base fatbin
 ```
@@ -147,6 +149,30 @@ adjoint.mesh_gradients(vertices, faces, grad_v, grad_eps, stream=stream)
 | Query positions | `WindingField.query_gradients` | `PayloadField.query_gradients` |
 | Geometry and ε | `WindingFieldAdjoint.mesh_gradients`<br>`.triangle_gradients`<br>`.point_normal_gradients` | `PayloadFieldAdjoint.mesh_gradients`<br>`.triangle_gradients`<br>`.point_normal_gradients` |
 | Per-primitive payload | n/a | `PayloadFieldAdjoint.payload_gradients_mesh`<br>`.payload_gradients_triangle`<br>`.payload_gradients_point_normal` |
+| ε only (no per-primitive outputs) | `WindingFieldAdjoint.mesh_epsilon_gradient`<br>`.triangle_epsilon_gradient`<br>`.point_normal_epsilon_gradient` | n/a |
+
+**Gradient w.r.t. ε only.** When you don't need per-primitive gradients, use the
+faster epsilon-only entry points: they compute `dL/dε` without accumulating or
+scattering per-primitive outputs. Same `grad_output`, `beta`, `epsilon`, 
+`stream`; output shape `(1,)`. 
+
+```python
+# w.r.t. epsilon only; queries + grad_out are fixed for the adjoint engine
+adjoint = winder.WindingFieldAdjoint(queries, grad_out, stream)
+grad_eps = torch.empty(1, device="cuda")
+adjoint.mesh_epsilon_gradient(vertices, faces, grad_eps, stream=stream)   # or
+adjoint.triangle_epsilon_gradient(triangles, grad_eps, stream=stream)     # or
+adjoint.point_normal_epsilon_gradient(points, scaled_normals, grad_eps, stream=stream)
+adjoint.point_normal_epsilon_gradient(points, scaled_normals, grad_eps, stream=stream)
+```
+
+Brute-force references:
+
+```python
+winder.brute_force_winding_number_grad_epsilon_mesh(grad_out, vertices, faces, queries, grad_eps, stream=stream)
+winder.brute_force_winding_number_grad_epsilon_triangle_soup(grad_out, triangles, queries, grad_eps, stream=stream)
+winder.brute_force_winding_number_grad_epsilon_point_normal(grad_out, points, scaled_normals, queries, grad_eps, stream=stream)
+```
 
 Everything is asynchronous and enqueued on the CUDA stream you pass in, so it composes with your framework's own work. Exact brute-force reference implementations (`winder.brute_force_*`) are included for testing.
 

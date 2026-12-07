@@ -22,6 +22,8 @@ enable_language(CUDA)
 #     86-real      # Ampere Consumer (RTX 30-series)
 #     89-real      # Ada Lovelace (RTX 40-series, L4)
 #     90-real      # Hopper (H100)
+#     100-real     # Datacenter Blackwell (B200, GB200)
+#     103-real     # Blackwell Ultra (B300, GB300)
 #     120-real     # Blackwell Base (B200)
 #     121-real     # Blackwell Extended / Spark Architecture (GB10)
 #     121-virtual  # Future-proof PTX blanket layer
