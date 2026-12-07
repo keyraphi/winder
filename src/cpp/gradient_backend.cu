@@ -292,7 +292,7 @@ void WindingFieldAdjointImpl::init(const float *queries, const float *grad_outpu
 auto WindingFieldAdjointImpl::point_normal_gradients(const float *points, const float *scaled_normals,
                               size_t geometry_count, float *gradients,
                               float *epsilon_gradient, float beta,
-                              float epsilon, uint64_t stream) -> void {
+                              float epsilon, uint64_t stream, bool compute_geometry) -> void {
   ScopedCudaDevice device_scope{m_device};
   // convert stream to cuda stream
   cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
@@ -363,7 +363,8 @@ auto WindingFieldAdjointImpl::point_normal_gradients(const float *points, const 
       .beta = beta,
       .epsilon = epsilon,
       .scene_scale = scene_scale,
-      .norm = m_norm};
+      .norm = m_norm,
+      .compute_geometry = compute_geometry};
   winding_field_grad_wrt_point_normal(params, m_device, compute_stream);
 
   // free temporary memory
@@ -378,7 +379,7 @@ auto WindingFieldAdjointImpl::point_normal_gradients(const float *points, const 
 auto WindingFieldAdjointImpl::triangle_gradients(const float *triangles_float,
                               size_t geometry_count, float *gradients,
                               float *epsilon_gradient, float beta,
-                              float epsilon, uint64_t stream) -> void {
+                              float epsilon, uint64_t stream, bool compute_geometry) -> void {
   ScopedCudaDevice device_scope{m_device};
   // convert stream to cuda stream
   cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
@@ -447,7 +448,8 @@ auto WindingFieldAdjointImpl::triangle_gradients(const float *triangles_float,
       .beta = beta,
       .epsilon = epsilon,
       .scene_scale = scene_scale,
-      .norm = m_norm};
+      .norm = m_norm,
+      .compute_geometry = compute_geometry};
   winding_field_grad_wrt_triangle(params, m_device, compute_stream);
 
   // free temporary memory
@@ -463,7 +465,7 @@ auto WindingFieldAdjointImpl::mesh_gradients(const float *vertices,
                               const uint32_t *triangle_indices,
                               size_t vertex_count, size_t geometry_count,
                               float *vertex_gradients, float *epsilon_gradient,
-                              float beta, float epsilon, uint64_t stream)
+                              float beta, float epsilon, uint64_t stream, bool compute_geometry)
     -> void {
   if (m_query_count == 0) {
     return;
@@ -481,21 +483,27 @@ auto WindingFieldAdjointImpl::mesh_gradients(const float *vertices,
                    static_cast<uint32_t>(geometry_count), triangles,
                    compute_stream);
 
-  float *triangle_gradients;
-  CUDA_CHECK(cudaMallocAsync(
-      &triangle_gradients, geometry_count * sizeof(Triangle), compute_stream));
+  if (compute_geometry) {
+    float *triangle_gradients;
+    CUDA_CHECK(cudaMallocAsync(
+        &triangle_gradients, geometry_count * sizeof(Triangle), compute_stream));
 
-  this->triangle_gradients(triangles, geometry_count, triangle_gradients, epsilon_gradient,
-                beta, epsilon, stream);
-  CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
+    this->triangle_gradients(triangles, geometry_count, triangle_gradients, epsilon_gradient,
+                  beta, epsilon, stream, true);
+    CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
 
-  CUDA_CHECK(cudaMemsetAsync(vertex_gradients, 0,
-                             vertex_count * 3 * sizeof(float), compute_stream));
+    CUDA_CHECK(cudaMemsetAsync(vertex_gradients, 0,
+                               vertex_count * 3 * sizeof(float), compute_stream));
 
-  accumulate_vertex_gradients(triangle_gradients, triangle_indices,
-                              geometry_count, vertex_gradients, compute_stream);
+    accumulate_vertex_gradients(triangle_gradients, triangle_indices,
+                                geometry_count, vertex_gradients, compute_stream);
 
-  CUDA_CHECK(cudaFreeAsync(triangle_gradients, compute_stream));
+    CUDA_CHECK(cudaFreeAsync(triangle_gradients, compute_stream));
+  } else {
+    this->triangle_gradients(triangles, geometry_count, nullptr, epsilon_gradient,
+                  beta, epsilon, stream, false);
+    CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
+  }
 }
 
 auto WindingFieldAdjointImpl::dump() const -> std::string {

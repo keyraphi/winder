@@ -75,6 +75,7 @@ struct WindingFieldGradWRTPointNormalParams {
   const float epsilon;
   const float scene_scale;
   const SceneNormalization norm;
+  bool compute_geometry;
 };
 
 void winding_field_grad_wrt_point_normal(
@@ -99,6 +100,7 @@ struct WindingFieldGradWRTTriangleParams {
   const float epsilon;
   const float scene_scale;
   const SceneNormalization norm;
+  bool compute_geometry;
 };
 
 void winding_field_grad_wrt_triangle(

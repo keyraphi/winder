@@ -34,7 +34,8 @@ void compute_brute_force_winding_number_grad_wrt_geometry_point_normals(
     const float *grad_output, const Vec3 *points, const Vec3 *scaled_normals,
     const Vec3 *queries_vec3, uint32_t geometry_count, uint32_t query_count,
     float *gradients, float *epsilon_gradients, float epsilon,
-    float scene_scale, cudaStream_t compute_stream, bool use_kahan = false);
+    float scene_scale, cudaStream_t compute_stream, bool use_kahan = false,
+    bool compute_geometry = true);
 
 void compute_brute_force_winding_number_grad_wrt_queries_point_normals(
     const float *grad_output, const Vec3 *points_vec3,
@@ -47,7 +48,8 @@ void compute_brute_force_winding_number_grad_wrt_geometry_triangles(
     const float *grad_output, const Triangle *triangles,
     const Vec3 *queries_vec3, uint32_t geometry_count, uint32_t query_count,
     float *gradients, float *epsilon_gradients, float epsilon,
-    float scene_scale, cudaStream_t compute_stream, bool use_kahan = false);
+    float scene_scale, cudaStream_t compute_stream, bool use_kahan = false,
+    bool compute_geometry = true);
 
 void compute_brute_force_winding_number_grad_wrt_queries_triangles(
     const float *grad_output, const Triangle *triangles,
