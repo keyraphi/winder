@@ -26,8 +26,9 @@ enable_language(CUDA)
 #     121-real     # Blackwell Extended / Spark Architecture (GB10)
 #     121-virtual  # Future-proof PTX blanket layer
 # )
-set(CUDA_ARCHITECTURES 89) # TEMPORAYR for faster compilation
-set(CMAKE_CUDA_ARCHITECTURES ${CUDA_ARCHITECTURES})
+if(NOT CMAKE_CUDA_ARCHITECTURES)
+    set(CMAKE_CUDA_ARCHITECTURES 89)
+endif()
 
 # Include nanobind
 include(FetchContent)

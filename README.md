@@ -28,12 +28,64 @@ The generalized winding number tells you how much a surface "surrounds" a point.
 ## Installation
 
 ```bash
-pip install winder --pre
+pip install winder
 ```
 
 - **OS:** Linux x86_64 (manylinux 2.28+)
 - **GPU:** NVIDIA, with a driver that supports CUDA 13.3 or newer. The wheel bundles the CUDA runtime, so you don't need the toolkit.
 - **Python:** 3.12 for the pre-built wheel. Other versions (≥ 3.10) build from source and need the CUDA 13.3 toolkit and `gcc-toolset-13`.
+
+### GPU / SM selection
+
+**`pip install winder`.** If you are **building from source**, `winder` checks your
+local NVIDIA GPU(s) for compute capability (`nvidia-smi`) and picks
+`CMAKE_CUDA_ARCHITECTURES`; falls back to `sm_89`. You don't need to know your
+SM. If a suitable **precompiled wheel** is available on PyPI, pick your GPU.
+
+**Precompiled per-SM wheels.** One lean base `winder` + `winder-smXX` variants.
+Choose **one** matching your GPU; variants are mutually exclusive (same `winder`
+module / package files), not installable side-by-side:
+
+```bash
+pip install winder-sm75      # Turing   sm_75   (RTX 20, T4)
+pip install winder-sm80      # Ampere   sm_80   (A100)
+pip install winder-sm86      # Ampere   sm_86   (RTX 30)
+pip install winder-sm89      # Ada      sm_89   (RTX 40, L4)
+pip install winder-sm90      # Hopper   sm_90   (H100)
+pip install winder-sm120     # Blackwell sm_120
+pip install winder-sm121     # Blackwell sm_121
+```
+
+(Variants shipped = whichever SMs are in `WINDER_ARCHES` at release time; 
+`121-virtual`, `X-real`, `Xa`, etc. are CMake architecture variants.) 
+
+**Build from source for `sm75`, `sm89`, `sm120`, ... yourself.** 
+
+```bash
+# auto-detect, no SM knowledge required
+pip install winder --no-binary winder
+
+# explicit SM aliases: `sm89`, `sm_89`, `89`, `8.9`, `sm120`, `sm121`, `sm75`...
+WINDER_SM=sm89            pip install winder --no-binary winder
+WINDER_SM=sm89,sm120      pip install winder --no-binary winder   # one fatbin, two SMs
+WINDER_SM=89              pip install winder --no-binary winder
+WINDER_SM=120             pip install winder --no-binary winder
+
+# raw scikit-build-core / CMake
+pip install winder -C cmake.define.CMAKE_CUDA_ARCHITECTURES=89
+pip install winder -C cmake.define.CMAKE_CUDA_ARCHITECTURES="89;120"
+```
+
+SM conversion accepted by the build wrapper: `sm89`→`89`, `sm120`→`120`, 
+`sm_121`→`121`, `8.9`→`89`, `sm89,sm120`→`89;120`, `sm89;120`. 
+
+**Publishing** `build_wheels.sh`.** 
+
+```bash
+PER_ARCH=1 WINDER_ARCHES="75 80 86 89 90 120 121" ./build_wheels.sh   # per-SM winder-smXX
+PER_ARCH=0 WINDER_SM=89 ./build_wheels.sh                             # base only
+PER_ARCH=0 WINDER_SM="89;120" ./build_wheels.sh                       # base fatbin
+```
 
 ## Quick start
 
