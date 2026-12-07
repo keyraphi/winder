@@ -628,6 +628,7 @@ void winding_field_grad_wrt_queries(
   CUDA_CHECK(cudaGetLastError());
 }
 
+template <bool ComputeGeometry>
 __global__ void winding_field_grad_wrt_geometry_point_normal_single_leaf_kernel(
     const Vec3 *__restrict__ points, const Vec3 *__restrict__ normals,
     const uint32_t *__restrict__ sort_indirections,
@@ -666,17 +667,19 @@ __global__ void winding_field_grad_wrt_geometry_point_normal_single_leaf_kernel(
   for (uint32_t i = 0; i < query_count; ++i) {
     GeometryGradient<PointNormal> contrib = my_geometry.gradContributionOfQuery(
         shared_query[i], shared_grad_output[i], ctx);
-    my_grad += contrib.geometry;
+    if constexpr (ComputeGeometry) { my_grad += contrib.geometry; }
     my_epsilon += contrib.epsilon;
   }
 
   // Write out results
-  gradients[original_idx * 6] = my_grad.n.x * norm.scale2;
-  gradients[original_idx * 6 + 1] = my_grad.n.y * norm.scale2;
-  gradients[original_idx * 6 + 2] = my_grad.n.z * norm.scale2;
-  gradients[original_idx * 6 + 3] = my_grad.p.x * norm.scale;
-  gradients[original_idx * 6 + 4] = my_grad.p.y * norm.scale;
-  gradients[original_idx * 6 + 5] = my_grad.p.z * norm.scale;
+  if constexpr (ComputeGeometry) {
+    gradients[original_idx * 6] = my_grad.n.x * norm.scale2;
+    gradients[original_idx * 6 + 1] = my_grad.n.y * norm.scale2;
+    gradients[original_idx * 6 + 2] = my_grad.n.z * norm.scale2;
+    gradients[original_idx * 6 + 3] = my_grad.p.x * norm.scale;
+    gradients[original_idx * 6 + 4] = my_grad.p.y * norm.scale;
+    gradients[original_idx * 6 + 5] = my_grad.p.z * norm.scale;
+  }
   epsilon_gradients[original_idx] = my_epsilon;
 }
 
@@ -699,8 +702,10 @@ struct WindingFieldGradWrtPointNormalKernelParams {
   float beta;
   PointNormalContext reg_context;
   SceneNormalization norm;
+  bool compute_geometry;
 };
 
+template <bool ComputeGeometry>
 __global__ void __launch_bounds__(128) winding_field_grad_wrt_geometry_point_normal_kernel(
     __grid_constant__ const WindingFieldGradWrtPointNormalKernelParams params) {
   const uint32_t warp_id = threadIdx.x / 32;
@@ -821,7 +826,7 @@ __global__ void __launch_bounds__(128) winding_field_grad_wrt_geometry_point_nor
                 current_node_coefficients.zero_order,
                 current_node_coefficients.first_order,
                 current_node_coefficients.second_order);
-        kahan_add(my_gradient, approx_grad_contribution, geo_compensation);
+        if constexpr (ComputeGeometry) { kahan_add(my_gradient, approx_grad_contribution, geo_compensation); }
 
         // Remember that I have the full contribution of this node already.
         my_required_stack_depth = stack_ptr;
@@ -868,8 +873,10 @@ __global__ void __launch_bounds__(128) winding_field_grad_wrt_geometry_point_nor
                   my_geometry.gradContributionOfQuery(query, grad_output,
                                                       params.reg_context);
 
-              kahan_add(my_gradient, grad_contribution.geometry,
-                        geo_compensation);
+              if constexpr (ComputeGeometry) {
+                        kahan_add(my_gradient, grad_contribution.geometry,
+                          geo_compensation);
+            }
               kahan_add(my_epsilon, grad_contribution.epsilon,
                         eps_compensation);
             }
@@ -890,18 +897,20 @@ __global__ void __launch_bounds__(128) winding_field_grad_wrt_geometry_point_nor
     } // traversal while
     // winding number computation is complete
     if (my_required_stack_depth >= 0) {
-      params.gradients[original_geometry_idx * 6] =
-          my_gradient.n.x * params.norm.scale2;
-      params.gradients[original_geometry_idx * 6 + 1] =
-          my_gradient.n.y * params.norm.scale2;
-      params.gradients[original_geometry_idx * 6 + 2] =
-          my_gradient.n.z * params.norm.scale2;
-      params.gradients[original_geometry_idx * 6 + 3] =
-          my_gradient.p.x * params.norm.scale;
-      params.gradients[original_geometry_idx * 6 + 4] =
-          my_gradient.p.y * params.norm.scale;
-      params.gradients[original_geometry_idx * 6 + 5] =
-          my_gradient.p.z * params.norm.scale;
+      if constexpr (ComputeGeometry) {
+        params.gradients[original_geometry_idx * 6] =
+            my_gradient.n.x * params.norm.scale2;
+        params.gradients[original_geometry_idx * 6 + 1] =
+            my_gradient.n.y * params.norm.scale2;
+        params.gradients[original_geometry_idx * 6 + 2] =
+            my_gradient.n.z * params.norm.scale2;
+        params.gradients[original_geometry_idx * 6 + 3] =
+            my_gradient.p.x * params.norm.scale;
+        params.gradients[original_geometry_idx * 6 + 4] =
+            my_gradient.p.y * params.norm.scale;
+        params.gradients[original_geometry_idx * 6 + 5] =
+            my_gradient.p.z * params.norm.scale;
+      }
       params.epsilon_gradients[original_geometry_idx] = my_epsilon;
     }
   } // grid while
@@ -919,12 +928,21 @@ void winding_field_grad_wrt_point_normal(
   if (params.query_count <= 32) {
     uint32_t threads = 256;
     uint32_t blocks = (params.geometry_count + threads - 1) / threads;
-    winding_field_grad_wrt_geometry_point_normal_single_leaf_kernel<<<blocks, threads, 0,
-                                                       stream>>>(
-        params.points, params.normals, params.sort_indirections,
-        params.sorted_queries, params.sorted_grad_outputs, params.query_count,
-        params.geometry_count, params.gradients, params.epsilon_gradients, ctx,
-        params.norm);
+    if (params.compute_geometry) {
+      winding_field_grad_wrt_geometry_point_normal_single_leaf_kernel<true><<<blocks, threads, 0,
+                                                         stream>>>(
+          params.points, params.normals, params.sort_indirections,
+          params.sorted_queries, params.sorted_grad_outputs, params.query_count,
+          params.geometry_count, params.gradients, params.epsilon_gradients, ctx,
+          params.norm);
+    } else {
+      winding_field_grad_wrt_geometry_point_normal_single_leaf_kernel<false><<<blocks, threads, 0,
+                                                          stream>>>(
+          params.points, params.normals, params.sort_indirections,
+          params.sorted_queries, params.sorted_grad_outputs, params.query_count,
+          params.geometry_count, params.gradients, params.epsilon_gradients, ctx,
+          params.norm);
+    }
     CUDA_CHECK(cudaGetLastError());
     return;
   }
@@ -938,8 +956,13 @@ void winding_field_grad_wrt_point_normal(
                              &global_device_counter_reset, sizeof(uint32_t),
                              cudaMemcpyHostToDevice, stream));
 
-  cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-      &blocks_per_sm, winding_field_grad_wrt_geometry_point_normal_kernel, threads, 0);
+  if (params.compute_geometry) {
+    cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+        &blocks_per_sm, winding_field_grad_wrt_geometry_point_normal_kernel<true>, threads, 0);
+  } else {
+    cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+        &blocks_per_sm, winding_field_grad_wrt_geometry_point_normal_kernel<false>, threads, 0);
+  }
 
   cudaDeviceProp deviceProp;
   cudaGetDeviceProperties(&deviceProp, device_id);
@@ -962,12 +985,19 @@ void winding_field_grad_wrt_point_normal(
       .geometry_count = params.geometry_count,
       .beta = params.beta,
       .reg_context = ctx,
-      .norm = params.norm};
-  winding_field_grad_wrt_geometry_point_normal_kernel<<<blocks, threads, 0, stream>>>(
-      kernel_params);
+      .norm = params.norm,
+      .compute_geometry = params.compute_geometry};
+  if (params.compute_geometry) {
+    winding_field_grad_wrt_geometry_point_normal_kernel<true><<<blocks, threads, 0, stream>>>(
+        kernel_params);
+  } else {
+    winding_field_grad_wrt_geometry_point_normal_kernel<false><<<blocks, threads, 0, stream>>>(
+        kernel_params);
+  }
   CUDA_CHECK(cudaGetLastError());
 }
 
+template <bool ComputeGeometry>
 __global__ void winding_field_grad_wrt_geometry_triangle_single_leaf_kernel(
     const Triangle *__restrict__ triangles,
     const uint32_t *__restrict__ sort_indirections,
@@ -1007,20 +1037,22 @@ __global__ void winding_field_grad_wrt_geometry_triangle_single_leaf_kernel(
   for (uint32_t i = 0; i < query_count; ++i) {
     GeometryGradient<Triangle> contrib = my_geometry.gradContributionOfQuery(
         shared_query[i], shared_grad_output[i], ctx);
-    my_grad += contrib.geometry;
+    if constexpr (ComputeGeometry) { my_grad += contrib.geometry; }
     my_epsilon += contrib.epsilon;
   }
 
   // Write out results
-  gradients[original_idx * 9] = my_grad.v0.x * norm.scale;
-  gradients[original_idx * 9 + 1] = my_grad.v0.y * norm.scale;
-  gradients[original_idx * 9 + 2] = my_grad.v0.z * norm.scale;
-  gradients[original_idx * 9 + 3] = my_grad.v1.x * norm.scale;
-  gradients[original_idx * 9 + 4] = my_grad.v1.y * norm.scale;
-  gradients[original_idx * 9 + 5] = my_grad.v1.z * norm.scale;
-  gradients[original_idx * 9 + 6] = my_grad.v2.x * norm.scale;
-  gradients[original_idx * 9 + 7] = my_grad.v2.y * norm.scale;
-  gradients[original_idx * 9 + 8] = my_grad.v2.z * norm.scale;
+  if constexpr (ComputeGeometry) {
+    gradients[original_idx * 9] = my_grad.v0.x * norm.scale;
+    gradients[original_idx * 9 + 1] = my_grad.v0.y * norm.scale;
+    gradients[original_idx * 9 + 2] = my_grad.v0.z * norm.scale;
+    gradients[original_idx * 9 + 3] = my_grad.v1.x * norm.scale;
+    gradients[original_idx * 9 + 4] = my_grad.v1.y * norm.scale;
+    gradients[original_idx * 9 + 5] = my_grad.v1.z * norm.scale;
+    gradients[original_idx * 9 + 6] = my_grad.v2.x * norm.scale;
+    gradients[original_idx * 9 + 7] = my_grad.v2.y * norm.scale;
+    gradients[original_idx * 9 + 8] = my_grad.v2.z * norm.scale;
+  }
   epsilon_gradients[original_idx] = my_epsilon;
 }
 
@@ -1042,9 +1074,11 @@ struct WindingFieldGradWRTTriangleKernelParams {
   float beta;
   typename Triangle::Context reg_context;
   SceneNormalization norm;
+  bool compute_geometry;
 };
 
 // Kernel signature using __grid_constant__
+template <bool ComputeGeometry>
 __global__ void __launch_bounds__(128) winding_field_grad_wrt_geometry_triangle_kernel(
     __grid_constant__ const WindingFieldGradWRTTriangleKernelParams params) {
   const uint32_t warp_id = threadIdx.x / 32;
@@ -1169,7 +1203,7 @@ __global__ void __launch_bounds__(128) winding_field_grad_wrt_geometry_triangle_
             current_node_coefficients.zero_order,
             current_node_coefficients.first_order,
             current_node_coefficients.second_order);
-        kahan_add(my_gradient, approx_grad_contribution, geo_compensation);
+        if constexpr (ComputeGeometry) { kahan_add(my_gradient, approx_grad_contribution, geo_compensation); }
 
         // Remember that I have the full contribution of this node already.
         my_required_stack_depth = stack_ptr;
@@ -1216,8 +1250,10 @@ __global__ void __launch_bounds__(128) winding_field_grad_wrt_geometry_triangle_
                   shared_warp_geometry[warp_id][lane_id]
                       .gradContributionOfQuery(query, grad_output,
                                                params.reg_context);
-              kahan_add(my_gradient, grad_contribution.geometry,
-                        geo_compensation);
+              if constexpr (ComputeGeometry) {
+                        kahan_add(my_gradient, grad_contribution.geometry,
+                          geo_compensation);
+            }
               kahan_add(my_epsilon, grad_contribution.epsilon,
                         eps_compensation);
             }
@@ -1238,11 +1274,13 @@ __global__ void __launch_bounds__(128) winding_field_grad_wrt_geometry_triangle_
     if (my_required_stack_depth >= 0) {
       uint32_t original_geometry_idx =
           params.sort_indirections[my_geometry_idx];
-      float *out_ptr = params.gradients + original_geometry_idx * 9;
-      const auto *grad_ptr = reinterpret_cast<const float *>(&my_gradient);
+      if constexpr (ComputeGeometry) {
+        float *out_ptr = params.gradients + original_geometry_idx * 9;
+        const auto *grad_ptr = reinterpret_cast<const float *>(&my_gradient);
 #pragma unroll
-      for (int i = 0; i < 9; ++i) {
-        out_ptr[i] = grad_ptr[i] * params.norm.scale;
+        for (int i = 0; i < 9; ++i) {
+          out_ptr[i] = grad_ptr[i] * params.norm.scale;
+        }
       }
       params.epsilon_gradients[original_geometry_idx] = my_epsilon;
     }
@@ -1261,11 +1299,19 @@ void winding_field_grad_wrt_triangle(const WindingFieldGradWRTTriangleParams &pa
   if (params.query_count <= 32) {
     uint32_t threads = 256;
     uint32_t blocks = (params.geometry_count + threads - 1) / threads;
-    winding_field_grad_wrt_geometry_triangle_single_leaf_kernel<<<blocks, threads, 0,
-                                                   stream>>>(
-        params.triangles, params.sort_indirections, params.sorted_queries,
-        params.sorted_grad_outputs, params.query_count, params.geometry_count,
-        params.gradients, params.epsilon_gradients, ctx, params.norm);
+    if (params.compute_geometry) {
+      winding_field_grad_wrt_geometry_triangle_single_leaf_kernel<true><<<blocks, threads, 0,
+                                                     stream>>>(
+          params.triangles, params.sort_indirections, params.sorted_queries,
+          params.sorted_grad_outputs, params.query_count, params.geometry_count,
+          params.gradients, params.epsilon_gradients, ctx, params.norm);
+    } else {
+      winding_field_grad_wrt_geometry_triangle_single_leaf_kernel<false><<<blocks, threads, 0,
+                                                      stream>>>(
+          params.triangles, params.sort_indirections, params.sorted_queries,
+          params.sorted_grad_outputs, params.query_count, params.geometry_count,
+          params.gradients, params.epsilon_gradients, ctx, params.norm);
+    }
     return;
   }
 
@@ -1278,8 +1324,13 @@ void winding_field_grad_wrt_triangle(const WindingFieldGradWRTTriangleParams &pa
                              &global_device_counter_reset, sizeof(uint32_t),
                              cudaMemcpyHostToDevice, stream));
 
-  cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-      &blocks_per_sm, winding_field_grad_wrt_geometry_triangle_kernel, threads, 0);
+  if (params.compute_geometry) {
+    cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+        &blocks_per_sm, winding_field_grad_wrt_geometry_triangle_kernel<true>, threads, 0);
+  } else {
+    cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+        &blocks_per_sm, winding_field_grad_wrt_geometry_triangle_kernel<false>, threads, 0);
+  }
 
   cudaDeviceProp deviceProp;
   cudaGetDeviceProperties(&deviceProp, device_id);
@@ -1301,9 +1352,15 @@ void winding_field_grad_wrt_triangle(const WindingFieldGradWRTTriangleParams &pa
       .geometry_count = params.geometry_count,
       .beta = params.beta,
       .reg_context = ctx,
-      .norm = params.norm};
-  winding_field_grad_wrt_geometry_triangle_kernel<<<blocks, threads, 0, stream>>>(
-      kernel_params);
+      .norm = params.norm,
+      .compute_geometry = params.compute_geometry};
+  if (params.compute_geometry) {
+    winding_field_grad_wrt_geometry_triangle_kernel<true><<<blocks, threads, 0, stream>>>(
+        kernel_params);
+  } else {
+    winding_field_grad_wrt_geometry_triangle_kernel<false><<<blocks, threads, 0, stream>>>(
+        kernel_params);
+  }
   CUDA_CHECK(cudaGetLastError());
 }
 

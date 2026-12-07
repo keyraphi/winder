@@ -338,6 +338,40 @@ auto brute_force_winding_number_gradients_wrt_geometry(
       epsilon, triangles.device_id(), stream, use_kahan);
 }
 
+auto brute_force_winding_number_grad_epsilon_point_normal(
+    const Scalar_t &grad_output, const Vec3_t &points,
+    const Vec3_t &scaled_normals, const Vec3_t &queries,
+    SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
+    const uint64_t stream = 0, const bool use_kahan = false) -> void {
+  brute_force_winding_number_gradients_wrt_point_normal_impl(
+      grad_output.data(), points.data(), scaled_normals.data(), queries.data(),
+      points.shape(0), queries.shape(0), nullptr, epsilon_gradient.data(),
+      epsilon, points.device_id(), stream, use_kahan, false);
+}
+
+auto brute_force_winding_number_grad_epsilon_mesh(
+    const Scalar_t &grad_output, const Vec3_t &vertices,
+    const TriangleIdx_t &triangle_indices, const Vec3_t &queries,
+    SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
+    const uint64_t stream = 0, const bool use_kahan = false) -> void {
+  brute_force_winding_number_gradients_wrt_mesh_impl(
+      grad_output.data(), vertices.data(), triangle_indices.data(),
+      queries.data(), triangle_indices.shape(0), queries.shape(0),
+      vertices.shape(0), nullptr, epsilon_gradient.data(), epsilon,
+      vertices.device_id(), stream, use_kahan, false);
+}
+
+auto brute_force_winding_number_grad_epsilon_triangle_soup(
+    const Scalar_t &grad_output, const Triangle_t &triangles,
+    const Vec3_t &queries, SingleScalar_t &epsilon_gradient,
+    float epsilon = 0.004F, const uint64_t stream = 0,
+    const bool use_kahan = false) -> void {
+  brute_force_winding_number_gradients_wrt_triangle_impl(
+      grad_output.data(), triangles.data(), queries.data(), triangles.shape(0),
+      queries.shape(0), nullptr, epsilon_gradient.data(), epsilon,
+      triangles.device_id(), stream, use_kahan, false);
+}
+
 auto brute_force_winding_number_grad_wrt_queries(
     const Scalar_t &grad_output, const Vec3_t &points,
     const Vec3_t &scaled_normals, const Vec3_t &queries,
@@ -961,6 +995,27 @@ public:
     m_impl.triangle_gradients(triangles.data(), triangles.shape(0),
                    output_gradients.data(), epsilon_gradient.data(), beta,
                    epsilon, stream);
+  }
+
+  // Epsilon-only gradients (no per-primitive output accumulation or scatter)
+  auto point_normal_epsilon_gradient(const Vec3_t &points, const Vec3_t &scaled_normals,
+               SingleScalar_t &epsilon_gradient, float beta = -1.F,
+               float epsilon = 0.004F, const uint64_t stream = 0) -> void {
+    m_impl.point_normal_gradients(points.data(), scaled_normals.data(), points.shape(0),
+                   nullptr, epsilon_gradient.data(), beta, epsilon, stream, false);
+  }
+  auto mesh_epsilon_gradient(const Vec3_t &vertices, const TriangleIdx_t &triangle_indices,
+               SingleScalar_t &epsilon_gradient, float beta = -1.F,
+               float epsilon = 0.004F, const uint64_t stream = 0) -> void {
+    m_impl.mesh_gradients(vertices.data(), triangle_indices.data(), vertices.shape(0),
+                   triangle_indices.shape(0), nullptr, epsilon_gradient.data(),
+                   beta, epsilon, stream, false);
+  }
+  auto triangle_epsilon_gradient(const Triangle_t &triangles,
+               SingleScalar_t &epsilon_gradient, float beta = -1.F,
+               float epsilon = 0.004F, const uint64_t stream = 0) -> void {
+    m_impl.triangle_gradients(triangles.data(), triangles.shape(0),
+                   nullptr, epsilon_gradient.data(), beta, epsilon, stream, false);
   }
 
   [[nodiscard]] auto dump() const -> std::string {
@@ -2240,6 +2295,22 @@ NB_MODULE(winder_module, m) {
   // ===========================================================================
 
   // --- Point-normal ---------------------------------------------------------
+  m.def("brute_force_winding_number_grad_epsilon_point_normal",
+        &brute_force_winding_number_grad_epsilon_point_normal, "grad_output"_a,
+        "points"_a, "scaled_normals"_a, "queries"_a, "epsilon_gradient"_a,
+        "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+        R"doc(Compute ONLY dL/d(epsilon); brute force O(N*M), no per-primitive outputs.)doc");
+  m.def("brute_force_winding_number_grad_epsilon_mesh",
+        &brute_force_winding_number_grad_epsilon_mesh, "grad_output"_a,
+        "vertices"_a, "triangle_indices"_a, "queries"_a, "epsilon_gradient"_a,
+        "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+        R"doc(Compute ONLY dL/d(epsilon); brute force O(N*M), no per-primitive outputs.)doc");
+  m.def("brute_force_winding_number_grad_epsilon_triangle_soup",
+        &brute_force_winding_number_grad_epsilon_triangle_soup, "grad_output"_a,
+        "triangles"_a, "queries"_a, "epsilon_gradient"_a,
+        "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+        R"doc(Compute ONLY dL/d(epsilon); brute force O(N*M), no per-primitive outputs.)doc");
+
   m.def(
       "brute_force_winding_number_grad_wrt_geometry_point_normal",
       nb::overload_cast<const Scalar_t &, const Vec3_t &, const Vec3_t &,
@@ -3600,6 +3671,33 @@ NB_MODULE(winder_module, m) {
                     )doc")
 
       // --- mesh_gradients ----------------------------------------------------
+      .def("mesh_epsilon_gradient",
+           &WindingFieldAdjoint::mesh_epsilon_gradient,
+           "vertices"_a, "triangle_indices"_a, "epsilon_gradient"_a,
+           "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
+           nb::sig("def mesh_epsilon_gradient(self, vertices: winder.types.Array[winder.types.Shape[winder.types.K, typing.Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.uint32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0) -> None"),
+           R"doc(
+                Compute ONLY dL/d(epsilon) for an explicit triangle mesh, skipping
+                all per-primitive output accumulation + output scatter.
+
+                `epsilon` scales the scalar regularization term; output shape (1,).
+                `beta`, `epsilon`, `stream` mirror `mesh_gradients`.)doc")
+      .def("triangle_epsilon_gradient",
+           &WindingFieldAdjoint::triangle_epsilon_gradient,
+           "triangles"_a, "epsilon_gradient"_a, "beta"_a = -1.F,
+           "epsilon"_a = 0.004F, "stream"_a = 0,
+           nb::sig("def triangle_epsilon_gradient(self, triangles: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3], typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0) -> None"),
+           R"doc(
+                Compute ONLY dL/d(epsilon) for a triangle soup, skipping all
+                per-primitive output accumulation + output scatter.)doc")
+      .def("point_normal_epsilon_gradient",
+           &WindingFieldAdjoint::point_normal_epsilon_gradient,
+           "points"_a, "scaled_normals"_a, "epsilon_gradient"_a,
+           "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
+           nb::sig("def point_normal_epsilon_gradient(self, points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0) -> None"),
+           R"doc(
+                Compute ONLY dL/d(epsilon) for oriented point-normal geometry,
+                skipping all per-primitive output accumulation + output scatter.)doc")
       .def("mesh_gradients",
            nb::overload_cast<const Vec3_t &, const TriangleIdx_t &,
                              VertexGradResult_t &, SingleScalar_t &, float,
