@@ -56,7 +56,7 @@ queries = torch.rand(1_000_000, 3, device="cuda")
 field = winder.WindingField(vertices, faces, stream)
 
 out = torch.empty(len(queries), device="cuda")
-field.compute(queries, out, stream=stream)   # out[j] = winding number at queries[j]
+field.evaluate(queries, out, stream=stream)   # out[j] = winding number at queries[j]
 ```
 
 Triangle soups `(N, 3, 3)` and point clouds (`points`, `scaled_normals`) are constructed the same way. The result is ≈ 1 inside, ≈ 0 outside and smoothly regularized near the surface. `beta` trades speed for accuracy (Barnes–Hut opening criterion) and `epsilon` sets the regularization scale.
@@ -70,7 +70,7 @@ payload = torch.rand(len(faces), 3, device="cuda")   # e.g. RGB per triangle
 
 colors = winder.PayloadField(vertices, faces, payload, stream)
 out = torch.empty(len(queries), 3, device="cuda")
-colors.compute(queries, out, stream=stream)
+colors.evaluate(queries, out, stream=stream)
 ```
 
 ### Gradients

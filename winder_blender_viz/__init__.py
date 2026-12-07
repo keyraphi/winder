@@ -36,6 +36,21 @@ from .operators import (
     WM_OT_regenerate_payload_colors,
     WM_OT_create_payload_isosurface,
     WM_OT_create_payload_geometry_gradients,
+    WM_OT_create_payload_payload_gradients,
+    WM_OT_create_payload_animation,
+    WM_OT_stop_payload_animation,
+    WM_OT_create_geometry_animation,
+    WM_OT_stop_geometry_animation,
+    WM_OT_create_epsilon_animation,
+    WM_OT_stop_epsilon_animation,
+    WM_OT_create_joint_animation,
+    WM_OT_stop_joint_animation,
+    WM_OT_separate_triangles,
+    joint_opt_step,
+    payload_opt_step,
+    geom_opt_step,
+    eps_opt_step,
+    _in_anim_step,
     update_all_streamlines,
     update_streamline_radius,
     update_all_query_gradients,
@@ -247,6 +262,51 @@ class WinderProperties(bpy.types.PropertyGroup):
         update=update_payload_color_pattern,
     )
 
+    payload_grad_mode: bpy.props.EnumProperty(
+        name="Payload-Grad Mode",
+        items=[
+            ("signed_channel", "Signed per Channel", "Diverging per R/G/B channel; + = increase, - = decrease"),
+            ("magnitude", "Magnitude", "|dL/dv_i| scalar heatmap"),
+            ("signed_vector", "Signed RGB", "0.5 + 0.5*clamp(g/s) per component as color"),
+        ],
+        default="signed_channel",
+    )
+    payload_grad_channel: bpy.props.EnumProperty(
+        name="Channel", items=[("R","R","red"),("G","G","green"),("B","B","blue")], default="R"
+    )
+    payload_grad_source: bpy.props.EnumProperty(
+        name="Grad Source",
+        items=[
+            ("sensitivity", "Influence (grad=1)", "grad_output=1 -> per-primitive influence a_i (loss-agnostic)"),
+            ("match_target", "Match Target (dL/dW)", "grad_output=dL/dW from L1/L2 payload match"),
+        ],
+        default="sensitivity",
+    )
+    payload_grad_loss: bpy.props.EnumProperty(name="Loss", items=[("L1","L1","|W-T|"),("L2","L2","1/2(W-T)^2")], default="L2")
+    payload_grad_target: bpy.props.EnumProperty(
+        name="Target", items=[("constant","Constant Color","uniform target payload"),("object","Object (copy)","second mesh target field")], default="constant"
+    )
+    payload_grad_target_object: bpy.props.StringProperty(name="Target Object", default="")
+    payload_grad_target_color: bpy.props.FloatVectorProperty(name="Target Color", subtype="COLOR", size=3, default=(0.5,0.5,0.5), min=0.0, max=1.0)
+    payload_grad_scale: bpy.props.FloatProperty(name="Grad Scale (0=auto)", default=0.0, min=0.0)
+    payload_grad_percentile: bpy.props.FloatProperty(name="Auto Percentile", default=99.0, min=1.0, max=100.0, precision=1)
+    payload_anim_loss: bpy.props.EnumProperty(name="Anim Loss", items=[("L1","L1","|W-T|"),("L2","L2","1/2(W-T)^2")], default="L2")
+    payload_anim_lr: bpy.props.FloatProperty(name="Anim Learning Rate", default=0.05, min=1e-4, max=10.0, precision=4)
+    payload_anim_clamp01: bpy.props.BoolProperty(name="Clamp Colors [0,1]", default=True)
+    geom_anim_loss: bpy.props.EnumProperty(name="Geom Loss", items=[("L1","L1",""),("L2","L2","")], default="L2")
+    geom_anim_lr: bpy.props.FloatProperty(name="Geom Learning Rate", default=0.02, min=1e-5, max=1.0, precision=4)
+    eps_anim_loss: bpy.props.EnumProperty(name="Eps Loss", items=[("L1","L1",""),("L2","L2","")], default="L2")
+    eps_anim_lr: bpy.props.FloatProperty(name="Eps Learning Rate", default=0.02, min=1e-5, max=1.0, precision=4)
+    joint_loss: bpy.props.EnumProperty(name="Joint Loss", items=[("L1","L1",""),("L2","L2","")], default="L2")
+    joint_w_shape: bpy.props.FloatProperty(name="w_shape", default=1.0, min=0.0)
+    joint_w_eps: bpy.props.FloatProperty(name="w_eps (L3)", default=0.0, min=0.0, description="L3 = w_eps * epsilon_source^2")
+    joint_w_payload: bpy.props.FloatProperty(name="w_payload", default=0.0, min=0.0)
+    joint_lr_geo: bpy.props.FloatProperty(name="Joint lr_geo", default=0.01, min=1e-5, max=1.0, precision=4)
+    joint_lr_eps: bpy.props.FloatProperty(name="Joint lr_eps", default=0.5, min=1e-5, max=10.0, precision=4)
+    joint_eps0: bpy.props.FloatProperty(name="eps_source start", default=0.1, min=0.001, max=0.5, precision=3)
+    joint_eps_target: bpy.props.FloatProperty(name="eps_target", default=0.004, min=0.0, max=1.0, precision=4)
+    joint_optimize_payload: bpy.props.BoolProperty(name="Also Optimize Payload", default=False)
+
     payload_isosurface_threshold: bpy.props.FloatProperty(
         name="Iso Threshold",
         default=0.5,
@@ -351,6 +411,37 @@ class VIEW3D_PT_winder_panel(bpy.types.Panel):
             text="Payload Gradient RGB Volume",
             icon="ORIENTATION_NORMAL",
         )
+        sub = box.box()
+        sub.label(text="Payload Grad wrt Payload (D=3)", icon="ORIENTATION_NORMAL")
+        sub.prop(props, "payload_grad_source")
+        if props.payload_grad_source == "match_target":
+            sub.prop(props, "payload_grad_loss")
+            sub.prop(props, "payload_grad_target")
+            if props.payload_grad_target == "constant":
+                sub.prop(props, "payload_grad_target_color")
+            else:
+                sub.prop(props, "payload_grad_target_object")
+        sub.prop(props, "payload_grad_mode")
+        if props.payload_grad_mode == "signed_channel":
+            sub.prop(props, "payload_grad_channel")
+        row = sub.row(align=True); row.prop(props, "payload_grad_scale"); row.prop(props, "payload_grad_percentile")
+        sub.prop(props, "query_grad_stride")
+        sub.operator("winder.create_payload_payload_gradients", text="Payload Grad wrt Payload", icon="ORIENTATION_NORMAL")
+        anim = box.box(); anim.label(text="Payload-Copy Animation (D=3)", icon="PLAY")
+        anim.prop(props, "payload_anim_loss"); anim.prop(props, "payload_anim_lr"); anim.prop(props, "payload_anim_clamp01")
+        row = anim.row(align=True); row.operator("winder.create_payload_animation", text="Start", icon="PLAY"); row.operator("winder.stop_payload_animation", text="Stop", icon="PAUSE")
+        ga = box.box(); ga.label(text="Geometry Shape-Fitting (Mesh)", icon="PLAY")
+        ga.prop(props, "geom_anim_loss"); ga.prop(props, "geom_anim_lr")
+        row = ga.row(align=True); row.operator("winder.create_geometry_animation", text="Start", icon="PLAY"); row.operator("winder.stop_geometry_animation", text="Stop", icon="PAUSE")
+        ea = box.box(); ea.label(text="Epsilon Optimization", icon="PLAY")
+        ea.prop(props, "eps_anim_loss"); ea.prop(props, "eps_anim_lr")
+        row = ea.row(align=True); row.operator("winder.create_epsilon_animation", text="Start", icon="PLAY"); row.operator("winder.stop_epsilon_animation", text="Stop", icon="PAUSE")
+        ja = box.box(); ja.label(text="Joint Shape + Epsilon (L=w2*L2+w3*eps^2)", icon="PLAY")
+        ja.prop(props, "joint_loss"); row=ja.row(align=True); row.prop(props,"joint_w_shape"); row.prop(props,"joint_w_eps")
+        row=ja.row(align=True); row.prop(props,"joint_lr_geo"); row.prop(props,"joint_lr_eps")
+        row=ja.row(align=True); row.prop(props,"joint_eps0"); row.prop(props,"joint_eps_target"); ja.prop(props,"joint_optimize_payload")
+        row=ja.row(align=True); row.operator("winder.separate_triangles", text="Separate Triangles", icon="MESH_DATA")
+        row=ja.row(align=True); row.operator("winder.create_joint_animation", text="Start", icon="PLAY"); row.operator("winder.stop_joint_animation", text="Stop", icon="PAUSE")
         box.label(text="Payload Isosurface", icon="SURFACE_NCURVE")
         box.prop(props, "payload_isosurface_threshold")
         box.operator(
@@ -387,6 +478,20 @@ class VIEW3D_PT_winder_panel(bpy.types.Panel):
 
 @bpy.app.handlers.persistent
 def on_frame_change_optimization(scene):
+    # payload-copy / geometry / epsilon gradient-descent animations, handler-driven.
+    # `_IN_ANIM_STEP` prevents re-entrant recompute (e.g. props changes -> update_all_winding_fields).
+    from . import operators as _ops
+    if getattr(_ops, "_IN_ANIM_STEP", False):
+        return
+    for fn, tag in ((payload_opt_step, "payload"), (geom_opt_step, "geometry"), (eps_opt_step, "epsilon"), (joint_opt_step, "joint")):
+        try:
+            _ops._IN_ANIM_STEP = True
+            fn(scene)
+        except Exception as e:
+            print(f"[Winder] {tag} animation step error: {e}")
+        finally:
+            _ops._IN_ANIM_STEP = False
+
     if not scene.get("winder_is_optimizing", False):
         return
 
@@ -424,6 +529,16 @@ classes = (
     WM_OT_regenerate_payload_colors,
     WM_OT_create_payload_isosurface,
     WM_OT_create_payload_geometry_gradients,
+    WM_OT_create_payload_payload_gradients,
+    WM_OT_create_payload_animation,
+    WM_OT_stop_payload_animation,
+    WM_OT_create_geometry_animation,
+    WM_OT_stop_geometry_animation,
+    WM_OT_create_epsilon_animation,
+    WM_OT_stop_epsilon_animation,
+    WM_OT_create_joint_animation,
+    WM_OT_stop_joint_animation,
+    WM_OT_separate_triangles,
 )
 
 

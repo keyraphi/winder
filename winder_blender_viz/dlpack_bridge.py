@@ -148,11 +148,22 @@ class CudaStream:
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        self.synchronize()
-
-        self._keep_alive.clear()
-
-        self.destroy()
+        # Robust teardown: synchronize BEFORE freeing GPU resources, clear
+        # keep_alive (releases CudaBuffer + winder engines) BEFORE destroying
+        # the stream, and never let cleanup raise (e.g. on an exception path,
+        # which would otherwise mask the real error / crash CUDA teardown).
+        try:
+            self.synchronize()
+        except Exception:
+            pass
+        try:
+            self._keep_alive.clear()
+        except Exception:
+            pass
+        try:
+            self.destroy()
+        except Exception:
+            pass
 
     def __del__(self):
         if (
@@ -360,5 +371,8 @@ class CudaBuffer:
         if not getattr(self, "_owns_memory", True):
             return
         if hasattr(self, "ptr") and self.ptr:
-            _cudart.cudaFree(self.ptr)
+            try:
+                _cudart.cudaFree(self.ptr)
+            except Exception:
+                pass
             self.ptr = None

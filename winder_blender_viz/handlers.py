@@ -2,12 +2,14 @@ import time
 import numpy as np
 import bpy
 
+from . import operators as _ops
 from .operators import (
     recompute_winding_field,
     recompute_payload_field,
     recompute_payload_query_gradients,
     recompute_payload_query_streamlines,
-    _recompute_payload_geometry_gradients,   # NEW
+    _recompute_payload_geometry_gradients,
+    _recompute_payload_gradients,
     _recompute_streamlines,
     _recompute_query_gradients,
     _refresh_iso,
@@ -30,6 +32,7 @@ _VIS_PREFIXES = (
     "PayloadStreamlines_",
     "QueryGradQuiver_",
     "PayloadGeomQuiver_",
+    "PayloadGradWrtPayload_",
 )
 
 
@@ -133,6 +136,11 @@ def _recompute_all_for_object(context, obj):
             _recompute_query_gradients(context, obj)
         except Exception as e:
             print(f"[Winder] Live query grad recompute error for '{name}': {e}")
+    if bpy.data.objects.get(f"PayloadGradWrtPayload_{name}"):
+        try:
+            _recompute_payload_gradients(context, obj)
+        except Exception as e:
+            print(f"[Winder] Live payload-grad-wrt-payload error for '{name}': {e}")
     if bpy.data.objects.get(f"PayloadGeomQuiver_{name}"):
         try:
             _recompute_payload_geometry_gradients(context, obj)
@@ -146,6 +154,9 @@ def _recompute_all_for_object(context, obj):
 
 def _deferred_recompute_callback():
     global _TIMER_SCHEDULED, _PENDING_OBJS, _LAST_UPDATE_TIME, _LAST_FRAME
+    if getattr(_ops, '_IN_ANIM_STEP', False):
+        _TIMER_SCHEDULED = False
+        return None
 
     scene = bpy.context.scene
     current_frame = scene.frame_current
@@ -222,6 +233,8 @@ def winder_depsgraph_update_handler(scene, depsgraph):
 
 @bpy.app.handlers.persistent
 def winder_frame_change_handler(scene):
+    if getattr(_ops, '_IN_ANIM_STEP', False):
+        return
     for obj in bpy.data.objects:
         if obj.type != "MESH":
             continue
