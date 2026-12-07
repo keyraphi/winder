@@ -36,6 +36,7 @@ from winder.winder_module import (  # type: ignore
     brute_force_payload_field_grad_wrt_queries_triangle_soup,
     brute_force_payload_field_mesh, brute_force_payload_field_point_normal,
     brute_force_payload_field_triangle_soup,
+    brute_force_winding_number_grad_epsilon_mesh, brute_force_winding_number_grad_epsilon_point_normal, brute_force_winding_number_grad_epsilon_triangle_soup,
     brute_force_winding_number_grad_wrt_geometry_mesh,
     brute_force_winding_number_grad_wrt_geometry_point_normal,
     brute_force_winding_number_grad_wrt_geometry_triangle_soup,
@@ -329,4 +330,36 @@ def payload_point_normals(points, scaled_normals, payload, queries, *, beta_forw
     run.defvjp(fwd,bwd); return run(p0,n0,pl0,q0,e0)
 
 
-__all__ = ["ModeType","winding_mesh","winding_triangles","winding_point_normals","payload_mesh","payload_triangles","payload_point_normals"]
+
+# ===========================================================================
+def winding_mesh_epsilon(vertices, triangle_indices, queries, grad_output, *, beta=-1.0, epsilon=0.004, mode="fast"):
+    r"""Gradient w.r.t. ``epsilon`` ONLY for an indexed triangle mesh. 
+    Returns scalar. ``grad_output`` ``(M,)``. ``mode`` fast/brute_force. 
+    BVH ``mesh_epsilon_gradient``; brute ``brute_force_winding_number_grad_epsilon_mesh``. 
+    Skips per-primitive output accumulation + scatter. 
+    """
+    v0=_f32(vertices); i0=triangle_indices; q0=_f32(queries); g0=_f32(grad_output); e=float(epsilon); b=float(beta); m=mode; sh=_STREAM
+    vt=_j2t(v0); it=_j2t_u32(i0); qt=_j2t(q0); g_t=_j2t(g0); eps=_torch_zeros((1,),qt)
+    if m=="fast": adj=WindingFieldAdjoint(qt,g_t,sh); adj.mesh_epsilon_gradient(vt,it,eps,b,e,sh)
+    else: brute_force_winding_number_grad_epsilon_mesh(g_t,vt,it,qt,eps,e,sh,False)
+    _sync(eps); return _t2j(eps[0])
+
+
+def winding_triangles_epsilon(triangles, queries, grad_output, *, beta=-1.0, epsilon=0.004, mode="fast"):
+    r"""Gradient w.r.t. ``epsilon`` ONLY for an explicit triangle soup. Returns scalar. See :func:`winding_mesh_epsilon`. """
+    t0=_f32(triangles); q0=_f32(queries); g0=_f32(grad_output); e=float(epsilon); b=float(beta); m=mode; sh=_STREAM
+    tt=_j2t(t0); qt=_j2t(q0); g_t=_j2t(g0); eps=_torch_zeros((1,),qt)
+    if m=="fast": adj=WindingFieldAdjoint(qt,g_t,sh); adj.triangle_epsilon_gradient(tt,eps,b,e,sh)
+    else: brute_force_winding_number_grad_epsilon_triangle_soup(g_t,tt,qt,eps,e,sh,False)
+    _sync(eps); return _t2j(eps[0])
+
+
+def winding_point_normals_epsilon(points, scaled_normals, queries, grad_output, *, beta=-1.0, epsilon=-1.0, mode="fast"):
+    r"""Gradient w.r.t. ``epsilon`` ONLY for an oriented point cloud. Returns scalar. See :func:`winding_mesh_epsilon`. """
+    p0=_f32(points); n0=_f32(scaled_normals); q0=_f32(queries); g0=_f32(grad_output); e=float(epsilon); b=float(beta); m=mode; sh=_STREAM
+    pt=_j2t(p0); nt=_j2t(n0); qt=_j2t(q0); g_t=_j2t(g0); eps=_torch_zeros((1,),qt)
+    if m=="fast": adj=WindingFieldAdjoint(qt,g_t,sh); adj.point_normal_epsilon_gradient(pt,nt,eps,b,e,sh)
+    else: brute_force_winding_number_grad_epsilon_point_normal(g_t,pt,nt,qt,eps,e,sh,False)
+    _sync(eps); return _t2j(eps[0])
+
+__all__ = ["ModeType","winding_mesh","winding_triangles","winding_point_normals","winding_mesh_epsilon","winding_triangles_epsilon","winding_point_normals_epsilon","payload_mesh","payload_triangles","payload_point_normals"]

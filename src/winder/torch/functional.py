@@ -51,6 +51,9 @@ try:
         brute_force_payload_field_mesh,
         brute_force_payload_field_point_normal,
         brute_force_payload_field_triangle_soup,
+        brute_force_winding_number_grad_epsilon_mesh,
+        brute_force_winding_number_grad_epsilon_point_normal,
+        brute_force_winding_number_grad_epsilon_triangle_soup,
         brute_force_winding_number_grad_wrt_geometry_mesh,
         brute_force_winding_number_grad_wrt_geometry_point_normal,
         brute_force_winding_number_grad_wrt_geometry_triangle_soup,
@@ -679,12 +682,71 @@ def payload_point_normals(
     return _PayloadPointNormals.apply(points, scaled_normals, payload, queries, beta_forward, beta_backward, epsilon, mode, use_kahan)
 
 
+
+# ===========================================================================
+# Epsilon-only gradients (faster: no per-primitive output accumulation/scatter)
+# ===========================================================================
+def winding_mesh_epsilon(
+    vertices: torch.Tensor, triangle_indices: torch.Tensor, queries: torch.Tensor, grad_output: torch.Tensor,
+    *, beta: float = -1.0, epsilon: float | torch.Tensor = 0.004, mode: ModeType = "fast",
+) -> torch.Tensor:
+    r"""Gradient w.r.t. ``epsilon`` ONLY for an indexed triangle mesh.
+
+    Returns scalar ``(1,)`` ``dL/d(epsilon)``; same ``grad_output`` ``(M,)`` 
+    ``dL/dW`` at queries as :func:`winding_mesh`. Skips per-vertex output 
+    accumulation + scatter; traversal speedup per winder benchmarks. 
+    ``mode="fast"`` (BVH ``mesh_epsilon_gradient``) or ``"brute_force"`` 
+    (``brute_force_winding_number_grad_epsilon_mesh``). Equivalent numerical 
+    output to ``epsilon_gradient`` returned by ``mesh_gradients``. 
+    """
+    stream = _stream(); sh = stream; ev = _eps_value(epsilon); eps_out = _zeros((1,), queries if torch.is_tensor(queries) else vertices)
+    v = _c(vertices); i = _c(triangle_indices); q = _c(queries); g = _c(grad_output)
+    if mode == "fast":
+        adj = WindingFieldAdjoint(q, g, stream=stream); adj.mesh_epsilon_gradient(v, i, eps_out, beta=beta, epsilon=ev, stream=stream)
+    else:
+        brute_force_winding_number_grad_epsilon_mesh(g, v, i, q, eps_out, epsilon=ev, stream=stream)
+    return eps_out
+
+
+def winding_triangles_epsilon(
+    triangles: torch.Tensor, queries: torch.Tensor, grad_output: torch.Tensor,
+    *, beta: float = -1.0, epsilon: float | torch.Tensor = 0.004, mode: ModeType = "fast",
+) -> torch.Tensor:
+    r"""Gradient w.r.t. ``epsilon`` ONLY for an explicit triangle soup.
+
+    Returns ``(1,)``. Same ``grad_output`` as :func:`winding_triangles`. 
+    ``mode="fast"`` BVH ``triangle_epsilon_gradient``; ``"brute_force"`` 
+    ``brute_force_winding_number_grad_epsilon_triangle_soup``. 
+    """
+    stream = _stream(); ev = _eps_value(epsilon); eps_out = _zeros((1,), queries); t = _c(triangles); q = _c(queries); g = _c(grad_output)
+    if mode == "fast":
+        adj = WindingFieldAdjoint(q, g, stream=stream); adj.triangle_epsilon_gradient(t, eps_out, beta=beta, epsilon=ev, stream=stream)
+    else:
+        brute_force_winding_number_grad_epsilon_triangle_soup(g, t, q, eps_out, epsilon=ev, stream=stream)
+    return eps_out
+
+
+def winding_point_normals_epsilon(
+    points: torch.Tensor, scaled_normals: torch.Tensor, queries: torch.Tensor, grad_output: torch.Tensor,
+    *, beta: float = -1.0, epsilon: float | torch.Tensor = -1.0, mode: ModeType = "fast",
+) -> torch.Tensor:
+    r"""Gradient w.r.t. ``epsilon`` ONLY for an oriented point cloud.
+
+    Returns ``(1,)``. Same ``grad_output`` as :func:`winding_point_normals`. 
+    ``mode="fast"`` BVH ``point_normal_epsilon_gradient``; ``"brute_force"`` 
+    ``brute_force_winding_number_grad_epsilon_point_normal``. 
+    """
+    stream = _stream(); ev = _eps_value(epsilon); eps_out = _zeros((1,), queries); p = _c(points); n = _c(scaled_normals); q = _c(queries); g = _c(grad_output)
+    if mode == "fast":
+        adj = WindingFieldAdjoint(q, g, stream=stream); adj.point_normal_epsilon_gradient(p, n, eps_out, beta=beta, epsilon=ev, stream=stream)
+    else:
+        brute_force_winding_number_grad_epsilon_point_normal(g, p, n, q, eps_out, epsilon=ev, stream=stream)
+    return eps_out
+
 __all__ = [
     "ModeType",
     "winding_mesh",
     "winding_triangles",
-    "winding_point_normals",
-    "payload_mesh",
-    "payload_triangles",
-    "payload_point_normals",
+    "winding_point_normals","winding_mesh_epsilon","winding_triangles_epsilon","winding_point_normals_epsilon",
+    "payload_mesh","payload_triangles","payload_point_normals",
 ]
