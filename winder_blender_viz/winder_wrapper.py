@@ -386,7 +386,7 @@ def compute_geometry_gradients(
     if mode == "PointNormal":
         if use_engine:
             engine = winder.WindingFieldAdjoint(queries_buf, dL_dw_buf, stream_handle)
-            engine.compute_point_normal(
+            engine.point_normal_gradients(
                 geom_data["points"],
                 geom_data["scaled_normals"],
                 out_grad_buf,
@@ -410,7 +410,7 @@ def compute_geometry_gradients(
     elif mode == "Triangle":
         if use_engine:
             engine = winder.WindingFieldAdjoint(queries_buf, dL_dw_buf, stream_handle)
-            engine.compute_triangle_soup(
+            engine.triangle_gradients(
                 geom_data["triangles"],
                 out_grad_buf,
                 epsilon_grad,
@@ -432,7 +432,7 @@ def compute_geometry_gradients(
     elif mode == "Mesh":
         if use_engine:
             engine = winder.WindingFieldAdjoint(queries_buf, dL_dw_buf, stream_handle)
-            engine.compute_mesh(
+            engine.mesh_gradients(
                 geom_data["vertices"],
                 geom_data["triangle_indices"],
                 out_grad_buf,
@@ -476,7 +476,7 @@ def compute_query_gradients(
             engine = winder.WindingField(
                 geom_data["points"], geom_data["scaled_normals"], stream_handle
             )
-            engine.compute_query_gradients(
+            engine.query_gradients(
                 dL_dw_buf,
                 queries_buf,
                 out_grad_buf,
@@ -498,7 +498,7 @@ def compute_query_gradients(
     elif mode == "Triangle":
         if use_engine:
             engine = winder.WindingField(geom_data["triangles"], stream_handle)
-            engine.compute_query_gradients(
+            engine.query_gradients(
                 dL_dw_buf,
                 queries_buf,
                 out_grad_buf,
@@ -521,7 +521,7 @@ def compute_query_gradients(
             engine = winder.WindingField(
                 geom_data["vertices"], geom_data["triangle_indices"], stream_handle
             )
-            engine.compute_query_gradients(
+            engine.query_gradients(
                 dL_dw_buf,
                 queries_buf,
                 out_grad_buf,
@@ -839,9 +839,8 @@ def compute_payload_geometry_gradients(
 ):
     """Payload field loss gradient w.r.t. geometry.
 
-    NOTE: only the brute-force path is exposed in the current bindings
-    (`brute_force_payload_field_grad_wrt_geometry_*`). The BVH-accelerated
-    geometry-gradient kernel for payloads is not yet wrapped.
+    Uses `winder.PayloadFieldAdjoint` (BVH) when `use_fast_engine`, else the
+    brute-force `brute_force_payload_field_grad_wrt_geometry_*` kernels.
     """
     mode = geom_data["mode"]
     use_engine = _resolve_use_engine(geom_data, use_fast_engine)
@@ -850,14 +849,14 @@ def compute_payload_geometry_gradients(
     epsilon_grad = CudaBuffer([1], np.float32, queries_buf.device_id)
 
     if use_engine:
-        engine = winder.PayloadFieldGeometryGradient(
+        engine = winder.PayloadFieldAdjoint(
             queries_buf, dL_dW_buf, stream_handle
         )
         host_refs.append(engine)
 
     if mode == "PointNormal":
         if use_engine:
-            engine.compute_point_normal(
+            engine.point_normal_gradients(
                 geom_data["points"],
                 geom_data["scaled_normals"],
                 payload_buf,
@@ -883,7 +882,7 @@ def compute_payload_geometry_gradients(
             )
     elif mode == "Triangle":
         if use_engine:
-            engine.compute_triangle_soup(
+            engine.triangle_gradients(
                 geom_data["triangles"],
                 payload_buf,
                 out_grad_buf,
@@ -907,7 +906,7 @@ def compute_payload_geometry_gradients(
             )
     elif mode == "Mesh":
         if use_engine:
-            engine.compute_mesh(
+            engine.mesh_gradients(
                 geom_data["vertices"],
                 geom_data["triangle_indices"],
                 payload_buf,
@@ -931,6 +930,91 @@ def compute_payload_geometry_gradients(
                 stream_handle,
                 use_kahan,
             )
+    return host_refs
+
+
+def compute_payload_gradients(
+    geom_data,
+    grad_output_buf,
+    queries_buf,
+    out_buf,
+    epsilon=DEFAULT_EPSILON,
+    beta=-1.0,
+    stream=None,
+    use_fast_engine=None,
+    use_kahan=True,
+):
+    """Gradient of a scalar loss w.r.t. the per-primitive payload.
+
+    `grad_output_buf` is dL/dW at the queries, shape (M, D); D=3 here. With
+    `grad_output = 1` this yields the per-primitive *influence*
+    `a_i = sum_j w_i(q_j)` (a_i * I_3, per channel); with `grad_output =
+    dL/dW` (e.g. W - T for an L2 payload match) it yields signed per-channel
+    `dL/dv_i`. The payload itself is NOT needed (field is linear in it).
+
+    Output `out_buf` shape (N, D): per-primitive. NOTE in Mesh mode output is
+    per-TRIANGLE, not per-vertex. Channels are independent.
+
+    Uses `winder.PayloadFieldAdjoint.payload_gradients_*` (BVH) when
+    `use_fast_engine`; the adjoint captures `grad_output` at construction, so
+    it is re-instantiated per call. Falls back to brute-force
+    `brute_force_payload_field_grad_wrt_payload_*` (grad_output per call, no
+    rebuild; legacy `brute_force_payload_gradients_*` name also accepted).
+    """
+    mode = geom_data["mode"]
+    use_engine = _resolve_use_engine(geom_data, use_fast_engine)
+    sh = _get_stream_handle(stream)
+    host_refs = [geom_data["_host_refs"]]
+    beta = float(beta)
+    eps = float(epsilon)
+    kahan = bool(use_kahan)
+
+    if use_engine:
+        adj = winder.PayloadFieldAdjoint(queries_buf, grad_output_buf, sh)
+        host_refs.append(adj)
+        if mode == "PointNormal":
+            adj.payload_gradients_point_normal(
+                geom_data["points"], geom_data["scaled_normals"], out_buf,
+                beta, eps, sh, kahan)
+        elif mode == "Triangle":
+            adj.payload_gradients_triangle(
+                geom_data["triangles"], out_buf, beta, eps, sh, kahan)
+        elif mode == "Mesh":
+            adj.payload_gradients_mesh(
+                geom_data["vertices"], geom_data["triangle_indices"], out_buf,
+                beta, eps, sh, kahan)
+        else:
+            raise ValueError(f"Unknown geometry mode: {mode}")
+        return host_refs
+
+    # brute-force fallback, current + legacy binding names
+    def _bf(new_name, old_name, *args):
+        fn = getattr(winder, new_name, None)
+        if fn is None:
+            fn = getattr(winder, old_name, None)
+        if fn is None:
+            raise NotImplementedError(
+                f"Neither {new_name} nor {old_name} in winder binding; "
+                "rebuild winder or enable 'Use Fast Engine'.")
+        return fn(*args)
+
+    if mode == "PointNormal":
+        _bf("brute_force_payload_field_grad_wrt_payload_point_normal",
+            "brute_force_payload_gradients_point_normal",
+            grad_output_buf, geom_data["points"], geom_data["scaled_normals"],
+            queries_buf, out_buf, eps, sh, kahan)
+    elif mode == "Triangle":
+        _bf("brute_force_payload_field_grad_wrt_payload_triangle_soup",
+            "brute_force_payload_gradients_triangle_soup",
+            grad_output_buf, geom_data["triangles"], queries_buf, out_buf,
+            eps, sh, kahan)
+    elif mode == "Mesh":
+        _bf("brute_force_payload_field_grad_wrt_payload_mesh",
+            "brute_force_payload_gradients_mesh",
+            grad_output_buf, geom_data["vertices"], geom_data["triangle_indices"],
+            queries_buf, out_buf, eps, sh, kahan)
+    else:
+        raise ValueError(f"Unknown geometry mode: {mode}")
     return host_refs
 
 
@@ -994,9 +1078,9 @@ def compute_payload_query_gradients_rgb(
             raise ValueError(f"Unknown geometry mode: {mode}")
         host_refs.append(engine)
 
-        if not hasattr(engine, "compute_query_gradients"):
+        if not hasattr(engine, "query_gradients"):
             raise NotImplementedError(
-                "PayloadField.compute_query_gradients is missing from the "
+                "PayloadField.query_gradients is missing from the "
                 "winder binding. Rebuild the extension, or disable "
                 "'Use Fast Engine' to use the brute-force path."
             )
@@ -1007,7 +1091,7 @@ def compute_payload_query_gradients_rgb(
         go_buf.copy_from_numpy_async(grad_output_np, stream=stream)
 
         if use_engine:
-            engine.compute_query_gradients(
+            engine.query_gradients(
                 go_buf,
                 queries_buf,
                 tmp_out,
@@ -1248,7 +1332,7 @@ def trace_query_streamlines(
         ones_view = ones_buf.slice_rows(n)
 
         if use_engine:
-            engine.compute_query_gradients(
+            engine.query_gradients(
                 ones_view,
                 q_view,
                 g_view,
@@ -1365,9 +1449,9 @@ def trace_payload_query_streamlines(
                 payload_buf,
                 stream_handle,
             )
-        if not hasattr(engine, "compute_query_gradients"):
+        if not hasattr(engine, "query_gradients"):
             raise NotImplementedError(
-                "PayloadField.compute_query_gradients is missing from the "
+                "PayloadField.query_gradients is missing from the "
                 "winder binding. Rebuild the extension, or disable "
                 "'Use Fast Engine' to use the brute-force path."
             )
@@ -1381,7 +1465,7 @@ def trace_payload_query_streamlines(
         go_view = go_buf.slice_rows(n)
 
         if use_engine:
-            engine.compute_query_gradients(
+            engine.query_gradients(
                 go_view,
                 q_view,
                 g_view,

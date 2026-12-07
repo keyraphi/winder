@@ -812,3 +812,28 @@ def _build_iso_gn_tree(vol_obj, node_group_name=None):
 
     links.new(v2m.outputs["Mesh"], out_node.inputs["Geometry"])
     return ng
+
+def get_or_create_payload_grad_material(mat_name="Winder_PayloadGrad_Material"):
+    """Diverging signed-color material for per-primitive payload gradients.
+
+    Reads the FACE-domain FLOAT_COLOR attribute `payload_grad_color`, which
+    encodes signed gradient components on a symmetric normalized scale
+    (0.5 = zero, <0.5 = negative, >0.5 = positive). Emission shader.
+    """
+    mat = bpy.data.materials.get(mat_name)
+    if mat is not None:
+        return mat
+    mat = bpy.data.materials.new(name=mat_name)
+    mat.use_nodes = True
+    nodes = mat.node_tree.nodes
+    links = mat.node_tree.links
+    nodes.clear()
+    out_node = nodes.new("ShaderNodeOutputMaterial")
+    emission = nodes.new("ShaderNodeEmission")
+    attr = nodes.new("ShaderNodeAttribute")
+    attr.attribute_type = "GEOMETRY"
+    attr.attribute_name = "payload_grad_color"
+    links.new(attr.outputs["Color"], emission.inputs["Color"])
+    links.new(emission.outputs["Emission"], out_node.inputs["Surface"])
+    return mat
+
