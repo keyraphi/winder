@@ -4420,7 +4420,10 @@ constexpr uint32_t kTsStride = 20; // 19 used: 3 (order 0) + 6 (1) + 10 (2)
 // polynomial and would otherwise be one order lower than dL/dn.
 constexpr uint32_t kTsComps2 = 19;      // order <= 2
 constexpr uint32_t kTsComps3 = 34;      // + 15 (order 3)
-constexpr uint32_t kTsWindStride = 36;  // 34 used
+constexpr uint32_t kTsWindStride = 36;  // 34 used (35 with harmonic rows)
+// Harmonic rows (WINDER_TS_RANK): the far field is harmonic, so a rank-n
+// tensor has 2n+1 independent components. Ranks 1..5 fit in 35 floats.
+constexpr uint32_t kTsCompsMax = 35;
 constexpr uint32_t kTsExactStride = 8; // dP (3), dN (3), deps (1)
 constexpr uint32_t kTsNil = 0xFFFFFFFFU;
 constexpr uint32_t kTsChunk = 32; // list slots reserved per atomic
@@ -4453,6 +4456,9 @@ struct TwoStageKernelParams {
   // accumulated components per row: kTsComps3 (default, third-order dL/dp)
   // or kTsComps2 (WINDER_TS_DP_ORDER=2)
   uint32_t comps;
+  // 0: legacy rows (twostage_basis / twostage_basis4); 3, 4, 5: harmonic rows
+  // with ranks 1..harm_rank (twostage_basis_harm), comps = rank^2 + 2 rank
+  uint32_t harm_rank;
   // deferred near field: (leaf, query tile, lane mask) records in lock-free
   // linked lists, `near_split` list heads per leaf. Null list = scatter.
   TwoStageNearEntry *near_list;
@@ -4548,7 +4554,11 @@ __device__ __forceinline__ void twostage_basis4(const Vec3 &query,
   }
 }
 
-// Warp-reduce the first `comps` values (<= kTsComps3) of the accepting lanes
+} // namespace
+#include "twostage_harm.cuh"
+namespace {
+
+// Warp-reduce the first `comps` values (<= kTsCompsMax) of the accepting lanes
 // and add them to one accumulator row; lane (k mod 32) issues the atomic for
 // component k.
 __device__ __forceinline__ void twostage_accumulate(float *row, const float *v,
@@ -4560,7 +4570,7 @@ __device__ __forceinline__ void twostage_accumulate(float *row, const float *v,
     // few acceptors: they write directly, no warp reduction
     if ((mask >> lane_id) & 1U) {
 #pragma unroll
-      for (uint32_t k = 0; k < kTsComps3; ++k) {
+      for (uint32_t k = 0; k < kTsCompsMax; ++k) {
         if (k < comps) {
           atomicAdd(row + k, v[k]);
         }
@@ -4569,7 +4579,7 @@ __device__ __forceinline__ void twostage_accumulate(float *row, const float *v,
     return;
   }
 #pragma unroll
-  for (uint32_t k = 0; k < kTsComps3; ++k) {
+  for (uint32_t k = 0; k < kTsCompsMax; ++k) {
     if (k < comps) { // uniform across the warp
       const float s = warp_reduce_add_xor(v[k]);
       if (lane_id == (k & 31U)) {
@@ -4655,12 +4665,17 @@ __global__ void __launch_bounds__(128)
           should_node_be_approximated(my_query, node_aabb, beta_2, two_eps);
       const uint32_t accept_node_mask = __ballot_sync(0xFFFFFFFF, accept_node);
       if (accept_node_mask != 0 && (params.flags & 1U) == 0) {
-        float v[kTsComps3];
-        twostage_basis(my_query, node_aabb.center_of_mass,
-                       accept_node ? my_g : 0.F, v);
-        if (params.comps > kTsComps2) {
-          twostage_basis4(my_query, node_aabb.center_of_mass,
-                          accept_node ? my_g : 0.F, v + kTsComps2);
+        float v[kTsCompsMax];
+        if (params.harm_rank != 0) {
+          twostage_basis_harm(my_query, node_aabb.center_of_mass,
+                              accept_node ? my_g : 0.F, params.harm_rank, v);
+        } else {
+          twostage_basis(my_query, node_aabb.center_of_mass,
+                         accept_node ? my_g : 0.F, v);
+          if (params.comps > kTsComps2) {
+            twostage_basis4(my_query, node_aabb.center_of_mass,
+                            accept_node ? my_g : 0.F, v + kTsComps2);
+          }
         }
         twostage_accumulate(params.node_acc +
                                 static_cast<size_t>(current_node_idx) *
@@ -4703,12 +4718,18 @@ __global__ void __launch_bounds__(128)
           const uint32_t accept_leaf_mask =
               __ballot_sync(0xFFFFFFFF, accept_leaf);
           if (accept_leaf_mask != 0 && (params.flags & 1U) == 0) {
-            float v[kTsComps3];
-            twostage_basis(my_query, child_aabb.center_of_mass,
-                           accept_leaf ? my_g : 0.F, v);
-            if (params.comps > kTsComps2) {
-              twostage_basis4(my_query, child_aabb.center_of_mass,
-                              accept_leaf ? my_g : 0.F, v + kTsComps2);
+            float v[kTsCompsMax];
+            if (params.harm_rank != 0) {
+              twostage_basis_harm(my_query, child_aabb.center_of_mass,
+                                  accept_leaf ? my_g : 0.F, params.harm_rank,
+                                  v);
+            } else {
+              twostage_basis(my_query, child_aabb.center_of_mass,
+                             accept_leaf ? my_g : 0.F, v);
+              if (params.comps > kTsComps2) {
+                twostage_basis4(my_query, child_aabb.center_of_mass,
+                                accept_leaf ? my_g : 0.F, v + kTsComps2);
+              }
             }
             twostage_accumulate(
                 params.leaf_acc +
@@ -4944,7 +4965,8 @@ __global__ void winding_field_twostage_pushdown_kernel(
     const float *__restrict__ node_acc, const float *__restrict__ leaf_acc,
     const float *__restrict__ exact_acc, const uint32_t geometry_count,
     const SceneNormalization norm, float *__restrict__ gradients,
-    float *__restrict__ epsilon_gradients, const bool dp_order3) {
+    float *__restrict__ epsilon_gradients, const bool dp_order3,
+    const uint32_t harm_rank_n, const uint32_t harm_rank_p) {
   const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
   if (i >= geometry_count) {
     return;
@@ -4957,18 +4979,26 @@ __global__ void winding_field_twostage_pushdown_kernel(
   {
     const float *row = leaf_acc + static_cast<size_t>(leaf) * kTsWindStride;
     const Vec3 d = pn.p - leaf_aabbs[leaf].center_of_mass;
-    twostage_apply(row, d, pn.n, gp, gn);
-    if (dp_order3) {
-      twostage_apply_dp3(row + kTsComps2, d, pn.n, gp);
+    if (harm_rank_p != 0) {
+      twostage_apply_harm(row, d, pn.n, harm_rank_n, harm_rank_p, gp, gn);
+    } else {
+      twostage_apply(row, d, pn.n, gp, gn);
+      if (dp_order3) {
+        twostage_apply_dp3(row + kTsComps2, d, pn.n, gp);
+      }
     }
   }
   uint32_t node = leaf_parents[leaf];
   for (int depth = 0; depth < 64; ++depth) {
     const float *row = node_acc + static_cast<size_t>(node) * kTsWindStride;
     const Vec3 d = pn.p - bvh8_nodes[node]._aabb_com;
-    twostage_apply(row, d, pn.n, gp, gn);
-    if (dp_order3) {
-      twostage_apply_dp3(row + kTsComps2, d, pn.n, gp);
+    if (harm_rank_p != 0) {
+      twostage_apply_harm(row, d, pn.n, harm_rank_n, harm_rank_p, gp, gn);
+    } else {
+      twostage_apply(row, d, pn.n, gp, gn);
+      if (dp_order3) {
+        twostage_apply_dp3(row + kTsComps2, d, pn.n, gp);
+      }
     }
     if (node == 0) {
       break;
@@ -4994,11 +5024,36 @@ void winding_field_adjoint_twostage_point_normal(
     return;
   }
   const uint32_t leaf_count = (params.geometry_count + 31) / 32;
-  // dL/dp order: 3 by default (34 floats per accepted node), 2 on request
-  // (19 floats, 1.3-1.5x faster at equal beta, dL/dp one order below dL/dn).
+  // Row format of the far-field accumulators.
+  // Default: harmonic rows of rank 5 (35 floats per accepted node). The far
+  // field is harmonic, so rank n needs 2n+1 floats; dL/dp uses ranks 1..5
+  // (order 4), dL/dn uses ranks 1..WINDER_TS_DN_RANK (default 3 = transpose
+  // of the order-2 forward; at most the row rank).
+  // WINDER_TS_RANK = 3 | 4 | 5 selects the harmonic rank (15 / 24 / 35
+  // floats); rank 4 gives the errors of the Cartesian order-3 rows.
+  // Cartesian rows of patches 0004/0006 remain available: WINDER_TS_RANK=0
+  // (order 3, 34 floats) or WINDER_TS_DP_ORDER=2 | 3 (19 | 34 floats).
+  // WINDER_TS_RANK takes precedence over WINDER_TS_DP_ORDER.
   bool dp_order3 = true;
+  uint32_t harm_rank = 5;
   if (const char *env = std::getenv("WINDER_TS_DP_ORDER")) {
     dp_order3 = std::atoi(env) != 2;
+    harm_rank = 0;
+  }
+  if (const char *env = std::getenv("WINDER_TS_RANK")) {
+    const int r = std::atoi(env);
+    if (r == 0 || (r >= 3 && r <= 5)) {
+      harm_rank = static_cast<uint32_t>(r);
+    }
+  }
+  uint32_t harm_rank_n = harm_rank != 0 ? 3 : 0;
+  if (harm_rank != 0) {
+    if (const char *env_n = std::getenv("WINDER_TS_DN_RANK")) {
+      const int rn = std::atoi(env_n);
+      if (rn >= 1 && rn <= static_cast<int>(harm_rank)) {
+        harm_rank_n = static_cast<uint32_t>(rn);
+      }
+    }
   }
   const size_t node_bytes =
       static_cast<size_t>(params.node_count) * kTsWindStride * sizeof(float);
@@ -5046,7 +5101,9 @@ void winding_field_adjoint_twostage_point_normal(
           std::getenv("WINDER_TS_PROFILE") != nullptr
               ? std::atoi(std::getenv("WINDER_TS_PROFILE"))
               : 0),
-      .comps = dp_order3 ? kTsComps3 : kTsComps2,
+      .comps = harm_rank != 0 ? harm_rank * harm_rank + 2 * harm_rank
+                              : (dp_order3 ? kTsComps3 : kTsComps2),
+      .harm_rank = harm_rank,
       .near_list = nullptr,
       .near_heads = nullptr,
       .near_counter = nullptr,
@@ -5151,7 +5208,8 @@ void winding_field_adjoint_twostage_point_normal(
       params.bvh8_nodes, params.leaf_aabbs, params.node_parents,
       params.leaf_parents, params.sorted_geometry, params.sort_indirections,
       node_acc, leaf_acc, exact_acc, params.geometry_count, params.norm,
-      params.gradients, params.epsilon_gradients, dp_order3);
+      params.gradients, params.epsilon_gradients, dp_order3, harm_rank_n,
+      harm_rank);
   CUDA_CHECK(cudaGetLastError());
 
   CUDA_CHECK(cudaFreeAsync(node_acc, stream));
