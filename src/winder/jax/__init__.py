@@ -40,9 +40,9 @@ from winder.winder_module import (  # type: ignore
     brute_force_payload_field_mesh,
     brute_force_payload_field_point_normal,
     brute_force_payload_field_triangle_soup,
-    brute_force_winding_number_grad_epsilon_mesh,
-    brute_force_winding_number_grad_epsilon_point_normal,
-    brute_force_winding_number_grad_epsilon_triangle_soup,
+    brute_force_winding_number_grad_wrt_epsilon_mesh,
+    brute_force_winding_number_grad_wrt_epsilon_point_normal,
+    brute_force_winding_number_grad_wrt_epsilon_triangle_soup,
     brute_force_winding_number_grad_wrt_geometry_mesh,
     brute_force_winding_number_grad_wrt_geometry_point_normal,
     brute_force_winding_number_grad_wrt_geometry_triangle_soup,
@@ -630,7 +630,7 @@ def winding_mesh_epsilon(
 ):
     r"""Gradient w.r.t. ``epsilon`` ONLY for an indexed triangle mesh.
     Returns scalar. ``grad_output`` ``(M,)``. ``mode`` fast/brute_force.
-    BVH ``mesh_epsilon_gradient``; brute ``brute_force_winding_number_grad_epsilon_mesh``.
+    BVH ``mesh_epsilon_gradient``; brute ``brute_force_winding_number_grad_wrt_epsilon_mesh``.
     Skips per-primitive output accumulation + scatter.
     """
     v0 = _f32(vertices)
@@ -650,7 +650,7 @@ def winding_mesh_epsilon(
         adj = WindingFieldAdjoint(qt, g_t, sh)
         adj.mesh_epsilon_gradient(vt, it, eps, b, e, sh)
     else:
-        brute_force_winding_number_grad_epsilon_mesh(g_t, vt, it, qt, eps, e, sh, False)
+        brute_force_winding_number_grad_wrt_epsilon_mesh(g_t, vt, it, qt, eps, e, sh, False)
     _sync(eps)
     return _cp2j(eps[0])
 
@@ -674,7 +674,7 @@ def winding_triangles_epsilon(
         adj = WindingFieldAdjoint(qt, g_t, sh)
         adj.triangle_epsilon_gradient(tt, eps, b, e, sh)
     else:
-        brute_force_winding_number_grad_epsilon_triangle_soup(
+        brute_force_winding_number_grad_wrt_epsilon_triangle_soup(
             g_t, tt, qt, eps, e, sh, False
         )
     _sync(eps)
@@ -709,7 +709,7 @@ def winding_point_normals_epsilon(
         adj = WindingFieldAdjoint(qt, g_t, sh)
         adj.point_normal_epsilon_gradient(pt, nt, eps, b, e, sh)
     else:
-        brute_force_winding_number_grad_epsilon_point_normal(
+        brute_force_winding_number_grad_wrt_epsilon_point_normal(
             g_t, pt, nt, qt, eps, e, sh, False
         )
     _sync(eps)

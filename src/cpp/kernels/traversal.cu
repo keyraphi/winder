@@ -2448,7 +2448,7 @@ template <uint32_t D> struct PayloadFieldGradWRTPointNormalKernelParams {
 // ===========================================================================
 // Single-leaf kernel — used when query_count <= 32.
 // ===========================================================================
-template <uint32_t D, bool UseKahan>
+template <uint32_t D, bool UseKahan, bool ComputeGeometry = true>
 __global__ void payload_field_grad_wrt_geometry_point_normal_single_leaf_kernel(
     __grid_constant__ const PayloadFieldGradWRTPointNormalKernelParams<D> params) {
 
@@ -2495,23 +2495,27 @@ __global__ void payload_field_grad_wrt_geometry_point_normal_single_leaf_kernel(
 
     GeometryGradient<PointNormal> contrib = my_geometry.gradContributionOfQuery(
         shared_queries[i], g_hat, params.reg_context);
-    accum_point_normal<UseKahan>(my_grad, contrib.geometry, geo_compensation);
+    if constexpr (ComputeGeometry) {
+      accum_point_normal<UseKahan>(my_grad, contrib.geometry, geo_compensation);
+    }
     accum_float<UseKahan>(my_epsilon, contrib.epsilon, eps_compensation);
   }
 
-  params.gradients[original_idx * 6 + 0] = my_grad.n.x * params.norm.scale2;
-  params.gradients[original_idx * 6 + 1] = my_grad.n.y * params.norm.scale2;
-  params.gradients[original_idx * 6 + 2] = my_grad.n.z * params.norm.scale2;
-  params.gradients[original_idx * 6 + 3] = my_grad.p.x * params.norm.scale;
-  params.gradients[original_idx * 6 + 4] = my_grad.p.y * params.norm.scale;
-  params.gradients[original_idx * 6 + 5] = my_grad.p.z * params.norm.scale;
+  if constexpr (ComputeGeometry) {
+    params.gradients[original_idx * 6 + 0] = my_grad.n.x * params.norm.scale2;
+    params.gradients[original_idx * 6 + 1] = my_grad.n.y * params.norm.scale2;
+    params.gradients[original_idx * 6 + 2] = my_grad.n.z * params.norm.scale2;
+    params.gradients[original_idx * 6 + 3] = my_grad.p.x * params.norm.scale;
+    params.gradients[original_idx * 6 + 4] = my_grad.p.y * params.norm.scale;
+    params.gradients[original_idx * 6 + 5] = my_grad.p.z * params.norm.scale;
+  }
   params.epsilon_gradients[original_idx] = my_epsilon;
 }
 
 // ===========================================================================
 // Main kernel — warp-based BVH traversal for query_count > 32.
 // ===========================================================================
-template <uint32_t D, bool UseKahan>
+template <uint32_t D, bool UseKahan, bool ComputeGeometry = true>
 __global__ void
 __launch_bounds__(128) payload_field_grad_wrt_geometry_point_normal_kernel(
     __grid_constant__ const PayloadFieldGradWRTPointNormalKernelParams<D> params) {
@@ -2649,12 +2653,14 @@ __launch_bounds__(128) payload_field_grad_wrt_geometry_point_normal_kernel(
           }
         }
 
-        PointNormal approx_grad_contribution =
-            compute_node_gradient_approximation(
-                shared_warp_geometry[warp_id][lane_id],
-                parent_aabb.center_of_mass, G_0, G_1, G_2);
-        accum_point_normal<UseKahan>(my_gradient, approx_grad_contribution,
-                                     geo_compensation);
+        if constexpr (ComputeGeometry) {
+          PointNormal approx_grad_contribution =
+              compute_node_gradient_approximation(
+                  shared_warp_geometry[warp_id][lane_id],
+                  parent_aabb.center_of_mass, G_0, G_1, G_2);
+          accum_point_normal<UseKahan>(my_gradient, approx_grad_contribution,
+                                       geo_compensation);
+        }
 
         my_required_stack_depth = stack_ptr;
       }
@@ -2726,12 +2732,14 @@ __launch_bounds__(128) payload_field_grad_wrt_geometry_point_normal_kernel(
               }
             }
 
-            PointNormal approx_grad_contribution =
-                compute_node_gradient_approximation(
-                    shared_warp_geometry[warp_id][lane_id],
-                    child_aabb.center_of_mass, G_0, G_1, G_2);
-            accum_point_normal<UseKahan>(my_gradient, approx_grad_contribution,
-                                         geo_compensation);
+            if constexpr (ComputeGeometry) {
+              PointNormal approx_grad_contribution =
+                  compute_node_gradient_approximation(
+                      shared_warp_geometry[warp_id][lane_id],
+                      child_aabb.center_of_mass, G_0, G_1, G_2);
+              accum_point_normal<UseKahan>(my_gradient, approx_grad_contribution,
+                                           geo_compensation);
+            }
             is_detail_eval_needed = false;
           }
 
@@ -2765,8 +2773,10 @@ __launch_bounds__(128) payload_field_grad_wrt_geometry_point_normal_kernel(
                   shared_warp_geometry[warp_id][lane_id]
                       .gradContributionOfQuery(query, g_hat,
                                                params.reg_context);
-              accum_point_normal<UseKahan>(
-                  my_gradient, grad_contribution.geometry, geo_compensation);
+              if constexpr (ComputeGeometry) {
+                accum_point_normal<UseKahan>(
+                    my_gradient, grad_contribution.geometry, geo_compensation);
+              }
               accum_float<UseKahan>(my_epsilon, grad_contribution.epsilon,
                                     eps_compensation);
             }
@@ -2787,18 +2797,20 @@ __launch_bounds__(128) payload_field_grad_wrt_geometry_point_normal_kernel(
       const uint32_t original_geometry_idx =
           params.sort_indirections[my_geometry_idx];
 
-      params.gradients[original_geometry_idx * 6 + 0] =
-          my_gradient.n.x * params.norm.scale2;
-      params.gradients[original_geometry_idx * 6 + 1] =
-          my_gradient.n.y * params.norm.scale2;
-      params.gradients[original_geometry_idx * 6 + 2] =
-          my_gradient.n.z * params.norm.scale2;
-      params.gradients[original_geometry_idx * 6 + 3] =
-          my_gradient.p.x * params.norm.scale;
-      params.gradients[original_geometry_idx * 6 + 4] =
-          my_gradient.p.y * params.norm.scale;
-      params.gradients[original_geometry_idx * 6 + 5] =
-          my_gradient.p.z * params.norm.scale;
+      if constexpr (ComputeGeometry) {
+        params.gradients[original_geometry_idx * 6 + 0] =
+            my_gradient.n.x * params.norm.scale2;
+        params.gradients[original_geometry_idx * 6 + 1] =
+            my_gradient.n.y * params.norm.scale2;
+        params.gradients[original_geometry_idx * 6 + 2] =
+            my_gradient.n.z * params.norm.scale2;
+        params.gradients[original_geometry_idx * 6 + 3] =
+            my_gradient.p.x * params.norm.scale;
+        params.gradients[original_geometry_idx * 6 + 4] =
+            my_gradient.p.y * params.norm.scale;
+        params.gradients[original_geometry_idx * 6 + 5] =
+            my_gradient.p.z * params.norm.scale;
+      }
 
       params.epsilon_gradients[original_geometry_idx] = my_epsilon;
     }
@@ -2840,15 +2852,27 @@ void payload_field_grad_wrt_geometry_point_normal(
       .reg_context = ctx,
       .norm = params.norm};
 
+  const bool compute_geometry = params.gradients != nullptr;
+
   if (params.query_count <= 32) {
     constexpr uint32_t threads = 256;
     const uint32_t blocks = (params.geometry_count + threads - 1) / threads;
-    if (use_kahan) {
-      payload_field_grad_wrt_geometry_point_normal_single_leaf_kernel<D, true>
-          <<<blocks, threads, 0, stream>>>(kernel_params);
+    if (compute_geometry) {
+      if (use_kahan) {
+        payload_field_grad_wrt_geometry_point_normal_single_leaf_kernel<D, true, true>
+            <<<blocks, threads, 0, stream>>>(kernel_params);
+      } else {
+        payload_field_grad_wrt_geometry_point_normal_single_leaf_kernel<D, false, true>
+            <<<blocks, threads, 0, stream>>>(kernel_params);
+      }
     } else {
-      payload_field_grad_wrt_geometry_point_normal_single_leaf_kernel<D, false>
-          <<<blocks, threads, 0, stream>>>(kernel_params);
+      if (use_kahan) {
+        payload_field_grad_wrt_geometry_point_normal_single_leaf_kernel<D, true, false>
+            <<<blocks, threads, 0, stream>>>(kernel_params);
+      } else {
+        payload_field_grad_wrt_geometry_point_normal_single_leaf_kernel<D, false, false>
+            <<<blocks, threads, 0, stream>>>(kernel_params);
+      }
     }
     CUDA_CHECK(cudaGetLastError());
     return;
@@ -2865,20 +2889,38 @@ void payload_field_grad_wrt_geometry_point_normal(
   cudaDeviceProp deviceProp;
   cudaGetDeviceProperties(&deviceProp, device_id);
 
-  if (use_kahan) {
-    cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-        &blocks_per_sm, payload_field_grad_wrt_geometry_point_normal_kernel<D, true>,
-        threads, 0);
-    int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
-    payload_field_grad_wrt_geometry_point_normal_kernel<D, true>
-        <<<blocks, threads, 0, stream>>>(kernel_params);
+  if (compute_geometry) {
+    if (use_kahan) {
+      cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+          &blocks_per_sm, payload_field_grad_wrt_geometry_point_normal_kernel<D, true, true>,
+          threads, 0);
+      int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
+      payload_field_grad_wrt_geometry_point_normal_kernel<D, true, true>
+          <<<blocks, threads, 0, stream>>>(kernel_params);
+    } else {
+      cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+          &blocks_per_sm, payload_field_grad_wrt_geometry_point_normal_kernel<D, false, true>,
+          threads, 0);
+      int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
+      payload_field_grad_wrt_geometry_point_normal_kernel<D, false, true>
+          <<<blocks, threads, 0, stream>>>(kernel_params);
+    }
   } else {
-    cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-        &blocks_per_sm, payload_field_grad_wrt_geometry_point_normal_kernel<D, false>,
-        threads, 0);
-    int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
-    payload_field_grad_wrt_geometry_point_normal_kernel<D, false>
-        <<<blocks, threads, 0, stream>>>(kernel_params);
+    if (use_kahan) {
+      cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+          &blocks_per_sm, payload_field_grad_wrt_geometry_point_normal_kernel<D, true, false>,
+          threads, 0);
+      int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
+      payload_field_grad_wrt_geometry_point_normal_kernel<D, true, false>
+          <<<blocks, threads, 0, stream>>>(kernel_params);
+    } else {
+      cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+          &blocks_per_sm, payload_field_grad_wrt_geometry_point_normal_kernel<D, false, false>,
+          threads, 0);
+      int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
+      payload_field_grad_wrt_geometry_point_normal_kernel<D, false, false>
+          <<<blocks, threads, 0, stream>>>(kernel_params);
+    }
   }
   CUDA_CHECK(cudaGetLastError());
 }
@@ -2954,7 +2996,7 @@ template <uint32_t D> struct PayloadFieldGradWRTTriangleKernelParams {
 // ===========================================================================
 // Single-leaf kernel — used when query_count <= 32.
 // ===========================================================================
-template <uint32_t D, bool UseKahan>
+template <uint32_t D, bool UseKahan, bool ComputeGeometry = true>
 __global__ void payload_field_grad_wrt_geometry_triangle_single_leaf_kernel(
     __grid_constant__ const PayloadFieldGradWRTTriangleKernelParams<D> params) {
 
@@ -3000,15 +3042,19 @@ __global__ void payload_field_grad_wrt_geometry_triangle_single_leaf_kernel(
 
     GeometryGradient<Triangle> contrib = my_geometry.gradContributionOfQuery(
         shared_queries[i], g_hat, params.reg_context);
-    accum_triangle<UseKahan>(my_grad, contrib.geometry, geo_compensation);
+    if constexpr (ComputeGeometry) {
+      accum_triangle<UseKahan>(my_grad, contrib.geometry, geo_compensation);
+    }
     accum_float<UseKahan>(my_epsilon, contrib.epsilon, eps_compensation);
   }
 
-  float *out_ptr = params.gradients + original_idx * 9;
-  const auto *g_ptr = reinterpret_cast<const float *>(&my_grad);
+  if constexpr (ComputeGeometry) {
+    float *out_ptr = params.gradients + original_idx * 9;
+    const auto *g_ptr = reinterpret_cast<const float *>(&my_grad);
 #pragma unroll
-  for (int i = 0; i < 9; ++i) {
-    out_ptr[i] = g_ptr[i] * params.norm.scale;
+    for (int i = 0; i < 9; ++i) {
+      out_ptr[i] = g_ptr[i] * params.norm.scale;
+    }
   }
   params.epsilon_gradients[original_idx] = my_epsilon;
 }
@@ -3016,7 +3062,7 @@ __global__ void payload_field_grad_wrt_geometry_triangle_single_leaf_kernel(
 // ===========================================================================
 // Main kernel — warp-based BVH traversal for query_count > 32.
 // ===========================================================================
-template <uint32_t D, bool UseKahan>
+template <uint32_t D, bool UseKahan, bool ComputeGeometry = true>
 __global__ void __launch_bounds__(128) payload_field_grad_wrt_geometry_triangle_kernel(
     __grid_constant__ const PayloadFieldGradWRTTriangleKernelParams<D> params) {
 
@@ -3153,11 +3199,14 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_geometry_triangle_
           }
         }
 
-        Triangle approx_grad_contribution = compute_node_gradient_approximation(
-            shared_warp_geometry[warp_id][lane_id], parent_aabb.center_of_mass,
-            G_0, G_1, G_2);
-        accum_triangle<UseKahan>(my_gradient, approx_grad_contribution,
-                                 geo_compensation);
+        if constexpr (ComputeGeometry) {
+          Triangle approx_grad_contribution =
+              compute_node_gradient_approximation(
+                  shared_warp_geometry[warp_id][lane_id],
+                  parent_aabb.center_of_mass, G_0, G_1, G_2);
+          accum_triangle<UseKahan>(my_gradient, approx_grad_contribution,
+                                   geo_compensation);
+        }
 
         my_required_stack_depth = stack_ptr;
       }
@@ -3230,12 +3279,14 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_geometry_triangle_
               }
             }
 
-            Triangle approx_grad_contribution =
-                compute_node_gradient_approximation(
-                    shared_warp_geometry[warp_id][lane_id],
-                    child_aabb.center_of_mass, G_0, G_1, G_2);
-            accum_triangle<UseKahan>(my_gradient, approx_grad_contribution,
-                                     geo_compensation);
+            if constexpr (ComputeGeometry) {
+              Triangle approx_grad_contribution =
+                  compute_node_gradient_approximation(
+                      shared_warp_geometry[warp_id][lane_id],
+                      child_aabb.center_of_mass, G_0, G_1, G_2);
+              accum_triangle<UseKahan>(my_gradient, approx_grad_contribution,
+                                       geo_compensation);
+            }
             is_detail_eval_needed = false;
           }
 
@@ -3269,8 +3320,10 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_geometry_triangle_
                   shared_warp_geometry[warp_id][lane_id]
                       .gradContributionOfQuery(query, g_hat,
                                                params.reg_context);
-              accum_triangle<UseKahan>(my_gradient, grad_contribution.geometry,
-                                       geo_compensation);
+              if constexpr (ComputeGeometry) {
+                accum_triangle<UseKahan>(my_gradient, grad_contribution.geometry,
+                                         geo_compensation);
+              }
               accum_float<UseKahan>(my_epsilon, grad_contribution.epsilon,
                                     eps_compensation);
             }
@@ -3290,11 +3343,13 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_geometry_triangle_
     if (my_required_stack_depth >= 0) {
       const uint32_t original_geometry_idx =
           params.sort_indirections[my_geometry_idx];
-      float *out_ptr = params.gradients + original_geometry_idx * 9;
-      const auto *grad_ptr = reinterpret_cast<const float *>(&my_gradient);
+      if constexpr (ComputeGeometry) {
+        float *out_ptr = params.gradients + original_geometry_idx * 9;
+        const auto *grad_ptr = reinterpret_cast<const float *>(&my_gradient);
 #pragma unroll
-      for (int i = 0; i < 9; ++i) {
-        out_ptr[i] = grad_ptr[i] * params.norm.scale;
+        for (int i = 0; i < 9; ++i) {
+          out_ptr[i] = grad_ptr[i] * params.norm.scale;
+        }
       }
       params.epsilon_gradients[original_geometry_idx] = my_epsilon;
     }
@@ -3311,6 +3366,8 @@ void payload_field_grad_wrt_geometry_triangle(
   if (params.geometry_count == 0) {
     return;
   }
+
+  const bool compute_geometry = params.gradients != nullptr;
 
   const auto ctx = Triangle::Context::make(params.epsilon, params.scene_scale);
 
@@ -3339,12 +3396,22 @@ void payload_field_grad_wrt_geometry_triangle(
   if (params.query_count <= 32) {
     constexpr uint32_t threads = 256;
     const uint32_t blocks = (params.geometry_count + threads - 1) / threads;
-    if (use_kahan) {
-      payload_field_grad_wrt_geometry_triangle_single_leaf_kernel<D, true>
-          <<<blocks, threads, 0, stream>>>(kernel_params);
+    if (compute_geometry) {
+      if (use_kahan) {
+        payload_field_grad_wrt_geometry_triangle_single_leaf_kernel<D, true, true>
+            <<<blocks, threads, 0, stream>>>(kernel_params);
+      } else {
+        payload_field_grad_wrt_geometry_triangle_single_leaf_kernel<D, false, true>
+            <<<blocks, threads, 0, stream>>>(kernel_params);
+      }
     } else {
-      payload_field_grad_wrt_geometry_triangle_single_leaf_kernel<D, false>
-          <<<blocks, threads, 0, stream>>>(kernel_params);
+      if (use_kahan) {
+        payload_field_grad_wrt_geometry_triangle_single_leaf_kernel<D, true, false>
+            <<<blocks, threads, 0, stream>>>(kernel_params);
+      } else {
+        payload_field_grad_wrt_geometry_triangle_single_leaf_kernel<D, false, false>
+            <<<blocks, threads, 0, stream>>>(kernel_params);
+      }
     }
     CUDA_CHECK(cudaGetLastError());
     return;
@@ -3361,20 +3428,38 @@ void payload_field_grad_wrt_geometry_triangle(
   cudaDeviceProp deviceProp;
   cudaGetDeviceProperties(&deviceProp, device_id);
 
-  if (use_kahan) {
-    cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-        &blocks_per_sm, payload_field_grad_wrt_geometry_triangle_kernel<D, true>,
-        threads, 0);
-    int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
-    payload_field_grad_wrt_geometry_triangle_kernel<D, true>
-        <<<blocks, threads, 0, stream>>>(kernel_params);
+  if (compute_geometry) {
+    if (use_kahan) {
+      cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+          &blocks_per_sm, payload_field_grad_wrt_geometry_triangle_kernel<D, true, true>,
+          threads, 0);
+      int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
+      payload_field_grad_wrt_geometry_triangle_kernel<D, true, true>
+          <<<blocks, threads, 0, stream>>>(kernel_params);
+    } else {
+      cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+          &blocks_per_sm, payload_field_grad_wrt_geometry_triangle_kernel<D, false, true>,
+          threads, 0);
+      int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
+      payload_field_grad_wrt_geometry_triangle_kernel<D, false, true>
+          <<<blocks, threads, 0, stream>>>(kernel_params);
+    }
   } else {
-    cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-        &blocks_per_sm, payload_field_grad_wrt_geometry_triangle_kernel<D, false>,
-        threads, 0);
-    int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
-    payload_field_grad_wrt_geometry_triangle_kernel<D, false>
-        <<<blocks, threads, 0, stream>>>(kernel_params);
+    if (use_kahan) {
+      cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+          &blocks_per_sm, payload_field_grad_wrt_geometry_triangle_kernel<D, true, false>,
+          threads, 0);
+      int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
+      payload_field_grad_wrt_geometry_triangle_kernel<D, true, false>
+          <<<blocks, threads, 0, stream>>>(kernel_params);
+    } else {
+      cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+          &blocks_per_sm, payload_field_grad_wrt_geometry_triangle_kernel<D, false, false>,
+          threads, 0);
+      int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
+      payload_field_grad_wrt_geometry_triangle_kernel<D, false, false>
+          <<<blocks, threads, 0, stream>>>(kernel_params);
+    }
   }
   CUDA_CHECK(cudaGetLastError());
 }

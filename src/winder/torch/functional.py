@@ -51,9 +51,9 @@ try:
         brute_force_payload_field_mesh,
         brute_force_payload_field_point_normal,
         brute_force_payload_field_triangle_soup,
-        brute_force_winding_number_grad_epsilon_mesh,
-        brute_force_winding_number_grad_epsilon_point_normal,
-        brute_force_winding_number_grad_epsilon_triangle_soup,
+        brute_force_winding_number_grad_wrt_epsilon_mesh,
+        brute_force_winding_number_grad_wrt_epsilon_point_normal,
+        brute_force_winding_number_grad_wrt_epsilon_triangle_soup,
         brute_force_winding_number_grad_wrt_geometry_mesh,
         brute_force_winding_number_grad_wrt_geometry_point_normal,
         brute_force_winding_number_grad_wrt_geometry_triangle_soup,
@@ -1162,7 +1162,7 @@ def winding_mesh_epsilon(
     ``dL/dW`` at queries as :func:`winding_mesh`. Skips per-vertex output
     accumulation + scatter; traversal speedup per winder benchmarks.
     ``mode="fast"`` (BVH ``mesh_epsilon_gradient``) or ``"brute_force"``
-    (``brute_force_winding_number_grad_epsilon_mesh``). Equivalent numerical
+    (``brute_force_winding_number_grad_wrt_epsilon_mesh``). Equivalent numerical
     output to ``epsilon_gradient`` returned by ``mesh_gradients``.
     """
     stream = _stream()
@@ -1177,7 +1177,7 @@ def winding_mesh_epsilon(
         adj = WindingFieldAdjoint(q, g, stream=stream)
         adj.mesh_epsilon_gradient(v, i, eps_out, beta=beta, epsilon=ev, stream=stream)
     else:
-        brute_force_winding_number_grad_epsilon_mesh(
+        brute_force_winding_number_grad_wrt_epsilon_mesh(
             g, v, i, q, eps_out, epsilon=ev, stream=stream
         )
     return eps_out
@@ -1196,7 +1196,7 @@ def winding_triangles_epsilon(
 
     Returns ``(1,)``. Same ``grad_output`` as :func:`winding_triangles`.
     ``mode="fast"`` BVH ``triangle_epsilon_gradient``; ``"brute_force"``
-    ``brute_force_winding_number_grad_epsilon_triangle_soup``.
+    ``brute_force_winding_number_grad_wrt_epsilon_triangle_soup``.
     """
     stream = _stream()
     ev = _eps_value(epsilon)
@@ -1208,7 +1208,7 @@ def winding_triangles_epsilon(
         adj = WindingFieldAdjoint(q, g, stream=stream)
         adj.triangle_epsilon_gradient(t, eps_out, beta=beta, epsilon=ev, stream=stream)
     else:
-        brute_force_winding_number_grad_epsilon_triangle_soup(
+        brute_force_winding_number_grad_wrt_epsilon_triangle_soup(
             g, t, q, eps_out, epsilon=ev, stream=stream
         )
     return eps_out
@@ -1228,7 +1228,7 @@ def winding_point_normals_epsilon(
 
     Returns ``(1,)``. Same ``grad_output`` as :func:`winding_point_normals`.
     ``mode="fast"`` BVH ``point_normal_epsilon_gradient``; ``"brute_force"``
-    ``brute_force_winding_number_grad_epsilon_point_normal``.
+    ``brute_force_winding_number_grad_wrt_epsilon_point_normal``.
     """
     stream = _stream()
     ev = _eps_value(epsilon)
@@ -1243,7 +1243,7 @@ def winding_point_normals_epsilon(
             p, n, eps_out, beta=beta, epsilon=ev, stream=stream
         )
     else:
-        brute_force_winding_number_grad_epsilon_point_normal(
+        brute_force_winding_number_grad_wrt_epsilon_point_normal(
             g, p, n, q, eps_out, epsilon=ev, stream=stream
         )
     return eps_out

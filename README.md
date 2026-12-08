@@ -149,7 +149,7 @@ adjoint.mesh_gradients(vertices, faces, grad_v, grad_eps, stream=stream)
 | Query positions | `WindingField.query_gradients` | `PayloadField.query_gradients` |
 | Geometry and ε | `WindingFieldAdjoint.mesh_gradients`<br>`.triangle_gradients`<br>`.point_normal_gradients` | `PayloadFieldAdjoint.mesh_gradients`<br>`.triangle_gradients`<br>`.point_normal_gradients` |
 | Per-primitive payload | n/a | `PayloadFieldAdjoint.payload_gradients_mesh`<br>`.payload_gradients_triangle`<br>`.payload_gradients_point_normal` |
-| ε only (no per-primitive outputs) | `WindingFieldAdjoint.mesh_epsilon_gradient`<br>`.triangle_epsilon_gradient`<br>`.point_normal_epsilon_gradient` | n/a |
+| ε only (no per-primitive outputs) | `WindingFieldAdjoint.mesh_epsilon_gradient`<br>`.triangle_epsilon_gradient`<br>`.point_normal_epsilon_gradient` | `PayloadFieldAdjoint.mesh_epsilon_gradient`<br>`.triangle_epsilon_gradient`<br>`.point_normal_epsilon_gradient` |
 
 **Gradient w.r.t. ε only.** When you don't need per-primitive gradients, use the
 faster epsilon-only entry points: they compute `dL/dε` without accumulating or
@@ -163,15 +163,24 @@ grad_eps = torch.empty(1, device="cuda")
 adjoint.mesh_epsilon_gradient(vertices, faces, grad_eps, stream=stream)   # or
 adjoint.triangle_epsilon_gradient(triangles, grad_eps, stream=stream)     # or
 adjoint.point_normal_epsilon_gradient(points, scaled_normals, grad_eps, stream=stream)
-adjoint.point_normal_epsilon_gradient(points, scaled_normals, grad_eps, stream=stream)
 ```
 
 Brute-force references:
 
 ```python
-winder.brute_force_winding_number_grad_epsilon_mesh(grad_out, vertices, faces, queries, grad_eps, stream=stream)
-winder.brute_force_winding_number_grad_epsilon_triangle_soup(grad_out, triangles, queries, grad_eps, stream=stream)
-winder.brute_force_winding_number_grad_epsilon_point_normal(grad_out, points, scaled_normals, queries, grad_eps, stream=stream)
+winder.brute_force_winding_number_grad_wrt_epsilon_mesh(grad_out, vertices, faces, queries, grad_eps, stream=stream)
+winder.brute_force_winding_number_grad_wrt_epsilon_triangle_soup(grad_out, triangles, queries, grad_eps, stream=stream)
+winder.brute_force_winding_number_grad_wrt_epsilon_point_normal(grad_out, points, scaled_normals, queries, grad_eps, stream=stream)
+
+# Payload field (grad_out is (M, D); per-primitive payloads; output is dL/dε only)
+payload_adjoint = winder.PayloadFieldAdjoint(queries, grad_out, stream)
+payload_adjoint.mesh_epsilon_gradient(vertices, faces, payload, grad_eps, stream=stream)   # or
+payload_adjoint.triangle_epsilon_gradient(triangles, payload, grad_eps, stream=stream)     # or
+payload_adjoint.point_normal_epsilon_gradient(points, scaled_normals, payload, grad_eps, stream=stream)
+
+winder.brute_force_payload_field_grad_wrt_epsilon_mesh(grad_out, vertices, faces, payload, queries, grad_eps, stream=stream)
+winder.brute_force_payload_field_grad_wrt_epsilon_triangle_soup(grad_out, triangles, payload, queries, grad_eps, stream=stream)
+winder.brute_force_payload_field_grad_wrt_epsilon_point_normal(grad_out, points, scaled_normals, payload, queries, grad_eps, stream=stream)
 ```
 
 Everything is asynchronous and enqueued on the CUDA stream you pass in, so it composes with your framework's own work. Exact brute-force reference implementations (`winder.brute_force_*`) are included for testing.

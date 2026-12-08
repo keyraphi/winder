@@ -694,6 +694,16 @@ auto brute_force_payload_field_grad_wrt_mesh_impl(
                    static_cast<uint32_t>(geometry_count), triangles,
                    compute_stream);
 
+  if (vertice_grads == nullptr) {
+    // Epsilon-only: skip per-primitive accumulation + output scatter.
+    brute_force_payload_field_grad_wrt_triangle_impl(
+        grad_output, triangles, payload, queries, geometry_count, query_count,
+        payload_size, /*gradients=*/nullptr, epsilon_gradient, epsilon,
+        device_id, stream, use_kahan);
+    CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
+    return;
+  }
+
   float *triangle_gradients;
   CUDA_CHECK(cudaMallocAsync(
       &triangle_gradients, geometry_count * sizeof(Triangle), compute_stream));

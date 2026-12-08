@@ -338,7 +338,7 @@ auto brute_force_winding_number_gradients_wrt_geometry(
       epsilon, triangles.device_id(), stream, use_kahan);
 }
 
-auto brute_force_winding_number_grad_epsilon_point_normal(
+auto brute_force_winding_number_grad_wrt_epsilon_point_normal(
     const Scalar_t &grad_output, const Vec3_t &points,
     const Vec3_t &scaled_normals, const Vec3_t &queries,
     SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
@@ -349,7 +349,7 @@ auto brute_force_winding_number_grad_epsilon_point_normal(
       epsilon, points.device_id(), stream, use_kahan, false);
 }
 
-auto brute_force_winding_number_grad_epsilon_mesh(
+auto brute_force_winding_number_grad_wrt_epsilon_mesh(
     const Scalar_t &grad_output, const Vec3_t &vertices,
     const TriangleIdx_t &triangle_indices, const Vec3_t &queries,
     SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
@@ -361,7 +361,7 @@ auto brute_force_winding_number_grad_epsilon_mesh(
       vertices.device_id(), stream, use_kahan, false);
 }
 
-auto brute_force_winding_number_grad_epsilon_triangle_soup(
+auto brute_force_winding_number_grad_wrt_epsilon_triangle_soup(
     const Scalar_t &grad_output, const Triangle_t &triangles,
     const Vec3_t &queries, SingleScalar_t &epsilon_gradient,
     float epsilon = 0.004F, const uint64_t stream = 0,
@@ -755,6 +755,142 @@ auto brute_force_payload_field_grad_wrt_geometry(
       grad_output.data(), triangles.data(), payload.data(), queries.data(),
       triangles.shape(0), queries.shape(0), payload.shape(1),
       output_gradients.data(), epsilon_gradient.data(), epsilon,
+      triangles.device_id(), stream, use_kahan);
+}
+
+// PAYLOAD GRADIENTS WRT EPSILON (epsilon-only, no per-primitive outputs)
+auto brute_force_payload_field_grad_wrt_epsilon_point_normal(
+    const Payload_t &grad_output, const Vec3_t &points,
+    const Vec3_t &scaled_normals, const Payload_t &payload,
+    const Vec3_t &queries, SingleScalar_t &epsilon_gradient,
+    float epsilon = 0.004F, const uint64_t stream = 0,
+    const bool use_kahan = false) -> void {
+  if (points.device_id() != scaled_normals.device_id()) {
+    throw std::runtime_error(
+        "points and scaled_normals must be on the same CUDA device.");
+  }
+  if (points.device_id() != payload.device_id()) {
+    throw std::runtime_error(
+        "points and payload must be on the same CUDA device.");
+  }
+  if (points.device_id() != grad_output.device_id()) {
+    throw std::runtime_error(
+        "points and grad_output must be on the same CUDA device.");
+  }
+  if (points.device_id() != queries.device_id()) {
+    throw std::runtime_error(
+        "points and queries must be on the same CUDA device.");
+  }
+  if (points.device_id() != epsilon_gradient.device_id()) {
+    throw std::runtime_error(
+        "points and epsilon_gradient must be on the same CUDA device.");
+  }
+  if (points.shape(0) != scaled_normals.shape(0)) {
+    throw std::runtime_error(
+        "Shape of points must equal shape of scaled_normals.");
+  }
+  if (points.shape(0) != payload.shape(0)) {
+    throw std::runtime_error(
+        "Shape[0] of points must equal shape[0] of payload.");
+  }
+  if (payload.shape(1) != grad_output.shape(1)) {
+    throw std::runtime_error(
+        "Shape[1] of payload must equal shape[1] of grad_output.");
+  }
+  if (queries.shape(0) != grad_output.shape(0)) {
+    throw std::runtime_error(
+        "Shape[0] of queries must equal shape[0] of grad_output.");
+  }
+  brute_force_payload_field_grad_wrt_point_normal_impl(
+      grad_output.data(), points.data(), scaled_normals.data(), payload.data(),
+      queries.data(), points.shape(0), queries.shape(0), payload.shape(1),
+      /*gradients=*/nullptr, epsilon_gradient.data(), epsilon,
+      points.device_id(), stream, use_kahan);
+}
+
+auto brute_force_payload_field_grad_wrt_epsilon_mesh(
+    const Payload_t &grad_output, const Vec3_t &vertices,
+    const TriangleIdx_t &triangle_indices, const Payload_t &payload,
+    const Vec3_t &queries, SingleScalar_t &epsilon_gradient,
+    float epsilon = 0.004F, const uint64_t stream = 0,
+    const bool use_kahan = false) -> void {
+  if (vertices.device_id() != triangle_indices.device_id()) {
+    throw std::runtime_error(
+        "vertices and triangle_indices must be on the same CUDA device.");
+  }
+  if (vertices.device_id() != payload.device_id()) {
+    throw std::runtime_error(
+        "vertices and payload must be on the same CUDA device.");
+  }
+  if (vertices.device_id() != grad_output.device_id()) {
+    throw std::runtime_error(
+        "vertices and grad_output must be on the same CUDA device.");
+  }
+  if (vertices.device_id() != queries.device_id()) {
+    throw std::runtime_error(
+        "vertices and queries must be on the same CUDA device.");
+  }
+  if (vertices.device_id() != epsilon_gradient.device_id()) {
+    throw std::runtime_error(
+        "vertices and epsilon_gradient must be on the same CUDA device.");
+  }
+  if (triangle_indices.shape(0) != payload.shape(0)) {
+    throw std::runtime_error(
+        "Shape[0] of triangle_indices must equal shape[0] of payload.");
+  }
+  if (payload.shape(1) != grad_output.shape(1)) {
+    throw std::runtime_error(
+        "Shape[1] of payload must equal shape[1] of grad_output.");
+  }
+  if (queries.shape(0) != grad_output.shape(0)) {
+    throw std::runtime_error(
+        "Shape[0] of queries must equal shape[0] of grad_output.");
+  }
+  brute_force_payload_field_grad_wrt_mesh_impl(
+      grad_output.data(), vertices.data(), triangle_indices.data(),
+      payload.data(), queries.data(), triangle_indices.shape(0),
+      queries.shape(0), vertices.shape(0), payload.shape(1),
+      /*vertice_grads=*/nullptr, epsilon_gradient.data(), epsilon,
+      vertices.device_id(), stream, use_kahan);
+}
+
+auto brute_force_payload_field_grad_wrt_epsilon_triangle_soup(
+    const Payload_t &grad_output, const Triangle_t &triangles,
+    const Payload_t &payload, const Vec3_t &queries,
+    SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
+    const uint64_t stream = 0, const bool use_kahan = false) -> void {
+  if (triangles.device_id() != payload.device_id()) {
+    throw std::runtime_error(
+        "triangles and payload must be on the same CUDA device.");
+  }
+  if (triangles.device_id() != grad_output.device_id()) {
+    throw std::runtime_error(
+        "triangles and grad_output must be on the same CUDA device.");
+  }
+  if (triangles.device_id() != queries.device_id()) {
+    throw std::runtime_error(
+        "triangles and queries must be on the same CUDA device.");
+  }
+  if (triangles.device_id() != epsilon_gradient.device_id()) {
+    throw std::runtime_error(
+        "triangles and epsilon_gradient must be on the same CUDA device.");
+  }
+  if (triangles.shape(0) != payload.shape(0)) {
+    throw std::runtime_error(
+        "Shape[0] of triangles must equal shape[0] of payload.");
+  }
+  if (payload.shape(1) != grad_output.shape(1)) {
+    throw std::runtime_error(
+        "Shape[1] of payload must equal shape[1] of grad_output.");
+  }
+  if (queries.shape(0) != grad_output.shape(0)) {
+    throw std::runtime_error(
+        "Shape[0] of queries must equal shape[0] of grad_output.");
+  }
+  brute_force_payload_field_grad_wrt_triangle_impl(
+      grad_output.data(), triangles.data(), payload.data(), queries.data(),
+      triangles.shape(0), queries.shape(0), payload.shape(1),
+      /*gradients=*/nullptr, epsilon_gradient.data(), epsilon,
       triangles.device_id(), stream, use_kahan);
 }
 
@@ -1675,6 +1811,118 @@ public:
   }
 
   // =======================================================================
+  // Epsilon-only gradients: compute ONLY dL/d(epsilon); skip per-primitive
+  // output accumulation + output scatter. Output shape (1,).
+  // =======================================================================
+
+  // --- PointNormal ---
+  auto point_normal_epsilon_gradient(const Vec3_t &points,
+                                     const Vec3_t &scaled_normals,
+                                     const Payload_t &payload,
+                                     SingleScalar_t &epsilon_gradient,
+                                     float beta = -1.F, float epsilon = 0.004F,
+                                     const uint64_t stream = 0,
+                                     bool use_kahan = false) -> void {
+    if (points.device_id() != scaled_normals.device_id()) {
+      throw std::runtime_error(
+          "points and scaled_normals must be on the same CUDA device.");
+    }
+    if (points.device_id() != payload.device_id()) {
+      throw std::runtime_error(
+          "points and payload must be on the same CUDA device.");
+    }
+    if (points.device_id() != epsilon_gradient.device_id()) {
+      throw std::runtime_error(
+          "points and epsilon_gradient must be on the same CUDA device.");
+    }
+    if (points.shape(0) != scaled_normals.shape(0)) {
+      throw std::runtime_error(
+          "Shape of points must equal shape of scaled_normals.");
+    }
+    if (points.shape(0) != payload.shape(0)) {
+      throw std::runtime_error(
+          "Shape[0] of points must equal shape[0] of payload.");
+    }
+    if (payload.shape(1) != m_d_user) {
+      throw std::runtime_error(
+          std::format("Shape[1] of payload ({}) does not match engine D ({}).",
+                      payload.shape(1), m_d_user));
+    }
+    ensure_pn_backend();
+    m_pn_impl->point_normal_gradients(
+        points.data(), scaled_normals.data(), payload.data(), points.shape(0),
+        /*gradients=*/nullptr, epsilon_gradient.data(), beta, epsilon, stream,
+        use_kahan);
+  }
+
+  // --- Triangle soup ---
+  auto triangle_epsilon_gradient(const Triangle_t &triangles,
+                                 const Payload_t &payload,
+                                 SingleScalar_t &epsilon_gradient,
+                                 float beta = -1.F, float epsilon = 0.004F,
+                                 const uint64_t stream = 0,
+                                 bool use_kahan = false) -> void {
+    if (triangles.device_id() != payload.device_id()) {
+      throw std::runtime_error(
+          "triangles and payload must be on the same CUDA device.");
+    }
+    if (triangles.device_id() != epsilon_gradient.device_id()) {
+      throw std::runtime_error(
+          "triangles and epsilon_gradient must be on the same CUDA device.");
+    }
+    if (triangles.shape(0) != payload.shape(0)) {
+      throw std::runtime_error(
+          "Shape[0] of triangles must equal shape[0] of payload.");
+    }
+    if (payload.shape(1) != m_d_user) {
+      throw std::runtime_error(
+          std::format("Shape[1] of payload ({}) does not match engine D ({}).",
+                      payload.shape(1), m_d_user));
+    }
+    ensure_tri_backend();
+    m_tri_impl->triangle_gradients(triangles.data(), payload.data(),
+                                   triangles.shape(0), /*gradients=*/nullptr,
+                                   epsilon_gradient.data(), beta, epsilon,
+                                   stream, use_kahan);
+  }
+
+  // --- Mesh ---
+  auto mesh_epsilon_gradient(const Vec3_t &vertices,
+                             const TriangleIdx_t &triangle_indices,
+                             const Payload_t &payload,
+                             SingleScalar_t &epsilon_gradient,
+                             float beta = -1.F, float epsilon = 0.004F,
+                             const uint64_t stream = 0, bool use_kahan = false)
+      -> void {
+    if (vertices.device_id() != triangle_indices.device_id()) {
+      throw std::runtime_error(
+          "vertices and triangle_indices must be on the same CUDA device.");
+    }
+    if (vertices.device_id() != payload.device_id()) {
+      throw std::runtime_error(
+          "vertices and payload must be on the same CUDA device.");
+    }
+    if (vertices.device_id() != epsilon_gradient.device_id()) {
+      throw std::runtime_error(
+          "vertices and epsilon_gradient must be on the same CUDA device.");
+    }
+    if (triangle_indices.shape(0) != payload.shape(0)) {
+      throw std::runtime_error(
+          "Shape[0] of triangle_indices must equal shape[0] of payload.");
+    }
+    if (payload.shape(1) != m_d_user) {
+      throw std::runtime_error(
+          std::format("Shape[1] of payload ({}) does not match engine D ({}).",
+                      payload.shape(1), m_d_user));
+    }
+    ensure_tri_backend();
+    m_tri_impl->mesh_gradients(
+        vertices.data(), triangle_indices.data(), payload.data(),
+        vertices.shape(0), triangle_indices.shape(0), /*vertex_gradients=*/nullptr,
+        epsilon_gradient.data(), beta, epsilon, stream, use_kahan);
+  }
+
+  // =======================================================================
   // Gradient w.r.t. the payload: out[i, :] = sum_j w_i(q_j) * grad_output[j, :]
   // The payload itself is not needed (the field is linear in it).
   // =======================================================================
@@ -2295,21 +2543,134 @@ NB_MODULE(winder_module, m) {
   // ===========================================================================
 
   // --- Point-normal ---------------------------------------------------------
-  m.def("brute_force_winding_number_grad_epsilon_point_normal",
-        &brute_force_winding_number_grad_epsilon_point_normal, "grad_output"_a,
-        "points"_a, "scaled_normals"_a, "queries"_a, "epsilon_gradient"_a,
-        "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
-        R"doc(Compute ONLY dL/d(epsilon); brute force O(N*M), no per-primitive outputs.)doc");
-  m.def("brute_force_winding_number_grad_epsilon_mesh",
-        &brute_force_winding_number_grad_epsilon_mesh, "grad_output"_a,
-        "vertices"_a, "triangle_indices"_a, "queries"_a, "epsilon_gradient"_a,
-        "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
-        R"doc(Compute ONLY dL/d(epsilon); brute force O(N*M), no per-primitive outputs.)doc");
-  m.def("brute_force_winding_number_grad_epsilon_triangle_soup",
-        &brute_force_winding_number_grad_epsilon_triangle_soup, "grad_output"_a,
-        "triangles"_a, "queries"_a, "epsilon_gradient"_a,
-        "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
-        R"doc(Compute ONLY dL/d(epsilon); brute force O(N*M), no per-primitive outputs.)doc");
+  m.def(
+      "brute_force_winding_number_grad_wrt_epsilon_point_normal",
+      &brute_force_winding_number_grad_wrt_epsilon_point_normal, "grad_output"_a,
+      "points"_a, "scaled_normals"_a, "queries"_a, "epsilon_gradient"_a,
+      "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+      (std::string(R"doc(
+                Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
+                respect to the regularization scale `epsilon`, for an oriented
+                point cloud; no per-primitive outputs are accumulated or
+                scattered.
+
+                NOTE: Brute Force implementation: exact, but in `O(N*M)`!
+
+                Numerically identical to
+                `brute_force_winding_number_grad_wrt_geometry_point_normal`
+                restricted to `epsilon_gradient`. Since `epsilon` is a single
+                scalar shared by the entire field, contributions from all `N`
+                primitives and `M` queries are accumulated into this one `(1,)`
+                output.
+
+                Parameters
+                ----------
+                `grad_output` : Array
+                    (M,) float32 CUDA array, `grad_output[j]` = dL/dW at query
+                    `j`, aligned with `queries`.
+                `points` : Array
+                    (N, 3) float32 CUDA array of point positions.
+                `scaled_normals` : Array
+                    (N, 3) float32 CUDA array of area-scaled normals. The
+                    scaled normal direction is the orientation; the scale is
+                    the associated Voronoi area.
+                `queries` : Array
+                    (M, 3) float32 CUDA array of query points.
+                `epsilon_gradient` : Array
+                    (1,) float32 CUDA array pre-allocated by the caller. Will
+                    be filled with dL/depsilon.
+            )doc") +
+         EPSILON_DOC + R"doc(
+                `stream` : int, optional
+                    The raw 64-bit identifier (handle) of a CUDA stream.
+                    Default is 0 (the default/null stream).
+            )doc" +
+         USE_KAHAN_DOC)
+            .c_str());
+  m.def(
+      "brute_force_winding_number_grad_wrt_epsilon_mesh",
+      &brute_force_winding_number_grad_wrt_epsilon_mesh, "grad_output"_a,
+      "vertices"_a, "triangle_indices"_a, "queries"_a, "epsilon_gradient"_a,
+      "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+      (std::string(R"doc(
+                Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
+                respect to the regularization scale `epsilon`, for a
+                shared-vertex triangle mesh; no per-primitive outputs are
+                accumulated, scattered, or summed into shared vertices.
+
+                NOTE: Brute Force implementation: exact, but in `O(N*M)`!
+
+                Numerically identical to `brute_force_winding_number_grad_wrt_geometry_mesh`
+                restricted to `epsilon_gradient`. Since `epsilon` is a single
+                scalar shared by the entire field, contributions from all `N`
+                triangles and `M` queries are accumulated into this one `(1,)`
+                output.
+
+                Parameters
+                ----------
+                `grad_output` : Array
+                    (M,) float32 CUDA array, `grad_output[j]` = dL/dW at query
+                    `j`, aligned with `queries`.
+                `vertices` : Array
+                    (K, 3) float32 CUDA array holding the shared vertices.
+                `triangle_indices` : Array
+                    (N, 3) uint32 CUDA array, each row indexes the 3 vertices
+                    of a triangle. Order vertices counter-clockwise when seen
+                    from the front.
+                `queries` : Array
+                    (M, 3) float32 CUDA array of query points.
+                `epsilon_gradient` : Array
+                    (1,) float32 CUDA array pre-allocated by the caller. Will
+                    be filled with dL/depsilon.
+            )doc") +
+         EPSILON_DOC + R"doc(
+                `stream` : int, optional
+                    The raw 64-bit identifier (handle) of a CUDA stream.
+                    Default is 0 (the default/null stream).
+            )doc" +
+         USE_KAHAN_DOC)
+            .c_str());
+  m.def(
+      "brute_force_winding_number_grad_wrt_epsilon_triangle_soup",
+      &brute_force_winding_number_grad_wrt_epsilon_triangle_soup, "grad_output"_a,
+      "triangles"_a, "queries"_a, "epsilon_gradient"_a,
+      "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+      (std::string(R"doc(
+                Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
+                respect to the regularization scale `epsilon`, for an explicit
+                triangle soup; no per-primitive outputs are accumulated or
+                scattered.
+
+                NOTE: Brute Force implementation: exact, but in `O(N*M)`!
+
+                Numerically identical to
+                `brute_force_winding_number_grad_wrt_geometry_triangle_soup`
+                restricted to `epsilon_gradient`. Since `epsilon` is a single
+                scalar shared by the entire field, contributions from all `N`
+                triangles and `M` queries are accumulated into this one `(1,)`
+                output.
+
+                Parameters
+                ----------
+                `grad_output` : Array
+                    (M,) float32 CUDA array, `grad_output[j]` = dL/dW at query
+                    `j`, aligned with `queries`.
+                `triangles` : Array
+                    (N, 3, 3) float32 CUDA array holding N triangles. Order
+                    vertices counter-clockwise when seen from the front.
+                `queries` : Array
+                    (M, 3) float32 CUDA array of query points.
+                `epsilon_gradient` : Array
+                    (1,) float32 CUDA array pre-allocated by the caller. Will
+                    be filled with dL/depsilon.
+            )doc") +
+         EPSILON_DOC + R"doc(
+                `stream` : int, optional
+                    The raw 64-bit identifier (handle) of a CUDA stream.
+                    Default is 0 (the default/null stream).
+            )doc" +
+         USE_KAHAN_DOC)
+            .c_str());
 
   m.def(
       "brute_force_winding_number_grad_wrt_geometry_point_normal",
@@ -2349,14 +2710,14 @@ NB_MODULE(winder_module, m) {
 
                 NOTE: Brute Force implementation: exact, but in `O(N*M)`!
 
-                This method propagates the gradient of a scalar loss function with 
+                This method propagates the gradient of a scalar loss function with
                 respect to the computed winding numbers back to the geometry.
 
 
                 Parameters
                 ----------
                 `grad_output` : Array
-                    (M,) float32 CUDA array representing the gradient of the loss 
+                    (M,) float32 CUDA array representing the gradient of the loss
                     with respect to the winding numbers at the query locations
                     (dL/dw). Aligned index-for-index with `queries`.
                 `points`  : Array
@@ -2425,13 +2786,13 @@ NB_MODULE(winder_module, m) {
 
                 NOTE: Brute Force implementation: exact, but in `O(N*M)`!
 
-                This method propagates the gradient of a scalar loss function with 
+                This method propagates the gradient of a scalar loss function with
                 respect to the computed winding numbers back to the geometry.
 
                 Parameters
                 ----------
                 `grad_output` : Array
-                    (M,) float32 CUDA array representing the gradient of the loss 
+                    (M,) float32 CUDA array representing the gradient of the loss
                     with respect to the winding numbers at the query locations
                     (dL/dw). Aligned index-for-index with `queries`.
                 `vertices`  : Array
@@ -2495,13 +2856,13 @@ NB_MODULE(winder_module, m) {
 
                 NOTE: Brute Force implementation: exact, but in `O(N*M)`!
 
-                This method propagates the gradient of a scalar loss function with 
+                This method propagates the gradient of a scalar loss function with
                 respect to the computed winding numbers back to the geometry.
 
                 Parameters
                 ----------
                 `grad_output` : Array
-                    (M,) float32 CUDA array representing the gradient of the loss 
+                    (M,) float32 CUDA array representing the gradient of the loss
                     with respect to the winding numbers at the query locations
                     (dL/dw). Aligned index-for-index with `queries`.
                 `triangles`  : Array
@@ -2954,6 +3315,225 @@ NB_MODULE(winder_module, m) {
             .c_str());
 
   // Payload field Gradient wrt geometry
+  // --- Payload field: epsilon-only (dL/dε), no per-primitive outputs --------
+  m.def(
+      "brute_force_payload_field_grad_wrt_epsilon_point_normal",
+      &brute_force_payload_field_grad_wrt_epsilon_point_normal, "grad_output"_a,
+      "points"_a, "scaled_normals"_a, "payload"_a, "queries"_a,
+      "epsilon_gradient"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
+      "use_kahan"_a = false,
+      nb::sig(
+          "def brute_force_payload_field_grad_wrt_epsilon_point_normal("
+          "grad_output: "
+          "winder.types.Array[winder.types.Shape[winder.types.M, "
+          "winder.types.D], winder.types.float32, winder.types.cuda], "
+          "points: "
+          "winder.types.Array[winder.types.Shape[winder.types.N, "
+          "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
+          "scaled_normals: "
+          "winder.types.Array[winder.types.Shape[winder.types.N, "
+          "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
+          "payload: "
+          "winder.types.Array[winder.types.Shape[winder.types.N, "
+          "winder.types.D], winder.types.float32, winder.types.cuda], "
+          "queries: "
+          "winder.types.Array[winder.types.Shape[winder.types.M, "
+          "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
+          "epsilon_gradient: "
+          "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
+          "winder.types.float32, winder.types.cuda], "
+          "epsilon: float = 0.004, "
+          "stream: int = 0, use_kahan: bool = False) -> None"),
+      (std::string(R"doc(
+                Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
+                respect to the regularization scale `epsilon`, for an oriented
+                point cloud; no per-primitive outputs are accumulated or
+                scattered.
+
+                NOTE: Brute Force implementation: exact, but in `O(N*M*D)`!
+
+                The payload field interpolates a per-primitive D-vector payload
+                `v_i` with the per-primitive winding contribution `w_i(q_j)`;
+                `grad_output` row `j` is the incoming D-vector adjoint at query
+                `j` (dL/dW). `epsilon` is a single scalar shared by the entire
+                field, so contributions from all `N` primitives and `M` queries
+                are accumulated into this one `(1,)` output. Numerically
+                identical to `brute_force_payload_field_grad_wrt_geometry_point_normal`
+                restricted to `epsilon_gradient`.
+
+                Parameters
+                ----------
+                `grad_output` : Array
+                    (M, D) float32 CUDA array, row `j` = D-vector adjoint for
+                    query `j`, aligned with `queries`.
+                `points` : Array
+                    (N, 3) float32 CUDA array of point positions.
+                `scaled_normals` : Array
+                    (N, 3) float32 CUDA array of area-scaled normals. The
+                    scaled normal direction is the orientation; the scale is
+                    the associated Voronoi area.
+                `payload` : Array
+                    (N, D) float32 CUDA array of per-primitive payloads.
+                    Row `i` is the D-vector blended by primitive `i`.
+                `queries` : Array
+                    (M, 3) float32 CUDA array of query points.
+                `epsilon_gradient` : Array
+                    (1,) float32 CUDA array pre-allocated by the caller. Will
+                    be filled with dL/depsilon.
+            )doc") +
+          EPSILON_DOC + R"doc(
+                `stream` : int, optional
+                    The raw 64-bit identifier (handle) of a CUDA stream.
+                    Allows enqueuing operations asynchronously within deep learning frameworks.
+                    For example, in PyTorch pass: `torch.cuda.current_stream().cuda_stream`.
+                    Default is 0 (the default/null stream).
+            )doc" +
+          USE_KAHAN_DOC)
+            .c_str());
+
+  m.def(
+      "brute_force_payload_field_grad_wrt_epsilon_mesh",
+      &brute_force_payload_field_grad_wrt_epsilon_mesh, "grad_output"_a,
+      "vertices"_a, "triangle_indices"_a, "payload"_a, "queries"_a,
+      "epsilon_gradient"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
+      "use_kahan"_a = false,
+      nb::sig(
+          "def brute_force_payload_field_grad_wrt_epsilon_mesh(grad_output: "
+          "winder.types.Array[winder.types.Shape[winder.types.M, "
+          "winder.types.D], winder.types.float32, winder.types.cuda], "
+          "vertices: "
+          "winder.types.Array[winder.types.Shape[winder.types.K, "
+          "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
+          "triangle_indices: "
+          "winder.types.Array[winder.types.Shape[winder.types.N, "
+          "typing.Literal[3]], winder.types.uint32, winder.types.cuda], "
+          "payload: "
+          "winder.types.Array[winder.types.Shape[winder.types.N, "
+          "winder.types.D], winder.types.float32, winder.types.cuda], "
+          "queries: "
+          "winder.types.Array[winder.types.Shape[winder.types.M, "
+          "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
+          "epsilon_gradient: "
+          "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
+          "winder.types.float32, winder.types.cuda], "
+          "epsilon: float = 0.004, "
+          "stream: int = 0, use_kahan: bool = False) -> None"),
+      (std::string(R"doc(
+                Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
+                respect to the regularization scale `epsilon`, for a
+                shared-vertex triangle mesh; no per-primitive outputs are
+                accumulated, scattered, or summed into shared vertices.
+
+                NOTE: Brute Force implementation: exact, but in `O(N*M*D)`!
+
+                Payload is per-triangle. `grad_output` row `j` is the incoming
+                D-vector adjoint at query `j`; `payload` row `i` is the
+                D-vector payload blended by triangle `i`. Since `epsilon` is a
+                single scalar shared by the entire field, all per-triangle and
+                per-query contributions are accumulated into this one `(1,)`
+                output. Numerically identical to
+                `brute_force_payload_field_grad_wrt_geometry_mesh` restricted
+                to `epsilon_gradient`. Per-primitive payload gradients are
+                computed separately by `brute_force_payload_field_grad_wrt_payload_mesh`.
+
+                Parameters
+                ----------
+                `grad_output` : Array
+                    (M, D) float32 CUDA array, row `j` = D-vector adjoint for
+                    query `j`, aligned with `queries`.
+                `vertices` : Array
+                    (K, 3) float32 CUDA array holding the shared vertices.
+                `triangle_indices` : Array
+                    (N, 3) uint32 CUDA array, each row indexes the 3 vertices
+                    of a triangle. Order vertices counter-clockwise when seen
+                    from the front.
+                `payload` : Array
+                    (N, D) float32 CUDA array of per-triangle payloads.
+                `queries` : Array
+                    (M, 3) float32 CUDA array of query points.
+                `epsilon_gradient` : Array
+                    (1,) float32 CUDA array pre-allocated by the caller. Will
+                    be filled with dL/depsilon.
+            )doc") +
+          EPSILON_DOC + R"doc(
+                `stream` : int, optional
+                    The raw 64-bit identifier (handle) of a CUDA stream.
+                    Allows enqueuing operations asynchronously within deep learning frameworks.
+                    For example, in PyTorch pass: `torch.cuda.current_stream().cuda_stream`.
+                    Default is 0 (the default/null stream).
+            )doc" +
+          USE_KAHAN_DOC)
+            .c_str());
+
+  m.def(
+      "brute_force_payload_field_grad_wrt_epsilon_triangle_soup",
+      &brute_force_payload_field_grad_wrt_epsilon_triangle_soup,
+      "grad_output"_a, "triangles"_a, "payload"_a, "queries"_a,
+      "epsilon_gradient"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
+      "use_kahan"_a = false,
+      nb::sig(
+          "def brute_force_payload_field_grad_wrt_epsilon_triangle_soup("
+          "grad_output: "
+          "winder.types.Array[winder.types.Shape[winder.types.M, "
+          "winder.types.D], winder.types.float32, winder.types.cuda], "
+          "triangles: "
+          "winder.types.Array[winder.types.Shape[winder.types.N, "
+          "typing.Literal[3], typing.Literal[3]], winder.types.float32, "
+          "winder.types.cuda], "
+          "payload: "
+          "winder.types.Array[winder.types.Shape[winder.types.N, "
+          "winder.types.D], winder.types.float32, winder.types.cuda], "
+          "queries: "
+          "winder.types.Array[winder.types.Shape[winder.types.M, "
+          "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
+          "epsilon_gradient: "
+          "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
+          "winder.types.float32, winder.types.cuda], "
+          "epsilon: float = 0.004, "
+          "stream: int = 0, use_kahan: bool = False) -> None"),
+      (std::string(R"doc(
+                Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
+                respect to the regularization scale `epsilon`, for an explicit
+                triangle soup; no per-primitive outputs are accumulated or
+                scattered.
+
+                NOTE: Brute Force implementation: exact, but in `O(N*M*D)`!
+
+                `grad_output` row `j` is the incoming D-vector adjoint at
+                query `j`; `payload` row `i` is the D-vector payload blended
+                by triangle `i`. Since `epsilon` is a single scalar shared by
+                the entire field, contributions from all `N` triangles and `M`
+                queries are accumulated into this one `(1,)` output.
+                Numerically identical to
+                `brute_force_payload_field_grad_wrt_geometry_triangle_soup`
+                restricted to `epsilon_gradient`.
+
+                Parameters
+                ----------
+                `grad_output` : Array
+                    (M, D) float32 CUDA array, row `j` = D-vector adjoint for
+                    query `j`, aligned with `queries`.
+                `triangles` : Array
+                    (N, 3, 3) float32 CUDA array holding N triangles. Order
+                    vertices counter-clockwise when seen from the front.
+                `payload` : Array
+                    (N, D) float32 CUDA array of per-triangle payloads.
+                `queries` : Array
+                    (M, 3) float32 CUDA array of query points.
+                `epsilon_gradient` : Array
+                    (1,) float32 CUDA array pre-allocated by the caller. Will
+                    be filled with dL/depsilon.
+            )doc") +
+          EPSILON_DOC + R"doc(
+                `stream` : int, optional
+                    The raw 64-bit identifier (handle) of a CUDA stream.
+                    Allows enqueuing operations asynchronously within deep learning frameworks.
+                    For example, in PyTorch pass: `torch.cuda.current_stream().cuda_stream`.
+                    Default is 0 (the default/null stream).
+            )doc" +
+          USE_KAHAN_DOC)
+            .c_str());
+
   m.def("brute_force_payload_field_grad_wrt_geometry_point_normal",
         nb::overload_cast<const Payload_t &, const Vec3_t &, const Vec3_t &,
                           const Payload_t &, const Vec3_t &, GradResult_t &,
@@ -3661,7 +4241,7 @@ NB_MODULE(winder_module, m) {
                     The gradient is computed for a loss computed for the winding numbers
                     at those query locations.
                 `grad_output` : Array
-                    (M,) float32 CUDA array representing the gradient of the loss 
+                    (M,) float32 CUDA array representing the gradient of the loss
                     with respect to the winding numbers at the queries.
                 `stream`  : int, optional
                     The raw 64-bit identifier (handle) of a CUDA stream. 
@@ -3670,34 +4250,129 @@ NB_MODULE(winder_module, m) {
                     Default is 0 (the default/null stream).
                     )doc")
 
-      // --- mesh_gradients ----------------------------------------------------
+      // --- epsilon-only gradients (dL/dε only, no per-primitive outputs) -----
       .def("mesh_epsilon_gradient",
            &WindingFieldAdjoint::mesh_epsilon_gradient,
            "vertices"_a, "triangle_indices"_a, "epsilon_gradient"_a,
            "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
            nb::sig("def mesh_epsilon_gradient(self, vertices: winder.types.Array[winder.types.Shape[winder.types.K, typing.Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.uint32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0) -> None"),
-           R"doc(
-                Compute ONLY dL/d(epsilon) for an explicit triangle mesh, skipping
-                all per-primitive output accumulation + output scatter.
+           (std::string(R"doc(
+                Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
+                respect to the regularization scale `epsilon`, for a
+                shared-vertex triangle mesh, using the BVH-accelerated
+                Barnes-Hut traversal.
 
-                `epsilon` scales the scalar regularization term; output shape (1,).
-                `beta`, `epsilon`, `stream` mirror `mesh_gradients`.)doc")
+                Skips per-primitive output accumulation + output scatter; the
+                full per-primitive outputs of `mesh_gradients` are NOT computed
+                (in particular, per-triangle contributions are not scattered
+                into shared vertices). Same `grad_output`, `beta`, `epsilon`,
+                `stream`, and epsilon-gradient semantics as `mesh_gradients`;
+                numerically identical to its `epsilon_gradient`, output shape
+                `(1,)`. Since `epsilon` is a single scalar shared by the entire
+                field, contributions from all `N` triangles and `M` queries are
+                accumulated into this one entry.
+
+                Parameters
+                ----------
+                `vertices` : Array
+                    (K, 3) float32 CUDA array holding the shared vertices.
+                `triangle_indices` : Array
+                    (N, 3) uint32 CUDA array, each row indexes 3 vertices of a
+                    triangle. Order vertices counter-clockwise when seen from
+                    the front.
+                `epsilon_gradient` : Array
+                    (1,) float32 CUDA array pre-allocated by the caller. Will
+                    be filled with dL/depsilon.
+                `beta` : float
+                    Barnes-Hut opening criterion. Same semantics as in
+                    `mesh_gradients`. Use any negative number to fall back to
+                    the default.
+            )doc") +
+            EPSILON_DOC + R"doc(
+                `stream` : int, optional
+                    Raw 64-bit CUDA stream handle for the compute kernel.
+                    Default is 0 (default/null stream).
+            )doc")
+               .c_str())
       .def("triangle_epsilon_gradient",
            &WindingFieldAdjoint::triangle_epsilon_gradient,
            "triangles"_a, "epsilon_gradient"_a, "beta"_a = -1.F,
            "epsilon"_a = 0.004F, "stream"_a = 0,
            nb::sig("def triangle_epsilon_gradient(self, triangles: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3], typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0) -> None"),
-           R"doc(
-                Compute ONLY dL/d(epsilon) for a triangle soup, skipping all
-                per-primitive output accumulation + output scatter.)doc")
+           (std::string(R"doc(
+                Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
+                respect to the regularization scale `epsilon`, for an explicit
+                triangle soup, using the BVH-accelerated Barnes-Hut traversal.
+
+                Skips per-primitive output accumulation + output scatter; the
+                full per-primitive outputs of `triangle_gradients` are NOT
+                computed. Same `grad_output`, `beta`, `epsilon`, `stream`, and
+                epsilon-gradient semantics as `triangle_gradients`; numerically
+                identical to its `epsilon_gradient`, output shape `(1,)`. Since
+                `epsilon` is a single scalar shared by the entire field,
+                contributions from all `N` triangles and `M` queries are
+                accumulated into this one entry.
+
+                Parameters
+                ----------
+                `triangles` : Array
+                    (N, 3, 3) float32 CUDA array holding N triangles. Order
+                    vertices counter-clockwise when seen from the front.
+                `epsilon_gradient` : Array
+                    (1,) float32 CUDA array pre-allocated by the caller. Will
+                    be filled with dL/depsilon.
+                `beta` : float
+                    Barnes-Hut opening criterion. Same semantics as in
+                    `triangle_gradients`. Use any negative number to fall back
+                    to the default.
+            )doc") +
+            EPSILON_DOC + R"doc(
+                `stream` : int, optional
+                    Raw 64-bit CUDA stream handle for the compute kernel.
+                    Default is 0 (default/null stream).
+            )doc")
+               .c_str())
       .def("point_normal_epsilon_gradient",
            &WindingFieldAdjoint::point_normal_epsilon_gradient,
            "points"_a, "scaled_normals"_a, "epsilon_gradient"_a,
            "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
            nb::sig("def point_normal_epsilon_gradient(self, points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0) -> None"),
-           R"doc(
-                Compute ONLY dL/d(epsilon) for oriented point-normal geometry,
-                skipping all per-primitive output accumulation + output scatter.)doc")
+           (std::string(R"doc(
+                Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
+                respect to the regularization scale `epsilon`, for an oriented
+                point cloud, using the BVH-accelerated Barnes-Hut traversal.
+
+                Skips per-primitive output accumulation + output scatter; the
+                full per-primitive outputs of `point_normal_gradients` are NOT
+                computed. Same `grad_output`, `beta`, `epsilon`, `stream`, and
+                epsilon-gradient semantics as `point_normal_gradients`;
+                numerically identical to its `epsilon_gradient`, output shape
+                `(1,)`. Since `epsilon` is a single scalar shared by the entire
+                field, contributions from all `N` primitives and `M` queries
+                are accumulated into this one entry.
+
+                Parameters
+                ----------
+                `points` : Array
+                    (N, 3) float32 CUDA array of point positions.
+                `scaled_normals` : Array
+                    (N, 3) float32 CUDA array of area-scaled normals. The
+                    scaled normal direction is the orientation; the scale is
+                    the associated Voronoi area.
+                `epsilon_gradient` : Array
+                    (1,) float32 CUDA array pre-allocated by the caller. Will
+                    be filled with dL/depsilon.
+                `beta` : float
+                    Barnes-Hut opening criterion. Same semantics as in
+                    `point_normal_gradients`. Use any negative number to fall
+                    back to the default.
+            )doc") +
+            EPSILON_DOC + R"doc(
+                `stream` : int, optional
+                    Raw 64-bit CUDA stream handle for the compute kernel.
+                    Default is 0 (default/null stream).
+            )doc")
+               .c_str())
       .def("mesh_gradients",
            nb::overload_cast<const Vec3_t &, const TriangleIdx_t &,
                              VertexGradResult_t &, SingleScalar_t &, float,
@@ -3725,7 +4400,7 @@ NB_MODULE(winder_module, m) {
                 Compute the partial derivatives w.r.t. the given triangle mesh vertex
                 positions (shared vertices, indexed triangles).
 
-                This method propagates the gradient of a scalar loss function with 
+                This method propagates the gradient of a scalar loss function with
                 respect to the computed winding numbers back to the geometry.
 
                 Parameters
@@ -3782,7 +4457,7 @@ NB_MODULE(winder_module, m) {
                 Compute the partial derivatives w.r.t. the vertices of an explicit
                 triangle soup.
 
-                This method propagates the gradient of a scalar loss function with 
+                This method propagates the gradient of a scalar loss function with
                 respect to the computed winding numbers back to the geometry.
 
                 Parameters
@@ -3839,7 +4514,7 @@ NB_MODULE(winder_module, m) {
                 Compute the partial derivatives w.r.t. the given point positions
                 and scaled normals.
 
-                This method propagates the gradient of a scalar loss function with 
+                This method propagates the gradient of a scalar loss function with
                 respect to the computed winding numbers back to the geometry.
 
 
@@ -4323,6 +4998,200 @@ NB_MODULE(winder_module, m) {
             )doc" +
             USE_KAHAN_DOC)
                .c_str())
+
+      // --- epsilon-only gradients (dL/dε only, no per-primitive outputs) -----
+      .def(
+          "point_normal_epsilon_gradient",
+          &PayloadFieldAdjoint::point_normal_epsilon_gradient, "points"_a,
+          "scaled_normals"_a, "payload"_a, "epsilon_gradient"_a,
+          "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
+          "use_kahan"_a = false,
+          nb::sig(
+              "def point_normal_epsilon_gradient(self, points: "
+              "winder.types.Array[winder.types.Shape[winder.types.N, "
+              "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
+              "scaled_normals: "
+              "winder.types.Array[winder.types.Shape[winder.types.N, "
+              "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
+              "payload: "
+              "winder.types.Array[winder.types.Shape[winder.types.N, "
+              "winder.types.D], winder.types.float32, winder.types.cuda], "
+              "epsilon_gradient: "
+              "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
+              "winder.types.float32, winder.types.cuda], "
+              "beta: float = -1, epsilon: float = 0.004, "
+              "stream: int = 0, use_kahan: bool = False) -> None"),
+          (std::string(R"doc(
+                Computes ONLY `dL/d(epsilon)`, the gradient of the payload
+                field loss with respect to the regularization scale `epsilon`,
+                for an oriented point cloud, using the BVH-accelerated
+                Barnes-Hut traversal.
+
+                Skips per-primitive output accumulation + output scatter; the
+                full per-primitive outputs of `point_normal_gradients` are NOT
+                computed. Same `grad_output`, per-primitive `payload`, `beta`,
+                `epsilon`, `stream`, `use_kahan`, and epsilon-gradient
+                semantics as `point_normal_gradients`; numerically identical to
+                its `epsilon_gradient`, output shape `(1,)`.
+
+                Since `epsilon` is a single scalar shared by the entire field,
+                contributions from all `N` primitives and `M` queries are
+                accumulated into this one entry; per-primitive `dL/dn_i`,
+                `dL/dp_i`, and payload gradients are not produced.
+
+                Parameters
+                ----------
+                `points` : Array
+                    (N, 3) float32 CUDA array of point positions.
+                `scaled_normals` : Array
+                    (N, 3) float32 CUDA array of area-scaled normals.
+                    The scaled normal direction is the orientation; the scale
+                    is the associated Voronoi area.
+                `payload` : Array
+                    (N, D) float32 CUDA array of per-primitive payloads.
+                    Row `i` is the D-vector blended by primitive `i`'s winding
+                    contribution. Required because `epsilon` only scales the
+                    per-primitive contributions; the field is linear in the
+                    payload, not in `epsilon`.
+                `epsilon_gradient` : Array
+                    (1,) float32 CUDA array pre-allocated by the caller. Will
+                    be filled with dL/depsilon.
+                `beta` : float
+                    Barnes-Hut opening criterion. Same semantics as in the
+                    scalar `WindingFieldAdjoint`. Use any negative number to
+                    fall back to the default (2.3 for point clouds).
+            )doc") +
+              EPSILON_DOC + R"doc(
+                `stream` : int, optional
+                    Raw 64-bit CUDA stream handle for the compute kernel.
+                    Default is 0 (default/null stream).
+            )doc" +
+              USE_KAHAN_DOC)
+                .c_str())
+      .def(
+          "triangle_epsilon_gradient",
+          &PayloadFieldAdjoint::triangle_epsilon_gradient, "triangles"_a,
+          "payload"_a, "epsilon_gradient"_a, "beta"_a = -1.F,
+          "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+          nb::sig(
+              "def triangle_epsilon_gradient(self, triangles: "
+              "winder.types.Array[winder.types.Shape[winder.types.N, "
+              "typing.Literal[3], typing.Literal[3]], winder.types.float32, "
+              "winder.types.cuda], payload: "
+              "winder.types.Array[winder.types.Shape[winder.types.N, "
+              "winder.types.D], winder.types.float32, winder.types.cuda], "
+              "epsilon_gradient: "
+              "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
+              "winder.types.float32, winder.types.cuda], "
+              "beta: float = -1, epsilon: float = 0.004, "
+              "stream: int = 0, use_kahan: bool = False) -> None"),
+          (std::string(R"doc(
+                Computes ONLY `dL/d(epsilon)`, the gradient of the payload
+                field loss with respect to the regularization scale `epsilon`,
+                for an explicit triangle soup, using the BVH-accelerated
+                Barnes-Hut traversal.
+
+                Skips per-primitive output accumulation + output scatter; the
+                full per-primitive outputs of `triangle_gradients` are NOT
+                computed. Same `grad_output`, per-primitive `payload`, `beta`,
+                `epsilon`, `stream`, `use_kahan`, and epsilon-gradient
+                semantics as `triangle_gradients`; numerically identical to
+                its `epsilon_gradient`, output shape `(1,)`.
+
+                Since `epsilon` is a single scalar shared by the entire field,
+                contributions from all `N` triangles and `M` queries are
+                accumulated into this one entry; per-primitive `dL/dv`, and
+                payload gradients are not produced.
+
+                Parameters
+                ----------
+                `triangles` : Array
+                    (N, 3, 3) float32 CUDA array holding N triangles.
+                    Order the vertices counter-clockwise when seen from the
+                    front.
+                `payload` : Array
+                    (N, D) float32 CUDA array of per-triangle payloads.
+                    Row `i` is the D-vector blended by triangle `i`'s winding
+                    contribution.
+                `epsilon_gradient` : Array
+                    (1,) float32 CUDA array pre-allocated by the caller. Will
+                    be filled with dL/depsilon.
+                `beta` : float
+                    Barnes-Hut opening criterion. Same semantics as in the
+                    scalar `WindingFieldAdjoint`. Use any negative number to
+                    fall back to the default (2.3 for triangle soups).
+            )doc") +
+              EPSILON_DOC + R"doc(
+                `stream` : int, optional
+                    Raw 64-bit CUDA stream handle for the compute kernel.
+                    Default is 0 (default/null stream).
+            )doc" +
+              USE_KAHAN_DOC)
+                .c_str())
+      .def(
+          "mesh_epsilon_gradient", &PayloadFieldAdjoint::mesh_epsilon_gradient,
+          "vertices"_a, "triangle_indices"_a, "payload"_a, "epsilon_gradient"_a,
+          "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
+          "use_kahan"_a = false,
+          nb::sig(
+              "def mesh_epsilon_gradient(self, vertices: "
+              "winder.types.Array[winder.types.Shape[winder.types.K, "
+              "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
+              "triangle_indices: "
+              "winder.types.Array[winder.types.Shape[winder.types.N, "
+              "typing.Literal[3]], winder.types.uint32, winder.types.cuda], "
+              "payload: "
+              "winder.types.Array[winder.types.Shape[winder.types.N, "
+              "winder.types.D], winder.types.float32, winder.types.cuda], "
+              "epsilon_gradient: "
+              "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
+              "winder.types.float32, winder.types.cuda], "
+              "beta: float = -1, epsilon: float = 0.004, "
+              "stream: int = 0, use_kahan: bool = False) -> None"),
+          (std::string(R"doc(
+                Computes ONLY `dL/d(epsilon)`, the gradient of the payload
+                field loss with respect to the regularization scale `epsilon`,
+                for a shared-vertex triangle mesh, using the BVH-accelerated
+                Barnes-Hut traversal.
+
+                Skips per-primitive output accumulation + output scatter; the
+                full per-primitive outputs of `mesh_gradients` are NOT computed
+                (in particular, per-triangle contributions are not scattered
+                into shared vertices). Same `grad_output`, per-triangle
+                `payload`, `beta`, `epsilon`, `stream`, `use_kahan`, and
+                epsilon-gradient semantics as `mesh_gradients`; numerically
+                identical to its `epsilon_gradient`, output shape `(1,)`.
+
+                Since `epsilon` is a single scalar shared by the entire field,
+                contributions from all `N` triangles and `M` queries are
+                accumulated into this one entry; per-primitive `dL/dv`, and
+                payload gradients are not produced.
+
+                Parameters
+                ----------
+                `vertices` : Array
+                    (K, 3) float32 CUDA array holding the shared vertices.
+                `triangle_indices` : Array
+                    (N, 3) uint32 CUDA array, each row indexes 3 vertices of a
+                    triangle. Order vertices counter-clockwise when seen from
+                    the front.
+                `payload` : Array
+                    (N, D) float32 CUDA array of per-triangle payloads.
+                `epsilon_gradient` : Array
+                    (1,) float32 CUDA array pre-allocated by the caller. Will
+                    be filled with dL/depsilon.
+                `beta` : float
+                    Barnes-Hut opening criterion. Same semantics as in the
+                    scalar `WindingFieldAdjoint`. Use any negative number to
+                    fall back to the default.
+            )doc") +
+              EPSILON_DOC + R"doc(
+                `stream` : int, optional
+                    Raw 64-bit CUDA stream handle for the compute kernel.
+                    Default is 0 (default/null stream).
+            )doc" +
+              USE_KAHAN_DOC)
+                .c_str())
 
       // --- payload_gradients_point_normal --------------------------
       .def(

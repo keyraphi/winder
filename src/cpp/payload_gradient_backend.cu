@@ -505,6 +505,15 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
                    static_cast<uint32_t>(triangle_count), triangles,
                    compute_stream);
 
+  if (vertex_gradients == nullptr) {
+    // Epsilon-only: skip per-primitive accumulation + output scatter.
+    this->evaluate(reinterpret_cast<const Triangle *>(triangles), payload,
+                   triangle_count, /*gradients=*/nullptr, epsilon_gradient,
+                   beta, epsilon, stream, use_kahan);
+    CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
+    return;
+  }
+
   // Per-triangle gradients scratch buffer.
   float *triangle_gradients;
   CUDA_CHECK(cudaMallocAsync(
