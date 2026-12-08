@@ -537,10 +537,41 @@ struct Triangle {
     };
     return 0.5F * sqrtf(cp.x * cp.x + cp.y * cp.y + cp.z * cp.z);
   }
+  // Squared distance from `pos` to the segment [a, b]; a == b is allowed.
+  __host__ __device__ __forceinline__ static auto
+  segment_distance_to2(const Vec3 &pos, const Vec3 &a, const Vec3 &b) -> float {
+    const Vec3 ab = b - a;
+    const Vec3 ap = pos - a;
+    const float len2 = ab.dot(ab);
+    float t = len2 > 0.F ? ap.dot(ab) / len2 : 0.F;
+    t = fminf(fmaxf(t, 0.F), 1.F);
+    return (ap - ab * t).length2();
+  }
+
   __host__ __device__ __forceinline__ auto distance_to2(const Vec3 &pos) const
       -> float {
     const Vec3 e10 = v1 - v0;
     const Vec3 e20 = v2 - v0;
+
+    // Zero-area guard. For a collapsed or collinear triangle the region
+    // tests below divide 0 by 0 (duplicate vertices: d1 == d3 == 0; collinear:
+    // va + vb + vc == |e10 x e20|^2 == 0) and return NaN. Every comparison
+    // with NaN is false, so should_node_be_approximated() never accepted a
+    // node for such a triangle, and because the mesh adjoint walks the query
+    // tree in warp lockstep, one such triangle made its whole warp open
+    // every query leaf (Stanford dragon, 92 of 871k triangles: 9x slower).
+    // A degenerate triangle is a segment (or a point), so use the distance
+    // to its edges. Zero-area triangles still contribute zero to the field
+    // but a non-zero vertex gradient, so they must not be dropped; only the
+    // distance used by the opening test is changed. The threshold
+    // (sin^2 of the corner angle <= 1e-12) is below fp32 resolution of the
+    // cross product, so regular triangles take the path below unchanged.
+    const Vec3 area_vec = Vec3::cross(e10, e20);
+    if (!(area_vec.length2() > 1e-12F * e10.length2() * e20.length2())) {
+      return fminf(segment_distance_to2(pos, v0, v1),
+                   fminf(segment_distance_to2(pos, v0, v2),
+                         segment_distance_to2(pos, v1, v2)));
+    }
 
     const Vec3 p0 = pos - v0;
     const float d1 = e10.dot(p0);
