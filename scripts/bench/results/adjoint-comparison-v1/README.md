@@ -3,17 +3,11 @@
 - **GPU:** NVIDIA GeForce RTX 4090 (sm_89, 128 SMs, 24 GB)
 - **Software:** winder 0.1.0b6 · torch 2.13.0+cu132 (CUDA 13.2) · Python 3.12.6
 - **Date:** 2026-12-08
-- **Scope:** Complete checkpointed single mesh; Armadillo.ply; mesh + soup + point-normal; D=4; all seven operations; three adjoint variants; per-variant β sweep; equal accuracy target 0.01; seed 42. Rendered with joint summary-first output; numeric tables retained.
-
-**Reproduce / resume.**
-
-```bash
-Re-render only: python scripts/bench/bench_winder.py --from-json results/adjoint-comparison-v1/results.json --charts -o /tmp/bench.md
-```
+- **Scope:** Complete checkpointed single mesh; joint per-D + kind summary-first output; numeric tables retained.
 
 ## Summary charts
 
-All charts are shown first; per-mesh + per-β numeric tables follow. **Joint plots are per payload dimension D + geometry kind, not per mesh.** Bars / aggregate values show the **median across meshes**, selecting one recorded β per mesh + variant + operation. When `target_rel_rms` is set, selection uses equal accuracy (`Rel. RMS ≤ target`) or closest accuracy; equal-accuracy bars require target actually reached. Meshes lacking finite data for a rendered statistic are omitted from that rendering, not counted as zero; tables retain missing / failed data. Focused `dL/dp` plots are included for point-normal `WindingFieldAdjoint.point_normal_gradients`, which computes `dL/dn` + `dL/dp`; `dL/dp` is output `[i, 1]`, but no output-specific `dL/dp`-only kernel timing is claimed.
+All charts are shown first; per-mesh + per-β numeric tables follow. **Joint plots are per payload dimension D + geometry kind, not per mesh.** Bars / aggregate values show the **median across meshes**, selecting one recorded β per mesh + variant + operation. When `target_rel_rms` is set, selection uses equal accuracy (`Rel. RMS ≤ target`) or closest accuracy; equal-accuracy bars require target actually reached. Meshes lacking finite data for a rendered statistic are omitted from that rendering, not counted as zero; tables retain missing / failed data. Select `--report-mode focused-dlp` for focused `dL/dp`-capable `point_normal_gradients`, equal-error + β-sweep charts.
 
 ### D = 4 · Triangle mesh
 
@@ -30,14 +24,6 @@ All charts are shown first; per-mesh + per-β numeric tables follow. **Joint plo
 ![D=4 · Point cloud — Speedup vs brute force](assets/joint-d4-pn-speedup.svg)
 
 ![D=4 · Point cloud — Relative accuracy](assets/joint-d4-pn-accuracy.svg)
-
-![D=4 · Point cloud — `dL/dp` equal-error runtime per mesh + method](assets/joint-d4-pn-dlp-equal-accuracy-mesh.svg)
-
-![D=4 · Point cloud `reversed-split` — `dL/dp` β sweep](assets/joint-d4-pn-reversed-split-dlp-beta-sweep.svg)
-
-![D=4 · Point cloud `twostage-cartesian-3` — `dL/dp` β sweep](assets/joint-d4-pn-twostage-cartesian-3-dlp-beta-sweep.svg)
-
-![D=4 · Point cloud `twostage-harmonic-5` — `dL/dp` β sweep](assets/joint-d4-pn-twostage-harmonic-5-dlp-beta-sweep.svg)
 
 ### D = 4 · Triangle soup
 

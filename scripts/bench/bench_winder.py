@@ -952,6 +952,9 @@ def _chart_save(fig: Any, output: Path) -> None:
     import matplotlib.pyplot as plt
 
     plt.close(fig)
+    # Matplotlib emits trailing spaces on continued path commands; keep
+    # generated committed output compatible with `git diff --check`.
+    output.write_text("\n".join(line.rstrip() for line in output.read_text().splitlines()) + "\n")
 
 
 def render_bar_chart(
@@ -1458,20 +1461,6 @@ def render_aggregate_charts(
             ):
                 outputs.append((f"{scope} — {title}", chart_url(url_prefix, filename), kind, d))
 
-        outputs.extend(
-            render_focused_dlp_charts(
-                kind_recs,
-                kind,
-                d,
-                variants,
-                charts_dir,
-                group_stem,
-                url_prefix,
-                target_rel_rms,
-                len({float(r.get("beta", 0.0)) for r in kind_recs}) > 1,
-                scope,
-            )
-        )
     return outputs
 
 
@@ -1658,10 +1647,8 @@ def render_markdown(
                 "equal accuracy (`Rel. RMS ≤ target`) or closest accuracy; equal-accuracy bars "
                 "require target actually reached. Meshes lacking finite data for a rendered "
                 "statistic are omitted from that rendering, not counted as zero; tables retain "
-                "missing / failed data. Focused `dL/dp` plots are included for point-normal "
-                "`WindingFieldAdjoint.point_normal_gradients`, which computes `dL/dn` + `dL/dp`; "
-                "`dL/dp` is output `[i, 1]`, but no output-specific `dL/dp`-only kernel timing "
-                "is claimed.\n"
+                "missing / failed data. Select `--report-mode focused-dlp` for focused "
+                "`dL/dp`-capable `point_normal_gradients`, equal-error + β-sweep charts.\n"
             )
         if report_mode not in {"full", "focused-dlp"}:
             raise ValueError(f"Unknown report_mode={report_mode!r}")

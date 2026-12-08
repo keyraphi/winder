@@ -144,12 +144,14 @@ def test_all_charts_precede_tables_and_are_joint_per_d_kind_not_per_mesh(tmp_pat
     assert assets
     for asset in assets:
         assert not any(f"{mesh.stem}-" in asset.name for mesh in meshes)
-    # One joint triplet per kind + D, not per mesh; focused pn charts extra.
+    # One joint triplet per kind + D, not per mesh; focused charts are separate mode.
     assert (tmp_path / "assets" / "joint-d4-mesh-fast.svg").exists()
     assert (tmp_path / "assets" / "joint-d4-mesh-speedup.svg").exists()
     assert (tmp_path / "assets" / "joint-d4-mesh-accuracy.svg").exists()
     assert (tmp_path / "assets" / "joint-d4-soup-fast.svg").exists()
     assert (tmp_path / "assets" / "joint-d4-pn-fast.svg").exists()
+    assert not (tmp_path / "assets" / "joint-d4-pn-dlp-equal-accuracy-mesh.svg").exists()
+    assert not list((tmp_path / "assets").glob("*dlp-beta-sweep.svg"))
     # Numeric per-mesh tables remain.
     for mesh in meshes:
         assert f"`{mesh.name}`" in md[tables_at:]

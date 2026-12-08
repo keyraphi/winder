@@ -13,7 +13,7 @@ CUDA_VISIBLE_DEVICES=1 PYTHONPATH=src python scripts/bench/bench_winder.py ... -
 
 ## Summary charts
 
-All charts are shown first; per-mesh + per-β numeric tables follow. **Joint plots are per payload dimension D + geometry kind, not per mesh.** Bars / aggregate values show the **median across meshes**, selecting one recorded β per mesh + variant + operation. When `target_rel_rms` is set, selection uses equal accuracy (`Rel. RMS ≤ target`) or closest accuracy; equal-accuracy bars require target actually reached. Meshes lacking finite data for a rendered statistic are omitted from that rendering, not counted as zero; tables retain missing / failed data. Focused `dL/dp` plots are included for point-normal `WindingFieldAdjoint.point_normal_gradients`, which computes `dL/dn` + `dL/dp`; `dL/dp` is output `[i, 1]`, but no output-specific `dL/dp`-only kernel timing is claimed.
+All charts are shown first; per-mesh + per-β numeric tables follow. **Joint plots are per payload dimension D + geometry kind, not per mesh.** Bars / aggregate values show the **median across meshes**, selecting one recorded β per mesh + variant + operation. When `target_rel_rms` is set, selection uses equal accuracy (`Rel. RMS ≤ target`) or closest accuracy; equal-accuracy bars require target actually reached. Meshes lacking finite data for a rendered statistic are omitted from that rendering, not counted as zero; tables retain missing / failed data. Select `--report-mode focused-dlp` for focused `dL/dp`-capable `point_normal_gradients`, equal-error + β-sweep charts.
 
 ### D = 4 · Triangle mesh
 
