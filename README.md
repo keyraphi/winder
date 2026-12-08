@@ -214,24 +214,7 @@ The brute-force adjoints (`brute_force_*_grad_wrt_geometry_*`, `brute_force_*_gr
 
 
 ## Performance
-
-Numbers from one **RTX 4090** run (FP32, default parameters, D = 4 payload, **SM89**), 2.1 M queries (128³ grid), triangle mesh, `seed=42`, default `beta` + `epsilon`. Brute force is the exact O(N·M) GPU kernel. **Geometry gradient** = payload-field geometry gradient; query-gradient + scalar-geometry + epsilon breakdowns aren't in this table.
-
-| Mesh | Triangles | Winding number | Payload field | Geometry gradient | Payload gradient |
-|:--|--:|--:|--:|--:|--:|
-| Armadillo | 345 k | 10.40 ms (**4,257×**) | 30.95 ms (**1,765×**) | 69.54 ms (**106×**) | 29.50 ms (**135×**) |
-| Dragon | 871 k | 11.17 ms (**9,968×**) | 31.48 ms (**4,367×**) | 826.50 ms (**21.4×**) | 836.23 ms (**10.6×**) |
-| Lucy | 28 M | 13.24 ms (**270,338×**) | 29.83 ms (**173,698×**) | 5.28 s (**107×**) | 2.26 s (**123×**) |
-
-Speedups are relative to exact brute force, which is timed on a smaller grid and extrapolated. **Accuracy.** Winding-number relative RMS on the accuracy check grid: Armadillo **~0.26 %**, Dragon **~0.40 %**, Lucy **~0.54 %**; across scalar + payload + query + geometry + payload + epsilon checks, *worst per-mesh relative RMS* is higher (Armadillo ~.045, Dragon ~.065, Lucy ~.067 for D=4 mesh; per-mode results vary). Claimed "typically within ~1 % relative RMS of the exact result at the default `beta`" refers to **winding-number forward accuracy**, not every operation.
-
-**Verified run.** `scripts/bench/bench_winder.py <stanford>/reconstructions --d-payload 4 8 --geometry mesh soup pn --seed 42`. Runs **`mesh`, `soup`, `pn`.** **`D=4,8`.** Full per-mesh tables, accuracy-vs-speed curves, results on other GPUs, and the benchmark methodology are on the [project website](https://keyraphi.github.io/winder/).
-
-To reproduce locally, download the models from the [Stanford 3D Scanning Repository](https://graphics.stanford.edu/data/3Dscanrep/), unpack them into one directory, and point the benchmark script at it:
-
-```bash
-python scripts/bench/bench_winder.py /path/to/unpacked/models --d-payload 4 -o results.md
-```
+See [`scripts/bench/README.md`] for numbers.
 
 ## Documentation
 
