@@ -297,7 +297,12 @@ __global__ void __launch_bounds__(128) compute_exact_max_distances_kernel(
     }
 
     // High-speed intra-warp reduction from cub
-    float max_dist = WarpReduce(temp_storage[warp_id]).Max(exact_dist);
+    // (cub::WarpReduce::Max was removed in CUDA 13 / CCCL 3; Reduce exists in
+    // both old and new versions)
+    float max_dist = WarpReduce(temp_storage[warp_id])
+                         .Reduce(exact_dist, [](float a, float b) {
+                           return fmaxf(a, b);
+                         });
 
     // Lane 0 routes the warp's maximum to the correct memory space
     if (lane_id == 0 && current_node_idx != 0xFFFFFFFF) {
