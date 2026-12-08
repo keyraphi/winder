@@ -121,7 +121,7 @@ PayloadFieldAdjointImpl<Geometry, D>::~PayloadFieldAdjointImpl() {
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D>
 void PayloadFieldAdjointImpl<Geometry, D>::init(const float *queries,
-                                               const float *grad_output) {
+                                                const float *grad_output) {
   if (m_query_count == 0) {
     return;
   }
@@ -372,8 +372,8 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
       .scene_scale = scene_scale,
       .norm = m_norm};
 
-  payload_field_grad_wrt_geometry_point_normal<D>(params, m_device, compute_stream,
-                                            use_kahan);
+  payload_field_grad_wrt_geometry_point_normal<D>(params, m_device,
+                                                  compute_stream, use_kahan);
 
   CUDA_CHECK(cudaFreeAsync(sorted_payload, compute_stream));
   CUDA_CHECK(cudaFreeAsync(geometry_to_internal, compute_stream));
@@ -472,7 +472,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
 
   // NOTE: needs `compute_payload_triangle_gradients<D>` dispatcher.
   payload_field_grad_wrt_geometry_triangle<D>(params, m_device, compute_stream,
-                                        use_kahan);
+                                              use_kahan);
 
   CUDA_CHECK(cudaFreeAsync(sorted_payload, compute_stream));
   CUDA_CHECK(cudaFreeAsync(geometry_to_internal, compute_stream));
@@ -525,8 +525,8 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
 
   // Delegate to the triangle-soup overload.
   this->evaluate(reinterpret_cast<const Triangle *>(triangles), payload,
-                triangle_count, triangle_gradients, epsilon_gradient, beta,
-                epsilon, stream, use_kahan);
+                 triangle_count, triangle_gradients, epsilon_gradient, beta,
+                 epsilon, stream, use_kahan);
 
   CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
 
@@ -698,8 +698,8 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
       .norm = m_norm,
   };
 
-  payload_field_grad_wrt_payload_point_normal<D>(params, m_device, compute_stream,
-                                               use_kahan);
+  payload_field_grad_wrt_payload_point_normal<D>(params, m_device,
+                                                 compute_stream, use_kahan);
 
   CUDA_CHECK(cudaFreeAsync(sorted.to_internal, compute_stream));
   CUDA_CHECK(cudaFreeAsync(global_counter, compute_stream));
@@ -767,7 +767,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
   };
 
   payload_field_grad_wrt_payload_triangle<D>(params, m_device, compute_stream,
-                                           use_kahan);
+                                             use_kahan);
 
   CUDA_CHECK(cudaFreeAsync(sorted.to_internal, compute_stream));
   CUDA_CHECK(cudaFreeAsync(global_counter, compute_stream));
@@ -796,9 +796,9 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
                    static_cast<uint32_t>(triangle_count), triangles,
                    compute_stream);
 
-  this->payload_gradients(
-      reinterpret_cast<const Triangle *>(triangles), triangle_count,
-      payload_gradients, beta, epsilon, stream, use_kahan);
+  this->payload_gradients(reinterpret_cast<const Triangle *>(triangles),
+                          triangle_count, payload_gradients, beta, epsilon,
+                          stream, use_kahan);
 
   CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
 }

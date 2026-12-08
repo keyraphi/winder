@@ -8,77 +8,82 @@ auto brute_force_point_normal_impl(const float *points,
                                    const float *queries, size_t geometry_count,
                                    size_t query_count,
                                    float *out_winding_numbers, float epsilon,
-                                   int device_id, uint64_t stream = 0, bool use_kahan = true) -> void;
+                                   int device_id, uint64_t stream = 0,
+                                   bool use_kahan = true) -> void;
 
 auto brute_force_mesh_impl(const float *vertices,
                            const uint32_t *triangle_indices,
                            const float *queries, size_t geometry_count,
                            size_t vertex_count, size_t query_count,
                            float *out_winding_numbers, float epsilon,
-                           int device_id, uint64_t stream = 0, bool use_kahan = true) -> void;
+                           int device_id, uint64_t stream = 0,
+                           bool use_kahan = true) -> void;
 
 auto brute_force_triangle_impl(const float *triangles, const float *queries,
                                size_t geometry_count, size_t query_count,
                                float *out_winding_numbers, float epsilon,
-                               int device_id, uint64_t stream = 0, bool use_kahan = true) -> void;
+                               int device_id, uint64_t stream = 0,
+                               bool use_kahan = true) -> void;
 
 auto brute_force_point_normal_payload_impl(
     const float *points, const float *scaled_normals, const float *payload,
-    const float *queries, size_t geometry_count, size_t query_count, size_t payload_size,
-    float *out_payload, float epsilon, int device_id, uint64_t stream = 0, bool use_kahan = false)
-    -> void;
+    const float *queries, size_t geometry_count, size_t query_count,
+    size_t payload_size, float *out_payload, float epsilon, int device_id,
+    uint64_t stream = 0, bool use_kahan = false) -> void;
 
 auto brute_force_mesh_payload_impl(const float *vertices,
                                    const uint32_t *triangle_indices,
                                    const float *payload, const float *queries,
                                    size_t geometry_count, size_t vertex_count,
-                                   size_t query_count, size_t payload_size, float *out_payload,
-                                   float epsilon, int device_id,
-                                   uint64_t stream = 0, bool use_kahan = false) -> void;
+                                   size_t query_count, size_t payload_size,
+                                   float *out_payload, float epsilon,
+                                   int device_id, uint64_t stream = 0,
+                                   bool use_kahan = false) -> void;
 
 auto brute_force_payload_field_triangle_impl(
     const float *triangles, const float *payload, const float *queries,
-    size_t geometry_count, size_t query_count, size_t payload_size, float *out_payload,
-    float epsilon, int device_id, uint64_t stream = 0, bool use_kahan = false) -> void;
+    size_t geometry_count, size_t query_count, size_t payload_size,
+    float *out_payload, float epsilon, int device_id, uint64_t stream = 0,
+    bool use_kahan = false) -> void;
 
 auto brute_force_winding_number_gradients_wrt_point_normal_impl(
     const float *grad_output, const float *points, const float *scaled_normals,
     const float *queries, size_t geometry_count, size_t query_count,
     float *output_gradients, float *epsilon_gradient, float epsilon,
-    int device_id, uint64_t stream = 0, bool use_kahan = false, bool compute_geometry = true) -> void;
+    int device_id, uint64_t stream = 0, bool use_kahan = false,
+    bool compute_geometry = true) -> void;
 
 auto brute_force_winding_number_gradients_wrt_queries_point_normal_impl(
     const float *grad_output, const float *points, const float *scaled_normals,
     const float *queries, size_t geometry_count, size_t query_count,
-    float *query_gradients, float epsilon, int device_id, uint64_t stream, bool use_kahan = true)
-    -> void;
+    float *query_gradients, float epsilon, int device_id, uint64_t stream,
+    bool use_kahan = true) -> void;
 
-auto brute_force_winding_number_gradients_wrt_mesh_impl(const float *grad_output,
-                                    const float *vertices,
-                                    const uint32_t *triangle_indices,
-                                    const float *queries, size_t geometry_count,
-                                    size_t query_count, size_t vertex_count,
-                                    float *output_gradients,
-                                    float *epsilon_gradient, float epsilon,
-                                    int device_id, uint64_t stream = 0, bool use_kahan = false, bool compute_geometry = true) -> void;
+auto brute_force_winding_number_gradients_wrt_mesh_impl(
+    const float *grad_output, const float *vertices,
+    const uint32_t *triangle_indices, const float *queries,
+    size_t geometry_count, size_t query_count, size_t vertex_count,
+    float *output_gradients, float *epsilon_gradient, float epsilon,
+    int device_id, uint64_t stream = 0, bool use_kahan = false,
+    bool compute_geometry = true) -> void;
 auto brute_force_winding_number_gradients_wrt_queries_mesh_impl(
     const float *grad_output, const float *vertices,
     const uint32_t *triangle_indices, const float *queries,
     size_t geometry_count, size_t query_count, size_t vertex_count,
-    float *query_gradients, float epsilon, int device_id, uint64_t stream, bool use_kahan = true)
-    -> void;
+    float *query_gradients, float epsilon, int device_id, uint64_t stream,
+    bool use_kahan = true) -> void;
 
 auto brute_force_winding_number_gradients_wrt_triangle_impl(
     const float *grad_output, const float *triangles, const float *queries,
     size_t geometry_count, size_t query_count, float *output_gradients,
-    float *epsilon_gradient, float epsilon, int device_id, uint64_t stream = 0, bool use_kahan = false, bool compute_geometry = true)
-    -> void;
+    float *epsilon_gradient, float epsilon, int device_id, uint64_t stream = 0,
+    bool use_kahan = false, bool compute_geometry = true) -> void;
 
 auto brute_force_winding_number_gradients_wrt_queries_triangle_impl(
     const float *grad_output, const float *triangles_float,
     const float *queries, size_t geometry_count, size_t query_count,
-    float *query_gradients, float epsilon, int device_id, uint64_t stream, bool use_kahan = true)
-    -> void;
+    float *query_gradients, float epsilon, int device_id, uint64_t stream,
+    bool use_kahan = true) -> void;
 
 // Payload gradients ∂L/∂v_i
 auto brute_force_payload_field_grad_wrt_payload_point_normal_impl(
@@ -110,10 +115,11 @@ auto brute_force_payload_field_grad_wrt_point_normal_impl(
 
 auto brute_force_payload_field_grad_wrt_mesh_impl(
     const float *grad_output, const float *vertices,
-    const uint32_t *triangle_indices, const float *payload, const float *queries,
-    size_t geometry_count, size_t query_count, size_t vertex_count,
-    size_t payload_size, float *vertice_grads, float *epsilon_gradient,
-    float epsilon, int device_id, uint64_t stream, bool use_kahan) -> void;
+    const uint32_t *triangle_indices, const float *payload,
+    const float *queries, size_t geometry_count, size_t query_count,
+    size_t vertex_count, size_t payload_size, float *vertice_grads,
+    float *epsilon_gradient, float epsilon, int device_id, uint64_t stream,
+    bool use_kahan) -> void;
 
 auto brute_force_payload_field_grad_wrt_triangle_impl(
     const float *grad_output, const float *triangles, const float *payload,
@@ -130,10 +136,10 @@ auto brute_force_payload_field_grad_wrt_queries_point_normal_impl(
 
 auto brute_force_payload_field_grad_wrt_queries_mesh_impl(
     const float *grad_output, const float *vertices,
-    const uint32_t *triangle_indices, const float *payload, const float *queries,
-    size_t geometry_count, size_t query_count, size_t vertex_count,
-    size_t payload_size, float *query_gradients, float epsilon, int device_id,
-    uint64_t stream, bool use_kahan) -> void;
+    const uint32_t *triangle_indices, const float *payload,
+    const float *queries, size_t geometry_count, size_t query_count,
+    size_t vertex_count, size_t payload_size, float *query_gradients,
+    float epsilon, int device_id, uint64_t stream, bool use_kahan) -> void;
 
 auto brute_force_payload_field_grad_wrt_queries_triangle_impl(
     const float *grad_output, const float *triangles, const float *payload,

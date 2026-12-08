@@ -789,7 +789,8 @@ void compute_brute_force_triangle_with_payload(
 // Backward: geometry gradients (point-normal)
 // ===========================================================================
 
-template <uint32_t BlockSize = 256, bool UseKahan = true, bool ComputeGeometry = true>
+template <uint32_t BlockSize = 256, bool UseKahan = true,
+          bool ComputeGeometry = true>
 __global__ void gradients_brute_force_point_normals_kernel(
     const float *__restrict__ in_gradients, const Vec3 *__restrict__ points,
     const Vec3 *__restrict__ normals, const Vec3 *__restrict__ queries,
@@ -835,7 +836,9 @@ __global__ void gradients_brute_force_point_normals_kernel(
           GeometryGradient<PointNormal> contribution =
               my_point_normal.gradContributionOfQuery(tile_q[j], tile_g[j],
                                                       ctx);
-          if constexpr (ComputeGeometry) { accum_point_normal<UseKahan>(my_grad, contribution.geometry, geo_c); }
+          if constexpr (ComputeGeometry) {
+            accum_point_normal<UseKahan>(my_grad, contribution.geometry, geo_c);
+          }
           accum_float<UseKahan>(my_eps, contribution.epsilon, eps_c);
         }
       }
@@ -856,7 +859,9 @@ __global__ void gradients_brute_force_point_normals_kernel(
           GeometryGradient<PointNormal> contribution =
               my_point_normal.gradContributionOfQuery(tile_q[j], tile_g[j],
                                                       ctx);
-          if constexpr (ComputeGeometry) { accum_point_normal<UseKahan>(my_grad, contribution.geometry, geo_c); }
+          if constexpr (ComputeGeometry) {
+            accum_point_normal<UseKahan>(my_grad, contribution.geometry, geo_c);
+          }
           accum_float<UseKahan>(my_eps, contribution.epsilon, eps_c);
         }
       }
@@ -891,18 +896,24 @@ void compute_brute_force_winding_number_grad_wrt_geometry_point_normals(
   const auto ctx = PointNormalContext::make(epsilon, scene_scale);
   size_t smem_size = threads * (sizeof(Vec3) + sizeof(float));
 
-#define PN_ARGS grad_output, points_vec3, scaled_normals_vec3, queries_vec3, geometry_count, query_count, ctx, gradients, epsilon_gradients
+#define PN_ARGS                                                                \
+  grad_output, points_vec3, scaled_normals_vec3, queries_vec3, geometry_count, \
+      query_count, ctx, gradients, epsilon_gradients
   if (compute_geometry) {
     if (use_kahan) {
-      gradients_brute_force_point_normals_kernel<threads, true, true><<<geom_blocks, threads, smem_size, compute_stream>>>(PN_ARGS);
+      gradients_brute_force_point_normals_kernel<threads, true, true>
+          <<<geom_blocks, threads, smem_size, compute_stream>>>(PN_ARGS);
     } else {
-      gradients_brute_force_point_normals_kernel<threads, false, true><<<geom_blocks, threads, smem_size, compute_stream>>>(PN_ARGS);
+      gradients_brute_force_point_normals_kernel<threads, false, true>
+          <<<geom_blocks, threads, smem_size, compute_stream>>>(PN_ARGS);
     }
   } else {
     if (use_kahan) {
-      gradients_brute_force_point_normals_kernel<threads, true, false><<<geom_blocks, threads, smem_size, compute_stream>>>(PN_ARGS);
+      gradients_brute_force_point_normals_kernel<threads, true, false>
+          <<<geom_blocks, threads, smem_size, compute_stream>>>(PN_ARGS);
     } else {
-      gradients_brute_force_point_normals_kernel<threads, false, false><<<geom_blocks, threads, smem_size, compute_stream>>>(PN_ARGS);
+      gradients_brute_force_point_normals_kernel<threads, false, false>
+          <<<geom_blocks, threads, smem_size, compute_stream>>>(PN_ARGS);
     }
   }
 #undef PN_ARGS
@@ -1006,7 +1017,8 @@ void compute_brute_force_winding_number_grad_wrt_queries_point_normals(
 // Backward: geometry gradients (triangle soup)
 // ===========================================================================
 
-template <uint32_t BlockSize = 256, bool UseKahan = true, bool ComputeGeometry = true>
+template <uint32_t BlockSize = 256, bool UseKahan = true,
+          bool ComputeGeometry = true>
 __global__ void gradients_brute_force_triangles_kernel(
     const float *__restrict__ in_gradients,
     const Triangle *__restrict__ triangles, const Vec3 *__restrict__ queries,
@@ -1052,7 +1064,9 @@ __global__ void gradients_brute_force_triangles_kernel(
           GeometryGradient<Triangle> contribution =
               my_triangle.gradContributionOfQuery(tile_q[j], tile_g[j],
                                                   reg_ctx);
-          if constexpr (ComputeGeometry) { accum_triangle<UseKahan>(my_grad, contribution.geometry, geo_c); }
+          if constexpr (ComputeGeometry) {
+            accum_triangle<UseKahan>(my_grad, contribution.geometry, geo_c);
+          }
           accum_float<UseKahan>(my_eps, contribution.epsilon, eps_c);
         }
       }
@@ -1073,7 +1087,9 @@ __global__ void gradients_brute_force_triangles_kernel(
           GeometryGradient<Triangle> contribution =
               my_triangle.gradContributionOfQuery(tile_q[j], tile_g[j],
                                                   reg_ctx);
-          if constexpr (ComputeGeometry) { accum_triangle<UseKahan>(my_grad, contribution.geometry, geo_c); }
+          if constexpr (ComputeGeometry) {
+            accum_triangle<UseKahan>(my_grad, contribution.geometry, geo_c);
+          }
           accum_float<UseKahan>(my_eps, contribution.epsilon, eps_c);
         }
       }
@@ -1110,18 +1126,24 @@ void compute_brute_force_winding_number_grad_wrt_geometry_triangles(
   size_t smem_size = threads * (sizeof(Vec3) + sizeof(float));
   const auto ctx = Triangle::Context::make(epsilon, scene_scale);
 
-#define TRI_ARGS grad_output, triangles, queries_vec3, geometry_count, query_count, ctx, gradients, epsilon_gradients
+#define TRI_ARGS                                                               \
+  grad_output, triangles, queries_vec3, geometry_count, query_count, ctx,      \
+      gradients, epsilon_gradients
   if (compute_geometry) {
     if (use_kahan) {
-      gradients_brute_force_triangles_kernel<threads, true, true><<<geom_blocks, threads, smem_size, compute_stream>>>(TRI_ARGS);
+      gradients_brute_force_triangles_kernel<threads, true, true>
+          <<<geom_blocks, threads, smem_size, compute_stream>>>(TRI_ARGS);
     } else {
-      gradients_brute_force_triangles_kernel<threads, false, true><<<geom_blocks, threads, smem_size, compute_stream>>>(TRI_ARGS);
+      gradients_brute_force_triangles_kernel<threads, false, true>
+          <<<geom_blocks, threads, smem_size, compute_stream>>>(TRI_ARGS);
     }
   } else {
     if (use_kahan) {
-      gradients_brute_force_triangles_kernel<threads, true, false><<<geom_blocks, threads, smem_size, compute_stream>>>(TRI_ARGS);
+      gradients_brute_force_triangles_kernel<threads, true, false>
+          <<<geom_blocks, threads, smem_size, compute_stream>>>(TRI_ARGS);
     } else {
-      gradients_brute_force_triangles_kernel<threads, false, false><<<geom_blocks, threads, smem_size, compute_stream>>>(TRI_ARGS);
+      gradients_brute_force_triangles_kernel<threads, false, false>
+          <<<geom_blocks, threads, smem_size, compute_stream>>>(TRI_ARGS);
     }
   }
 #undef TRI_ARGS
@@ -1887,29 +1909,31 @@ void compute_brute_force_geometry_gradients_with_payload_point_normal(
   const auto ctx = PointNormalContext::make(epsilon, scene_scale);
   const bool compute_geometry = gradients != nullptr;
 
-#define GRAD_PN_PAYLOAD_ARGS                                               \
-  grad_output, points_vec3, normals_vec3, payload, queries_vec3,           \
-      geometry_count, query_count, payload_size, ctx, gradients,           \
+#define GRAD_PN_PAYLOAD_ARGS                                                   \
+  grad_output, points_vec3, normals_vec3, payload, queries_vec3,               \
+      geometry_count, query_count, payload_size, ctx, gradients,               \
       epsilon_gradients
   if (compute_geometry) {
     if (use_kahan) {
       gradients_wrt_geometry_brute_force_point_normal_payload_kernel<threads,
                                                                      true, true>
-          <<<blocks, threads, smem_size, compute_stream>>>(GRAD_PN_PAYLOAD_ARGS);
+          <<<blocks, threads, smem_size, compute_stream>>>(
+              GRAD_PN_PAYLOAD_ARGS);
     } else {
-      gradients_wrt_geometry_brute_force_point_normal_payload_kernel<threads,
-                                                                     false, true>
-          <<<blocks, threads, smem_size, compute_stream>>>(GRAD_PN_PAYLOAD_ARGS);
+      gradients_wrt_geometry_brute_force_point_normal_payload_kernel<
+          threads, false, true><<<blocks, threads, smem_size, compute_stream>>>(
+          GRAD_PN_PAYLOAD_ARGS);
     }
   } else {
     if (use_kahan) {
-      gradients_wrt_geometry_brute_force_point_normal_payload_kernel<threads,
-                                                                     true, false>
-          <<<blocks, threads, smem_size, compute_stream>>>(GRAD_PN_PAYLOAD_ARGS);
+      gradients_wrt_geometry_brute_force_point_normal_payload_kernel<
+          threads, true, false><<<blocks, threads, smem_size, compute_stream>>>(
+          GRAD_PN_PAYLOAD_ARGS);
     } else {
-      gradients_wrt_geometry_brute_force_point_normal_payload_kernel<threads,
-                                                                     false, false>
-          <<<blocks, threads, smem_size, compute_stream>>>(GRAD_PN_PAYLOAD_ARGS);
+      gradients_wrt_geometry_brute_force_point_normal_payload_kernel<
+          threads, false, false>
+          <<<blocks, threads, smem_size, compute_stream>>>(
+              GRAD_PN_PAYLOAD_ARGS);
     }
   }
 #undef GRAD_PN_PAYLOAD_ARGS
@@ -1933,28 +1957,32 @@ void compute_brute_force_geometry_gradients_with_payload_triangle(
   const auto ctx = Triangle::Context::make(epsilon, scene_scale);
   const bool compute_geometry = gradients != nullptr;
 
-#define GRAD_TRI_PAYLOAD_ARGS                                              \
-  grad_output, triangles, payload, queries_vec3, geometry_count,           \
-      query_count, payload_size, ctx, gradients, epsilon_gradients
+#define GRAD_TRI_PAYLOAD_ARGS                                                  \
+  grad_output, triangles, payload, queries_vec3, geometry_count, query_count,  \
+      payload_size, ctx, gradients, epsilon_gradients
   if (compute_geometry) {
     if (use_kahan) {
       gradients_wrt_geometry_brute_force_triangle_payload_kernel<threads, true,
                                                                  true>
-          <<<blocks, threads, smem_size, compute_stream>>>(GRAD_TRI_PAYLOAD_ARGS);
+          <<<blocks, threads, smem_size, compute_stream>>>(
+              GRAD_TRI_PAYLOAD_ARGS);
     } else {
       gradients_wrt_geometry_brute_force_triangle_payload_kernel<threads, false,
                                                                  true>
-          <<<blocks, threads, smem_size, compute_stream>>>(GRAD_TRI_PAYLOAD_ARGS);
+          <<<blocks, threads, smem_size, compute_stream>>>(
+              GRAD_TRI_PAYLOAD_ARGS);
     }
   } else {
     if (use_kahan) {
       gradients_wrt_geometry_brute_force_triangle_payload_kernel<threads, true,
                                                                  false>
-          <<<blocks, threads, smem_size, compute_stream>>>(GRAD_TRI_PAYLOAD_ARGS);
+          <<<blocks, threads, smem_size, compute_stream>>>(
+              GRAD_TRI_PAYLOAD_ARGS);
     } else {
       gradients_wrt_geometry_brute_force_triangle_payload_kernel<threads, false,
                                                                  false>
-          <<<blocks, threads, smem_size, compute_stream>>>(GRAD_TRI_PAYLOAD_ARGS);
+          <<<blocks, threads, smem_size, compute_stream>>>(
+              GRAD_TRI_PAYLOAD_ARGS);
     }
   }
 #undef GRAD_TRI_PAYLOAD_ARGS
@@ -2173,9 +2201,6 @@ void compute_brute_force_payload_field_grad_wrt_queries_triangle(
   CUDA_CHECK(cudaGetLastError());
 }
 
-
-
-
 // ===========================================================================
 // Vertex-gradient accumulation
 // ===========================================================================
@@ -2222,5 +2247,3 @@ void accumulate_vertice_gradients(const float *triangle_results,
                                         compute_stream>>>(
       triangle_results, triangle_indices, triangle_vertex_count, vertice_grads);
 }
-
-

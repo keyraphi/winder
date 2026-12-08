@@ -91,8 +91,8 @@ PayloadFieldImpl<Geometry, D>::~PayloadFieldImpl() {
 // Constructor — allocate payload coefficient arrays
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D>
-PayloadFieldImpl<Geometry, D>::PayloadFieldImpl(
-    size_t size, int device_id, uint64_t stream)
+PayloadFieldImpl<Geometry, D>::PayloadFieldImpl(size_t size, int device_id,
+                                                uint64_t stream)
     : m_device{device_id}, m_count{size} {
 
   m_build_stream = reinterpret_cast<cudaStream_t>(stream);
@@ -294,8 +294,9 @@ void PayloadFieldImpl<Geometry, D>::initialize_triangle_data(
 // initialize_point_data
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D>
-void PayloadFieldImpl<Geometry, D>::initialize_point_data(
-    const float *points, const float *normals, const float *payload)
+void PayloadFieldImpl<Geometry, D>::initialize_point_data(const float *points,
+                                                          const float *normals,
+                                                          const float *payload)
   requires std::is_same_v<Geometry, PointNormal>
 {
   const auto *points_v3 = reinterpret_cast<const Vec3 *>(points);
@@ -452,9 +453,12 @@ void PayloadFieldImpl<Geometry, D>::initialize_point_data(
 // compute_payload
 // ===========================================================================
 template <IsGeometry Geometry, uint32_t D>
-auto PayloadFieldImpl<Geometry, D>::evaluate(
-    const float *queries, size_t query_count, float *out_payload, float beta,
-    float epsilon, size_t stream, const bool use_kahan) const -> void {
+auto PayloadFieldImpl<Geometry, D>::evaluate(const float *queries,
+                                             size_t query_count,
+                                             float *out_payload, float beta,
+                                             float epsilon, size_t stream,
+                                             const bool use_kahan) const
+    -> void {
   if (m_count == 0) {
     return;
   }
@@ -513,8 +517,7 @@ auto PayloadFieldImpl<Geometry, D>::evaluate(
       .scene_scale = scene_scale,
       .norm = m_norm};
 
-  payload_field<Geometry, D>(params, m_device, compute_stream,
-                                               use_kahan);
+  payload_field<Geometry, D>(params, m_device, compute_stream, use_kahan);
 
   CUDA_CHECK(cudaFreeAsync(queries_to_internal, compute_stream));
   CUDA_CHECK(cudaFreeAsync(global_counter, compute_stream));
@@ -587,8 +590,8 @@ auto PayloadFieldImpl<Geometry, D>::query_gradients(
       .scene_scale = scene_scale,
       .norm = m_norm};
 
-  payload_field_grad_wrt_queries<Geometry, D>(params, m_device,
-                                                compute_stream, use_kahan);
+  payload_field_grad_wrt_queries<Geometry, D>(params, m_device, compute_stream,
+                                              use_kahan);
 
   CUDA_CHECK(cudaFreeAsync(queries_to_internal, compute_stream));
   CUDA_CHECK(cudaFreeAsync(global_counter, compute_stream));
@@ -617,8 +620,7 @@ auto PayloadFieldImpl<Geometry, D>::CreateFromMesh(
     const float *vertices, size_t vertex_count,
     const uint32_t *triangle_indices, const float *payload,
     size_t triangle_count, uint32_t payload_dim_user, int device_id,
-    uint64_t stream)
-    -> std::unique_ptr<PayloadFieldImpl<Triangle, D>>
+    uint64_t stream) -> std::unique_ptr<PayloadFieldImpl<Triangle, D>>
   requires std::is_same_v<Geometry, Triangle>
 {
   ScopedCudaDevice device_scope(device_id);
@@ -661,8 +663,7 @@ template <IsGeometry Geometry, uint32_t D>
 auto PayloadFieldImpl<Geometry, D>::CreateFromPoints(
     const float *points, const float *scaled_normals, const float *payload,
     size_t point_count, uint32_t payload_dim_user, int device_id,
-    uint64_t stream)
-    -> std::unique_ptr<PayloadFieldImpl<PointNormal, D>>
+    uint64_t stream) -> std::unique_ptr<PayloadFieldImpl<PointNormal, D>>
   requires std::is_same_v<Geometry, PointNormal>
 {
   ScopedCudaDevice device_scope(device_id);

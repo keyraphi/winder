@@ -9,7 +9,6 @@
 #include <driver_types.h>
 #include <string>
 
-
 class WindingFieldAdjointImpl {
 public:
   WindingFieldAdjointImpl(size_t query_count, int device_id, uint64_t stream);
@@ -18,15 +17,21 @@ public:
   void init(const float *queries, const float *grad_output);
 
   auto point_normal_gradients(const float *points, const float *scaled_normals,
-               size_t geometry_count, float *output_grdients, float* epsilon_gradient, float beta = -1,
-               float epsilon = 0.005F, uint64_t stream = 0, bool compute_geometry = true) -> void;
+                              size_t geometry_count, float *output_grdients,
+                              float *epsilon_gradient, float beta = -1,
+                              float epsilon = 0.005F, uint64_t stream = 0,
+                              bool compute_geometry = true) -> void;
   auto mesh_gradients(const float *vertices, const uint32_t *triangle_indices,
-               size_t vertex_count, size_t geometry_count,
-               float *output_grdients, float* epsilon_gradient, float beta = -1, float epsilon = 0.004F,
-               uint64_t stream = 0, bool compute_geometry = true) -> void;
+                      size_t vertex_count, size_t geometry_count,
+                      float *output_grdients, float *epsilon_gradient,
+                      float beta = -1, float epsilon = 0.004F,
+                      uint64_t stream = 0, bool compute_geometry = true)
+      -> void;
   auto triangle_gradients(const float *triangles, size_t geometry_count,
-               float *output_grdients, float* epsilon_gradient, float beta = -1, float epsilon = 0.004F,
-               uint64_t stream = 0, bool compute_geometry = true) -> void;
+                          float *output_grdients, float *epsilon_gradient,
+                          float beta = -1, float epsilon = 0.004F,
+                          uint64_t stream = 0, bool compute_geometry = true)
+      -> void;
   [[nodiscard]] auto dump() const -> std::string;
 
 private:

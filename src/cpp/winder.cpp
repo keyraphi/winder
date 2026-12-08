@@ -1047,13 +1047,13 @@ auto brute_force_payload_field_grad_wrt_queries(
       use_kahan);
 }
 
-
 // Barnes-Hut Schemes
 class WindingFieldAdjoint {
 public:
   WindingFieldAdjoint(const Vec3_t &queries, const Scalar_t &grad_output,
-                 const uint64_t stream = 0)
-      : m_impl{WindingFieldAdjointImpl(queries.shape(0), queries.device_id(), stream)} {
+                      const uint64_t stream = 0)
+      : m_impl{WindingFieldAdjointImpl(queries.shape(0), queries.device_id(),
+                                       stream)} {
     if (queries.shape(0) != grad_output.shape(0)) {
       throw std::runtime_error(
           "There have to be the same number of queries as grad_output!");
@@ -1068,10 +1068,12 @@ public:
   ~WindingFieldAdjoint() = default;
 
   // PointNormal
-  auto point_normal_gradients(const Vec3_t &points, const Vec3_t &scaled_normals,
-               GradResult_t &output_gradients, SingleScalar_t &epsilon_gradient,
-               float beta = -1.F, float epsilon = 0.004F,
-               const uint64_t stream = 0) -> void {
+  auto point_normal_gradients(const Vec3_t &points,
+                              const Vec3_t &scaled_normals,
+                              GradResult_t &output_gradients,
+                              SingleScalar_t &epsilon_gradient,
+                              float beta = -1.F, float epsilon = 0.004F,
+                              const uint64_t stream = 0) -> void {
     if (points.device_id() != scaled_normals.device_id()) {
       throw std::runtime_error(
           "points and scaled_normals must be on the same CUDA device.");
@@ -1088,16 +1090,19 @@ public:
       throw std::runtime_error(
           "Shape[0] of points must be equal to shape[0] of output_gradients");
     }
-    m_impl.point_normal_gradients(points.data(), scaled_normals.data(), points.shape(0),
-                   output_gradients.data(), epsilon_gradient.data(), beta,
-                   epsilon, stream);
+    m_impl.point_normal_gradients(points.data(), scaled_normals.data(),
+                                  points.shape(0), output_gradients.data(),
+                                  epsilon_gradient.data(), beta, epsilon,
+                                  stream);
   }
 
   // Mesh
-  auto mesh_gradients(const Vec3_t &vertices, const TriangleIdx_t &triangle_indices,
-               VertexGradResult_t &output_gradients,
-               SingleScalar_t &epsilon_gradient, float beta = -1.F,
-               float epsilon = 0.004F, const uint64_t stream = 0) -> void {
+  auto mesh_gradients(const Vec3_t &vertices,
+                      const TriangleIdx_t &triangle_indices,
+                      VertexGradResult_t &output_gradients,
+                      SingleScalar_t &epsilon_gradient, float beta = -1.F,
+                      float epsilon = 0.004F, const uint64_t stream = 0)
+      -> void {
 
     if (vertices.device_id() != triangle_indices.device_id()) {
       throw std::runtime_error(
@@ -1111,14 +1116,17 @@ public:
       throw std::runtime_error(
           "Shape[0] of vertices must be equal to shape[0] of output_gradients");
     }
-    m_impl.mesh_gradients(vertices.data(), triangle_indices.data(), vertices.shape(0),
-                   triangle_indices.shape(0), output_gradients.data(),
-                   epsilon_gradient.data(), beta, epsilon, stream);
+    m_impl.mesh_gradients(vertices.data(), triangle_indices.data(),
+                          vertices.shape(0), triangle_indices.shape(0),
+                          output_gradients.data(), epsilon_gradient.data(),
+                          beta, epsilon, stream);
   }
   // Triangles
-  auto triangle_gradients(const Triangle_t &triangles, GradResult_t &output_gradients,
-               SingleScalar_t &epsilon_gradient, float beta = -1.F,
-               float epsilon = 0.004F, const uint64_t stream = 0) -> void {
+  auto triangle_gradients(const Triangle_t &triangles,
+                          GradResult_t &output_gradients,
+                          SingleScalar_t &epsilon_gradient, float beta = -1.F,
+                          float epsilon = 0.004F, const uint64_t stream = 0)
+      -> void {
     if (triangles.device_id() != output_gradients.device_id()) {
       throw std::runtime_error(
           "triangles and output_gradients must be on the same CUDA device.");
@@ -1129,29 +1137,37 @@ public:
     }
 
     m_impl.triangle_gradients(triangles.data(), triangles.shape(0),
-                   output_gradients.data(), epsilon_gradient.data(), beta,
-                   epsilon, stream);
+                              output_gradients.data(), epsilon_gradient.data(),
+                              beta, epsilon, stream);
   }
 
   // Epsilon-only gradients (no per-primitive output accumulation or scatter)
-  auto point_normal_epsilon_gradient(const Vec3_t &points, const Vec3_t &scaled_normals,
-               SingleScalar_t &epsilon_gradient, float beta = -1.F,
-               float epsilon = 0.004F, const uint64_t stream = 0) -> void {
-    m_impl.point_normal_gradients(points.data(), scaled_normals.data(), points.shape(0),
-                   nullptr, epsilon_gradient.data(), beta, epsilon, stream, false);
+  auto point_normal_epsilon_gradient(const Vec3_t &points,
+                                     const Vec3_t &scaled_normals,
+                                     SingleScalar_t &epsilon_gradient,
+                                     float beta = -1.F, float epsilon = 0.004F,
+                                     const uint64_t stream = 0) -> void {
+    m_impl.point_normal_gradients(
+        points.data(), scaled_normals.data(), points.shape(0), nullptr,
+        epsilon_gradient.data(), beta, epsilon, stream, false);
   }
-  auto mesh_epsilon_gradient(const Vec3_t &vertices, const TriangleIdx_t &triangle_indices,
-               SingleScalar_t &epsilon_gradient, float beta = -1.F,
-               float epsilon = 0.004F, const uint64_t stream = 0) -> void {
-    m_impl.mesh_gradients(vertices.data(), triangle_indices.data(), vertices.shape(0),
-                   triangle_indices.shape(0), nullptr, epsilon_gradient.data(),
-                   beta, epsilon, stream, false);
+  auto mesh_epsilon_gradient(const Vec3_t &vertices,
+                             const TriangleIdx_t &triangle_indices,
+                             SingleScalar_t &epsilon_gradient,
+                             float beta = -1.F, float epsilon = 0.004F,
+                             const uint64_t stream = 0) -> void {
+    m_impl.mesh_gradients(vertices.data(), triangle_indices.data(),
+                          vertices.shape(0), triangle_indices.shape(0), nullptr,
+                          epsilon_gradient.data(), beta, epsilon, stream,
+                          false);
   }
   auto triangle_epsilon_gradient(const Triangle_t &triangles,
-               SingleScalar_t &epsilon_gradient, float beta = -1.F,
-               float epsilon = 0.004F, const uint64_t stream = 0) -> void {
-    m_impl.triangle_gradients(triangles.data(), triangles.shape(0),
-                   nullptr, epsilon_gradient.data(), beta, epsilon, stream, false);
+                                 SingleScalar_t &epsilon_gradient,
+                                 float beta = -1.F, float epsilon = 0.004F,
+                                 const uint64_t stream = 0) -> void {
+    m_impl.triangle_gradients(triangles.data(), triangles.shape(0), nullptr,
+                              epsilon_gradient.data(), beta, epsilon, stream,
+                              false);
   }
 
   [[nodiscard]] auto dump() const -> std::string {
@@ -1172,9 +1188,8 @@ public:
     is_backend_triangle = true;
   }
 
-  WindingField(const Vec3_t &vertices,
-                       const TriangleIdx_t &triangle_indices,
-                       const uint64_t stream) {
+  WindingField(const Vec3_t &vertices, const TriangleIdx_t &triangle_indices,
+               const uint64_t stream) {
     if (vertices.device_id() != triangle_indices.device_id()) {
       throw std::runtime_error(
           "Vertices and triangle_indices must be on the same CUDA device.");
@@ -1187,7 +1202,7 @@ public:
 
   // --- Point Cloud Constructor ---
   WindingField(const Vec3_t &points, const Vec3_t &normals,
-                       const uint64_t stream) {
+               const uint64_t stream) {
     if (points.device_id() != normals.device_id()) {
       throw std::runtime_error(
           "Points and Normals must be on the same CUDA device.");
@@ -1204,32 +1219,31 @@ public:
   }
 
   auto evaluate(const Vec3_t &queries, Scalar_t &out_winding_numbers,
-               const float beta = -1.F, const float epsilon = 0.004F,
-               const size_t stream = 0) -> void {
+                const float beta = -1.F, const float epsilon = 0.004F,
+                const size_t stream = 0) -> void {
     size_t n = queries.shape(0);
 
     if (is_backend_triangle) {
       m_impl_tri->evaluate(queries.data(), n, out_winding_numbers.data(), beta,
-                          epsilon, stream);
+                           epsilon, stream);
     } else {
       m_impl_pn->evaluate(queries.data(), n, out_winding_numbers.data(), beta,
-                         epsilon, stream);
+                          epsilon, stream);
     }
   }
 
-  auto
-  query_gradients(const Scalar_t &grad_output, const Vec3_t &queries,
-                          Vec3_t &out_query_gradients, const float beta = -1.F,
-                          const float epsilon = 0.004F, const size_t stream = 0)
+  auto query_gradients(const Scalar_t &grad_output, const Vec3_t &queries,
+                       Vec3_t &out_query_gradients, const float beta = -1.F,
+                       const float epsilon = 0.004F, const size_t stream = 0)
       -> void {
     if (is_backend_triangle) {
-      m_impl_tri->query_gradients(
-          grad_output.data(), queries.data(), queries.shape(0),
-          out_query_gradients.data(), beta, epsilon, stream);
+      m_impl_tri->query_gradients(grad_output.data(), queries.data(),
+                                  queries.shape(0), out_query_gradients.data(),
+                                  beta, epsilon, stream);
     } else {
-      m_impl_pn->query_gradients(
-          grad_output.data(), queries.data(), queries.shape(0),
-          out_query_gradients.data(), beta, epsilon, stream);
+      m_impl_pn->query_gradients(grad_output.data(), queries.data(),
+                                 queries.shape(0), out_query_gradients.data(),
+                                 beta, epsilon, stream);
     }
   }
 
@@ -1250,11 +1264,9 @@ private:
   std::unique_ptr<WindingFieldImpl<Triangle>> m_impl_tri;
 
   // Internal constructor used by factory methods
-  explicit WindingField(
-      std::unique_ptr<WindingFieldImpl<PointNormal>> backend)
+  explicit WindingField(std::unique_ptr<WindingFieldImpl<PointNormal>> backend)
       : m_impl_pn(std::move(backend)) {}
-  explicit WindingField(
-      std::unique_ptr<WindingFieldImpl<Triangle>> backend)
+  explicit WindingField(std::unique_ptr<WindingFieldImpl<Triangle>> backend)
       : m_impl_tri(std::move(backend)) {}
 };
 
@@ -1277,15 +1289,14 @@ public:
   [[nodiscard]] virtual auto dimension() const -> uint32_t = 0;
 
   virtual auto evaluate(const float *queries, size_t query_count,
-                       float *out_payload, float beta, float epsilon,
-                       size_t stream, bool use_kahan = false) const -> void = 0;
-
-  virtual auto query_gradients(const float *grad_output,
-                                       const float *queries, size_t query_count,
-                                       float *out_query_gradients, float beta,
-                                       float epsilon, size_t stream,
-                                       bool use_kahan = false) const
+                        float *out_payload, float beta, float epsilon,
+                        size_t stream, bool use_kahan = false) const
       -> void = 0;
+
+  virtual auto query_gradients(const float *grad_output, const float *queries,
+                               size_t query_count, float *out_query_gradients,
+                               float beta, float epsilon, size_t stream,
+                               bool use_kahan = false) const -> void = 0;
 
   [[nodiscard]] virtual auto dump() const -> std::string = 0;
 };
@@ -1293,9 +1304,8 @@ public:
 template <IsGeometry Geometry, uint32_t D_bucket>
 class PayloadBackendImpl final : public IPayloadBackendBase {
 public:
-  PayloadBackendImpl(
-      std::unique_ptr<PayloadFieldImpl<Geometry, D_bucket>> impl,
-      uint32_t d_user)
+  PayloadBackendImpl(std::unique_ptr<PayloadFieldImpl<Geometry, D_bucket>> impl,
+                     uint32_t d_user)
       : m_impl(std::move(impl)), m_dim_user(d_user) {}
 
   [[nodiscard]] auto dimension() const -> uint32_t override {
@@ -1303,19 +1313,19 @@ public:
   }
 
   auto evaluate(const float *queries, size_t query_count, float *out_payload,
-               float beta, float epsilon, size_t stream,
-               bool use_kahan = false) const -> void override {
-    m_impl->evaluate(queries, query_count, out_payload, beta, epsilon,
-                            stream, use_kahan);
+                float beta, float epsilon, size_t stream,
+                bool use_kahan = false) const -> void override {
+    m_impl->evaluate(queries, query_count, out_payload, beta, epsilon, stream,
+                     use_kahan);
   }
 
   auto query_gradients(const float *grad_output, const float *queries,
-                               size_t query_count, float *out_query_gradients,
-                               float beta, float epsilon, size_t stream,
-                               bool use_kahan = false) const -> void override {
+                       size_t query_count, float *out_query_gradients,
+                       float beta, float epsilon, size_t stream,
+                       bool use_kahan = false) const -> void override {
     m_impl->query_gradients(grad_output, queries, query_count,
-                                            out_query_gradients, beta, epsilon,
-                                            stream, use_kahan);
+                            out_query_gradients, beta, epsilon, stream,
+                            use_kahan);
   }
 
   [[nodiscard]] auto dump() const -> std::string override {
@@ -1379,8 +1389,7 @@ public:
   // --- Shared-vertex mesh ---
   PayloadField(const Vec3_t &vertices, const TriangleIdx_t &triangle_indices,
                const Payload_t &payload, const uint64_t stream = 0)
-      : m_impl{make_mesh_impl(vertices, triangle_indices, payload, stream)} {
-  }
+      : m_impl{make_mesh_impl(vertices, triangle_indices, payload, stream)} {}
 
   // --- Point cloud ---
   PayloadField(const Vec3_t &points, const Vec3_t &scaled_normals,
@@ -1388,9 +1397,10 @@ public:
       : m_impl{make_point_impl(points, scaled_normals, payload, stream)} {}
 
   // --- Forward ---
-  auto evaluate(const Vec3_t &queries, Payload_t &out_payload, float beta = -1.F,
-               float epsilon = 0.004F, const uint64_t stream = 0,
-               const bool use_kahan = false) const -> void {
+  auto evaluate(const Vec3_t &queries, Payload_t &out_payload,
+                float beta = -1.F, float epsilon = 0.004F,
+                const uint64_t stream = 0, const bool use_kahan = false) const
+      -> void {
     if (out_payload.shape(0) != queries.shape(0)) {
       throw std::runtime_error(
           "Shape[0] of queries must equal shape[0] of out_payload.");
@@ -1401,16 +1411,14 @@ public:
                       out_payload.shape(1), m_impl->dimension()));
     }
     m_impl->evaluate(queries.data(), queries.shape(0), out_payload.data(), beta,
-                    epsilon, stream, use_kahan);
+                     epsilon, stream, use_kahan);
   }
 
   // --- Query gradients ---
-  auto query_gradients(const Payload_t &grad_output,
-                               const Vec3_t &queries,
-                               Vec3_t &out_query_gradients, float beta = -1.F,
-                               float epsilon = 0.004F,
-                               const uint64_t stream = 0,
-                               bool use_kahan = false) const -> void {
+  auto query_gradients(const Payload_t &grad_output, const Vec3_t &queries,
+                       Vec3_t &out_query_gradients, float beta = -1.F,
+                       float epsilon = 0.004F, const uint64_t stream = 0,
+                       bool use_kahan = false) const -> void {
     if (grad_output.shape(0) != queries.shape(0)) {
       throw std::runtime_error(
           "Shape[0] of grad_output must equal shape[0] of queries.");
@@ -1427,9 +1435,9 @@ public:
     if (out_query_gradients.shape(1) != 3) {
       throw std::runtime_error("Shape[1] of out_query_gradients must be 3.");
     }
-    m_impl->query_gradients(
-        grad_output.data(), queries.data(), queries.shape(0),
-        out_query_gradients.data(), beta, epsilon, stream, use_kahan);
+    m_impl->query_gradients(grad_output.data(), queries.data(),
+                            queries.shape(0), out_query_gradients.data(), beta,
+                            epsilon, stream, use_kahan);
   }
 
   [[nodiscard]] auto dump() const -> std::string { return m_impl->dump(); }
@@ -1440,24 +1448,23 @@ public:
 
 private:
   static auto make_triangle_impl(const Triangle_t &triangles,
-                                    const Payload_t &payload, uint64_t stream)
+                                 const Payload_t &payload, uint64_t stream)
       -> std::unique_ptr<IPayloadBackendBase> {
     const auto d_user = static_cast<uint32_t>(payload.shape(1));
     const uint32_t d_bucket = resolve_payload_bucket(d_user);
     return dispatch_payload_dim(
         d_bucket, [&]<uint32_t D>() -> std::unique_ptr<IPayloadBackendBase> {
-          auto impl =
-              PayloadFieldImpl<Triangle, D>::CreateFromTriangles(
-                  triangles.data(), payload.data(), triangles.shape(0), d_user,
-                  triangles.device_id(), stream);
+          auto impl = PayloadFieldImpl<Triangle, D>::CreateFromTriangles(
+              triangles.data(), payload.data(), triangles.shape(0), d_user,
+              triangles.device_id(), stream);
           return std::make_unique<PayloadBackendImpl<Triangle, D>>(
               std::move(impl), d_user);
         });
   }
 
   static auto make_mesh_impl(const Vec3_t &vertices,
-                                const TriangleIdx_t &triangle_indices,
-                                const Payload_t &payload, uint64_t stream)
+                             const TriangleIdx_t &triangle_indices,
+                             const Payload_t &payload, uint64_t stream)
       -> std::unique_ptr<IPayloadBackendBase> {
     const auto d_user = static_cast<uint32_t>(payload.shape(1));
     const uint32_t d_bucket = resolve_payload_bucket(d_user);
@@ -1473,17 +1480,16 @@ private:
   }
 
   static auto make_point_impl(const Vec3_t &points,
-                                 const Vec3_t &scaled_normals,
-                                 const Payload_t &payload, uint64_t stream)
+                              const Vec3_t &scaled_normals,
+                              const Payload_t &payload, uint64_t stream)
       -> std::unique_ptr<IPayloadBackendBase> {
     const auto d_user = static_cast<uint32_t>(payload.shape(1));
     const uint32_t d_bucket = resolve_payload_bucket(d_user);
     return dispatch_payload_dim(
         d_bucket, [&]<uint32_t D>() -> std::unique_ptr<IPayloadBackendBase> {
-          auto impl =
-              PayloadFieldImpl<PointNormal, D>::CreateFromPoints(
-                  points.data(), scaled_normals.data(), payload.data(),
-                  points.shape(0), d_user, points.device_id(), stream);
+          auto impl = PayloadFieldImpl<PointNormal, D>::CreateFromPoints(
+              points.data(), scaled_normals.data(), payload.data(),
+              points.shape(0), d_user, points.device_id(), stream);
           return std::make_unique<PayloadBackendImpl<PointNormal, D>>(
               std::move(impl), d_user);
         });
@@ -1501,26 +1507,26 @@ public:
 
   [[nodiscard]] virtual auto dimension() const -> uint32_t = 0;
 
-  virtual auto point_normal_gradients(const float *points,
-                                    const float *scaled_normals,
-                                    const float *payload, size_t geometry_count,
-                                    float *gradients, float *epsilon_gradient,
-                                    float beta, float epsilon, size_t stream,
-                                    bool use_kahan) const -> void = 0;
+  virtual auto
+  point_normal_gradients(const float *points, const float *scaled_normals,
+                         const float *payload, size_t geometry_count,
+                         float *gradients, float *epsilon_gradient, float beta,
+                         float epsilon, size_t stream, bool use_kahan) const
+      -> void = 0;
 
-  virtual auto triangle_gradients(const float *triangles,
-                                     const float *payload,
-                                     size_t geometry_count, float *gradients,
-                                     float *epsilon_gradient, float beta,
-                                     float epsilon, size_t stream,
-                                     bool use_kahan) const -> void = 0;
+  virtual auto triangle_gradients(const float *triangles, const float *payload,
+                                  size_t geometry_count, float *gradients,
+                                  float *epsilon_gradient, float beta,
+                                  float epsilon, size_t stream,
+                                  bool use_kahan) const -> void = 0;
 
   virtual auto mesh_gradients(const float *vertices,
-                            const uint32_t *triangle_indices,
-                            const float *payload, size_t vertex_count,
-                            size_t triangle_count, float *vertex_gradients,
-                            float *epsilon_gradient, float beta, float epsilon,
-                            size_t stream, bool use_kahan) const -> void = 0;
+                              const uint32_t *triangle_indices,
+                              const float *payload, size_t vertex_count,
+                              size_t triangle_count, float *vertex_gradients,
+                              float *epsilon_gradient, float beta,
+                              float epsilon, size_t stream,
+                              bool use_kahan) const -> void = 0;
 
   // Gradient w.r.t. the payload: out[i, :] = sum_j w_i(q_j) * g_j.
   virtual auto payload_gradients_point_normal(
@@ -1528,15 +1534,18 @@ public:
       float *payload_gradients, float beta, float epsilon, size_t stream,
       bool use_kahan) const -> void = 0;
 
-  virtual auto payload_gradients_triangle(
-      const float *triangles, size_t geometry_count, float *payload_gradients,
-      float beta, float epsilon, size_t stream, bool use_kahan) const
-      -> void = 0;
+  virtual auto payload_gradients_triangle(const float *triangles,
+                                          size_t geometry_count,
+                                          float *payload_gradients, float beta,
+                                          float epsilon, size_t stream,
+                                          bool use_kahan) const -> void = 0;
 
-  virtual auto payload_gradients_mesh(
-      const float *vertices, const uint32_t *triangle_indices,
-      size_t triangle_count, float *payload_gradients, float beta,
-      float epsilon, size_t stream, bool use_kahan) const -> void = 0;
+  virtual auto payload_gradients_mesh(const float *vertices,
+                                      const uint32_t *triangle_indices,
+                                      size_t triangle_count,
+                                      float *payload_gradients, float beta,
+                                      float epsilon, size_t stream,
+                                      bool use_kahan) const -> void = 0;
 
   [[nodiscard]] virtual auto dump() const -> std::string = 0;
 };
@@ -1554,15 +1563,15 @@ public:
   }
 
   auto point_normal_gradients(const float *points, const float *scaled_normals,
-                            const float *payload, size_t geometry_count,
-                            float *gradients, float *epsilon_gradient,
-                            float beta, float epsilon, size_t stream,
-                            bool use_kahan) const -> void override {
+                              const float *payload, size_t geometry_count,
+                              float *gradients, float *epsilon_gradient,
+                              float beta, float epsilon, size_t stream,
+                              bool use_kahan) const -> void override {
     if constexpr (std::is_same_v<Geometry, PointNormal>) {
       m_impl->evaluate(reinterpret_cast<const Vec3 *>(points),
-                      reinterpret_cast<const Vec3 *>(scaled_normals), payload,
-                      geometry_count, gradients, epsilon_gradient, beta,
-                      epsilon, stream, use_kahan);
+                       reinterpret_cast<const Vec3 *>(scaled_normals), payload,
+                       geometry_count, gradients, epsilon_gradient, beta,
+                       epsilon, stream, use_kahan);
     } else {
       throw std::runtime_error(
           "point_normal_gradients called on a triangle-typed backend.");
@@ -1570,14 +1579,14 @@ public:
   }
 
   auto triangle_gradients(const float *triangles, const float *payload,
-                             size_t geometry_count, float *gradients,
-                             float *epsilon_gradient, float beta, float epsilon,
-                             size_t stream, bool use_kahan) const
+                          size_t geometry_count, float *gradients,
+                          float *epsilon_gradient, float beta, float epsilon,
+                          size_t stream, bool use_kahan) const
       -> void override {
     if constexpr (std::is_same_v<Geometry, Triangle>) {
       m_impl->evaluate(reinterpret_cast<const Triangle *>(triangles), payload,
-                      geometry_count, gradients, epsilon_gradient, beta,
-                      epsilon, stream, use_kahan);
+                       geometry_count, gradients, epsilon_gradient, beta,
+                       epsilon, stream, use_kahan);
     } else {
       throw std::runtime_error(
           "triangle_gradients called on a point-normal-typed backend.");
@@ -1585,43 +1594,45 @@ public:
   }
 
   auto mesh_gradients(const float *vertices, const uint32_t *triangle_indices,
-                    const float *payload, size_t vertex_count,
-                    size_t triangle_count, float *vertex_gradients,
-                    float *epsilon_gradient, float beta, float epsilon,
-                    size_t stream, bool use_kahan) const -> void override {
+                      const float *payload, size_t vertex_count,
+                      size_t triangle_count, float *vertex_gradients,
+                      float *epsilon_gradient, float beta, float epsilon,
+                      size_t stream, bool use_kahan) const -> void override {
     if constexpr (std::is_same_v<Geometry, Triangle>) {
       m_impl->evaluate(vertices, triangle_indices, payload, vertex_count,
-                      triangle_count, vertex_gradients, epsilon_gradient, beta,
-                      epsilon, stream, use_kahan);
+                       triangle_count, vertex_gradients, epsilon_gradient, beta,
+                       epsilon, stream, use_kahan);
     } else {
       throw std::runtime_error(
           "mesh_gradients called on a point-normal-typed backend.");
     }
   }
 
-  auto payload_gradients_point_normal(
-      const float *points, const float *scaled_normals, size_t geometry_count,
-      float *payload_gradients, float beta, float epsilon, size_t stream,
-      bool use_kahan) const -> void override {
+  auto payload_gradients_point_normal(const float *points,
+                                      const float *scaled_normals,
+                                      size_t geometry_count,
+                                      float *payload_gradients, float beta,
+                                      float epsilon, size_t stream,
+                                      bool use_kahan) const -> void override {
     if constexpr (std::is_same_v<Geometry, PointNormal>) {
-      m_impl->payload_gradients(
-          reinterpret_cast<const Vec3 *>(points),
-          reinterpret_cast<const Vec3 *>(scaled_normals), geometry_count,
-          payload_gradients, beta, epsilon, stream, use_kahan);
+      m_impl->payload_gradients(reinterpret_cast<const Vec3 *>(points),
+                                reinterpret_cast<const Vec3 *>(scaled_normals),
+                                geometry_count, payload_gradients, beta,
+                                epsilon, stream, use_kahan);
     } else {
       throw std::runtime_error("payload_gradients_point_normal called "
                                "on a triangle-typed backend.");
     }
   }
 
-  auto payload_gradients_triangle(
-      const float *triangles, size_t geometry_count, float *payload_gradients,
-      float beta, float epsilon, size_t stream, bool use_kahan) const
-      -> void override {
+  auto payload_gradients_triangle(const float *triangles, size_t geometry_count,
+                                  float *payload_gradients, float beta,
+                                  float epsilon, size_t stream,
+                                  bool use_kahan) const -> void override {
     if constexpr (std::is_same_v<Geometry, Triangle>) {
-      m_impl->payload_gradients(
-          reinterpret_cast<const Triangle *>(triangles), geometry_count,
-          payload_gradients, beta, epsilon, stream, use_kahan);
+      m_impl->payload_gradients(reinterpret_cast<const Triangle *>(triangles),
+                                geometry_count, payload_gradients, beta,
+                                epsilon, stream, use_kahan);
     } else {
       throw std::runtime_error("payload_gradients_triangle called "
                                "on a point-normal-typed backend.");
@@ -1629,15 +1640,14 @@ public:
   }
 
   auto payload_gradients_mesh(const float *vertices,
-                                     const uint32_t *triangle_indices,
-                                     size_t triangle_count,
-                                     float *payload_gradients, float beta,
-                                     float epsilon, size_t stream,
-                                     bool use_kahan) const -> void override {
+                              const uint32_t *triangle_indices,
+                              size_t triangle_count, float *payload_gradients,
+                              float beta, float epsilon, size_t stream,
+                              bool use_kahan) const -> void override {
     if constexpr (std::is_same_v<Geometry, Triangle>) {
-      m_impl->payload_gradients(vertices, triangle_indices,
-                                           triangle_count, payload_gradients,
-                                           beta, epsilon, stream, use_kahan);
+      m_impl->payload_gradients(vertices, triangle_indices, triangle_count,
+                                payload_gradients, beta, epsilon, stream,
+                                use_kahan);
     } else {
       throw std::runtime_error("payload_gradients_mesh called on a "
                                "point-normal-typed backend.");
@@ -1664,9 +1674,8 @@ private:
 
 class PayloadFieldAdjoint {
 public:
-  PayloadFieldAdjoint(const Vec3_t &queries,
-                               const Payload_t &grad_output,
-                               const uint64_t stream = 0)
+  PayloadFieldAdjoint(const Vec3_t &queries, const Payload_t &grad_output,
+                      const uint64_t stream = 0)
       : m_queries{queries}, m_grad_output{grad_output},
         m_d_user{static_cast<uint32_t>(grad_output.shape(1))},
         m_d_bucket{resolve_payload_bucket(m_d_user)},
@@ -1684,12 +1693,12 @@ public:
   ~PayloadFieldAdjoint() = default;
 
   // --- PointNormal ---
-  auto point_normal_gradients(const Vec3_t &points, const Vec3_t &scaled_normals,
-                            const Payload_t &payload,
-                            GradResult_t &out_gradients,
-                            SingleScalar_t &epsilon_gradient, float beta = -1.F,
-                            float epsilon = 0.004F, const uint64_t stream = 0,
-                            bool use_kahan = false) -> void {
+  auto
+  point_normal_gradients(const Vec3_t &points, const Vec3_t &scaled_normals,
+                         const Payload_t &payload, GradResult_t &out_gradients,
+                         SingleScalar_t &epsilon_gradient, float beta = -1.F,
+                         float epsilon = 0.004F, const uint64_t stream = 0,
+                         bool use_kahan = false) -> void {
     if (points.device_id() != scaled_normals.device_id()) {
       throw std::runtime_error(
           "points and scaled_normals must be on the same CUDA device.");
@@ -1730,13 +1739,11 @@ public:
   }
 
   // --- Triangle soup ---
-  auto triangle_gradients(const Triangle_t &triangles,
-                             const Payload_t &payload,
-                             GradResult_t &out_gradients,
-                             SingleScalar_t &epsilon_gradient,
-                             float beta = -1.F, float epsilon = 0.004F,
-                             const uint64_t stream = 0, bool use_kahan = false)
-      -> void {
+  auto triangle_gradients(const Triangle_t &triangles, const Payload_t &payload,
+                          GradResult_t &out_gradients,
+                          SingleScalar_t &epsilon_gradient, float beta = -1.F,
+                          float epsilon = 0.004F, const uint64_t stream = 0,
+                          bool use_kahan = false) -> void {
     if (triangles.device_id() != payload.device_id()) {
       throw std::runtime_error(
           "triangles and payload must be on the same CUDA device.");
@@ -1763,18 +1770,19 @@ public:
     }
     ensure_tri_backend();
     m_tri_impl->triangle_gradients(triangles.data(), payload.data(),
-                                      triangles.shape(0), out_gradients.data(),
-                                      epsilon_gradient.data(), beta, epsilon,
-                                      stream, use_kahan);
+                                   triangles.shape(0), out_gradients.data(),
+                                   epsilon_gradient.data(), beta, epsilon,
+                                   stream, use_kahan);
   }
 
   // --- Mesh ---
   auto mesh_gradients(const Vec3_t &vertices,
-                    const TriangleIdx_t &triangle_indices,
-                    const Payload_t &payload, VertexGradResult_t &out_gradients,
-                    SingleScalar_t &epsilon_gradient, float beta = -1.F,
-                    float epsilon = 0.004F, const uint64_t stream = 0,
-                    bool use_kahan = false) -> void {
+                      const TriangleIdx_t &triangle_indices,
+                      const Payload_t &payload,
+                      VertexGradResult_t &out_gradients,
+                      SingleScalar_t &epsilon_gradient, float beta = -1.F,
+                      float epsilon = 0.004F, const uint64_t stream = 0,
+                      bool use_kahan = false) -> void {
     if (vertices.device_id() != triangle_indices.device_id()) {
       throw std::runtime_error(
           "vertices and triangle_indices must be on the same CUDA device.");
@@ -1918,8 +1926,9 @@ public:
     ensure_tri_backend();
     m_tri_impl->mesh_gradients(
         vertices.data(), triangle_indices.data(), payload.data(),
-        vertices.shape(0), triangle_indices.shape(0), /*vertex_gradients=*/nullptr,
-        epsilon_gradient.data(), beta, epsilon, stream, use_kahan);
+        vertices.shape(0), triangle_indices.shape(0),
+        /*vertex_gradients=*/nullptr, epsilon_gradient.data(), beta, epsilon,
+        stream, use_kahan);
   }
 
   // =======================================================================
@@ -1928,10 +1937,12 @@ public:
   // =======================================================================
 
   // --- PointNormal ---
-  auto payload_gradients_point_normal(
-      const Vec3_t &points, const Vec3_t &scaled_normals,
-      Payload_t &out_gradients, float beta = -1.F, float epsilon = 0.004F,
-      const uint64_t stream = 0, bool use_kahan = false) -> void {
+  auto payload_gradients_point_normal(const Vec3_t &points,
+                                      const Vec3_t &scaled_normals,
+                                      Payload_t &out_gradients,
+                                      float beta = -1.F, float epsilon = 0.004F,
+                                      const uint64_t stream = 0,
+                                      bool use_kahan = false) -> void {
     if (points.device_id() != scaled_normals.device_id()) {
       throw std::runtime_error(
           "points and scaled_normals must be on the same CUDA device.");
@@ -1965,11 +1976,10 @@ public:
 
   // --- Triangle soup ---
   auto payload_gradients_triangle(const Triangle_t &triangles,
-                                               Payload_t &out_gradients,
-                                               float beta = -1.F,
-                                               float epsilon = 0.004F,
-                                               const uint64_t stream = 0,
-                                               bool use_kahan = false) -> void {
+                                  Payload_t &out_gradients, float beta = -1.F,
+                                  float epsilon = 0.004F,
+                                  const uint64_t stream = 0,
+                                  bool use_kahan = false) -> void {
     if (triangles.device_id() != out_gradients.device_id()) {
       throw std::runtime_error(
           "triangles and out_gradients must be on the same CUDA device.");
@@ -1988,18 +1998,17 @@ public:
           out_gradients.shape(1), m_d_user));
     }
     ensure_tri_backend();
-    m_tri_impl->payload_gradients_triangle(
-        triangles.data(), triangles.shape(0), out_gradients.data(), beta,
-        epsilon, stream, use_kahan);
+    m_tri_impl->payload_gradients_triangle(triangles.data(), triangles.shape(0),
+                                           out_gradients.data(), beta, epsilon,
+                                           stream, use_kahan);
   }
 
   // --- Mesh (output is per triangle, not per vertex) ---
   auto payload_gradients_mesh(const Vec3_t &vertices,
-                                      const TriangleIdx_t &triangle_indices,
-                                      Payload_t &out_gradients,
-                                      float beta = -1.F, float epsilon = 0.004F,
-                                      const uint64_t stream = 0,
-                                      bool use_kahan = false) -> void {
+                              const TriangleIdx_t &triangle_indices,
+                              Payload_t &out_gradients, float beta = -1.F,
+                              float epsilon = 0.004F, const uint64_t stream = 0,
+                              bool use_kahan = false) -> void {
     if (vertices.device_id() != triangle_indices.device_id()) {
       throw std::runtime_error(
           "vertices and triangle_indices must be on the same CUDA device.");
@@ -3343,7 +3352,7 @@ NB_MODULE(winder_module, m) {
           "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
           "winder.types.float32, winder.types.cuda], "
           "epsilon: float = 0.004, "
-          "stream: int = 0, use_kahan: bool = False) -> None"),
+          "stream: int = 0, use_kahan: bool = True) -> None"),
       (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
                 respect to the regularization scale `epsilon`, for an oriented
@@ -3381,14 +3390,14 @@ NB_MODULE(winder_module, m) {
                     (1,) float32 CUDA array pre-allocated by the caller. Will
                     be filled with dL/depsilon.
             )doc") +
-          EPSILON_DOC + R"doc(
+         EPSILON_DOC + R"doc(
                 `stream` : int, optional
                     The raw 64-bit identifier (handle) of a CUDA stream.
                     Allows enqueuing operations asynchronously within deep learning frameworks.
                     For example, in PyTorch pass: `torch.cuda.current_stream().cuda_stream`.
                     Default is 0 (the default/null stream).
             )doc" +
-          USE_KAHAN_DOC)
+         USE_KAHAN_DOC)
             .c_str());
 
   m.def(
@@ -3417,7 +3426,7 @@ NB_MODULE(winder_module, m) {
           "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
           "winder.types.float32, winder.types.cuda], "
           "epsilon: float = 0.004, "
-          "stream: int = 0, use_kahan: bool = False) -> None"),
+          "stream: int = 0, use_kahan: bool = True) -> None"),
       (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
                 respect to the regularization scale `epsilon`, for a
@@ -3455,14 +3464,14 @@ NB_MODULE(winder_module, m) {
                     (1,) float32 CUDA array pre-allocated by the caller. Will
                     be filled with dL/depsilon.
             )doc") +
-          EPSILON_DOC + R"doc(
+         EPSILON_DOC + R"doc(
                 `stream` : int, optional
                     The raw 64-bit identifier (handle) of a CUDA stream.
                     Allows enqueuing operations asynchronously within deep learning frameworks.
                     For example, in PyTorch pass: `torch.cuda.current_stream().cuda_stream`.
                     Default is 0 (the default/null stream).
             )doc" +
-          USE_KAHAN_DOC)
+         USE_KAHAN_DOC)
             .c_str());
 
   m.def(
@@ -3490,7 +3499,7 @@ NB_MODULE(winder_module, m) {
           "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
           "winder.types.float32, winder.types.cuda], "
           "epsilon: float = 0.004, "
-          "stream: int = 0, use_kahan: bool = False) -> None"),
+          "stream: int = 0, use_kahan: bool = True) -> None"),
       (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
                 respect to the regularization scale `epsilon`, for an explicit
@@ -3524,14 +3533,14 @@ NB_MODULE(winder_module, m) {
                     (1,) float32 CUDA array pre-allocated by the caller. Will
                     be filled with dL/depsilon.
             )doc") +
-          EPSILON_DOC + R"doc(
+         EPSILON_DOC + R"doc(
                 `stream` : int, optional
                     The raw 64-bit identifier (handle) of a CUDA stream.
                     Allows enqueuing operations asynchronously within deep learning frameworks.
                     For example, in PyTorch pass: `torch.cuda.current_stream().cuda_stream`.
                     Default is 0 (the default/null stream).
             )doc" +
-          USE_KAHAN_DOC)
+         USE_KAHAN_DOC)
             .c_str());
 
   m.def("brute_force_payload_field_grad_wrt_geometry_point_normal",
@@ -4129,8 +4138,7 @@ NB_MODULE(winder_module, m) {
             )doc")
                .c_str())
 
-      .def("query_gradients",
-           &WindingField::query_gradients, "grad_output"_a,
+      .def("query_gradients", &WindingField::query_gradients, "grad_output"_a,
            "queries"_a, "out_query_gradients"_a, "beta"_a = -1.F,
            "epsilon"_a = 0.004F, "stream"_a = 0,
            nb::sig("def query_gradients(self, grad_output: "
@@ -4211,8 +4219,7 @@ NB_MODULE(winder_module, m) {
                .c_str())
 
       // --- Utilities -------------------------------------------------------
-      .def("dump", &WindingField::dump,
-           nb::sig("def dump(self) -> str"),
+      .def("dump", &WindingField::dump, nb::sig("def dump(self) -> str"),
            R"doc(
             Returns a detailed .dot string representation of the internal BVH8 Tree.
           )doc");
@@ -4251,11 +4258,19 @@ NB_MODULE(winder_module, m) {
                     )doc")
 
       // --- epsilon-only gradients (dL/dε only, no per-primitive outputs) -----
-      .def("mesh_epsilon_gradient",
-           &WindingFieldAdjoint::mesh_epsilon_gradient,
+      .def("mesh_epsilon_gradient", &WindingFieldAdjoint::mesh_epsilon_gradient,
            "vertices"_a, "triangle_indices"_a, "epsilon_gradient"_a,
            "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
-           nb::sig("def mesh_epsilon_gradient(self, vertices: winder.types.Array[winder.types.Shape[winder.types.K, typing.Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.uint32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0) -> None"),
+           nb::sig("def mesh_epsilon_gradient(self, vertices: "
+                   "winder.types.Array[winder.types.Shape[winder.types.K, "
+                   "typing.Literal[3]], winder.types.float32, "
+                   "winder.types.cuda], triangle_indices: "
+                   "winder.types.Array[winder.types.Shape[winder.types.N, "
+                   "typing.Literal[3]], winder.types.uint32, "
+                   "winder.types.cuda], epsilon_gradient: "
+                   "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
+                   "winder.types.float32, winder.types.cuda], beta: float = "
+                   "-1, epsilon: float = 0.004, stream: int = 0) -> None"),
            (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
                 respect to the regularization scale `epsilon`, for a
@@ -4294,12 +4309,19 @@ NB_MODULE(winder_module, m) {
                     Default is 0 (default/null stream).
             )doc")
                .c_str())
-      .def("triangle_epsilon_gradient",
-           &WindingFieldAdjoint::triangle_epsilon_gradient,
-           "triangles"_a, "epsilon_gradient"_a, "beta"_a = -1.F,
-           "epsilon"_a = 0.004F, "stream"_a = 0,
-           nb::sig("def triangle_epsilon_gradient(self, triangles: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3], typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0) -> None"),
-           (std::string(R"doc(
+      .def(
+          "triangle_epsilon_gradient",
+          &WindingFieldAdjoint::triangle_epsilon_gradient, "triangles"_a,
+          "epsilon_gradient"_a, "beta"_a = -1.F, "epsilon"_a = 0.004F,
+          "stream"_a = 0,
+          nb::sig("def triangle_epsilon_gradient(self, triangles: "
+                  "winder.types.Array[winder.types.Shape[winder.types.N, "
+                  "typing.Literal[3], typing.Literal[3]], "
+                  "winder.types.float32, winder.types.cuda], epsilon_gradient: "
+                  "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
+                  "winder.types.float32, winder.types.cuda], beta: float = -1, "
+                  "epsilon: float = 0.004, stream: int = 0) -> None"),
+          (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
                 respect to the regularization scale `epsilon`, for an explicit
                 triangle soup, using the BVH-accelerated Barnes-Hut traversal.
@@ -4326,17 +4348,26 @@ NB_MODULE(winder_module, m) {
                     `triangle_gradients`. Use any negative number to fall back
                     to the default.
             )doc") +
-            EPSILON_DOC + R"doc(
+           EPSILON_DOC + R"doc(
                 `stream` : int, optional
                     Raw 64-bit CUDA stream handle for the compute kernel.
                     Default is 0 (default/null stream).
             )doc")
-               .c_str())
+              .c_str())
       .def("point_normal_epsilon_gradient",
-           &WindingFieldAdjoint::point_normal_epsilon_gradient,
-           "points"_a, "scaled_normals"_a, "epsilon_gradient"_a,
-           "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
-           nb::sig("def point_normal_epsilon_gradient(self, points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0) -> None"),
+           &WindingFieldAdjoint::point_normal_epsilon_gradient, "points"_a,
+           "scaled_normals"_a, "epsilon_gradient"_a, "beta"_a = -1.F,
+           "epsilon"_a = 0.004F, "stream"_a = 0,
+           nb::sig("def point_normal_epsilon_gradient(self, points: "
+                   "winder.types.Array[winder.types.Shape[winder.types.N, "
+                   "typing.Literal[3]], winder.types.float32, "
+                   "winder.types.cuda], scaled_normals: "
+                   "winder.types.Array[winder.types.Shape[winder.types.N, "
+                   "typing.Literal[3]], winder.types.float32, "
+                   "winder.types.cuda], epsilon_gradient: "
+                   "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
+                   "winder.types.float32, winder.types.cuda], beta: float = "
+                   "-1, epsilon: float = 0.004, stream: int = 0) -> None"),
            (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
                 respect to the regularization scale `epsilon`, for an oriented
@@ -4376,7 +4407,8 @@ NB_MODULE(winder_module, m) {
       .def("mesh_gradients",
            nb::overload_cast<const Vec3_t &, const TriangleIdx_t &,
                              VertexGradResult_t &, SingleScalar_t &, float,
-                             float, const uint64_t>(&WindingFieldAdjoint::mesh_gradients),
+                             float, const uint64_t>(
+               &WindingFieldAdjoint::mesh_gradients),
            "vertices"_a, "triangle_indices"_a, "out_gradients"_a,
            "epsilon_gradient"_a, "beta"_a = -1.F, "epsilon"_a = 0.004F,
            "stream"_a = 0,
@@ -4692,10 +4724,9 @@ NB_MODULE(winder_module, m) {
                .c_str())
 
       // --- Query gradients ---
-      .def("query_gradients", &PayloadField::query_gradients,
-           "grad_output"_a, "queries"_a, "out_query_gradients"_a,
-           "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
-           "use_kahan"_a = false,
+      .def("query_gradients", &PayloadField::query_gradients, "grad_output"_a,
+           "queries"_a, "out_query_gradients"_a, "beta"_a = -1.F,
+           "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
            nb::sig(
                "def query_gradients(self, grad_output: "
                "winder.types.Array[winder.types.Shape[winder.types.M, "
@@ -4879,9 +4910,8 @@ NB_MODULE(winder_module, m) {
                .c_str())
 
       // --- triangle_gradients ------------------------------------------
-      .def("triangle_gradients",
-           &PayloadFieldAdjoint::triangle_gradients, "triangles"_a,
-           "payload"_a, "out_gradients"_a, "epsilon_gradient"_a,
+      .def("triangle_gradients", &PayloadFieldAdjoint::triangle_gradients,
+           "triangles"_a, "payload"_a, "out_gradients"_a, "epsilon_gradient"_a,
            "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
            "use_kahan"_a = false,
            nb::sig(
@@ -4939,8 +4969,8 @@ NB_MODULE(winder_module, m) {
                .c_str())
 
       // --- mesh_gradients ---------------------------------------------------
-      .def("mesh_gradients", &PayloadFieldAdjoint::mesh_gradients,
-           "vertices"_a, "triangle_indices"_a, "payload"_a, "out_gradients"_a,
+      .def("mesh_gradients", &PayloadFieldAdjoint::mesh_gradients, "vertices"_a,
+           "triangle_indices"_a, "payload"_a, "out_gradients"_a,
            "epsilon_gradient"_a, "beta"_a = -1.F, "epsilon"_a = 0.004F,
            "stream"_a = 0, "use_kahan"_a = false,
            nb::sig(
@@ -5000,28 +5030,27 @@ NB_MODULE(winder_module, m) {
                .c_str())
 
       // --- epsilon-only gradients (dL/dε only, no per-primitive outputs) -----
-      .def(
-          "point_normal_epsilon_gradient",
-          &PayloadFieldAdjoint::point_normal_epsilon_gradient, "points"_a,
-          "scaled_normals"_a, "payload"_a, "epsilon_gradient"_a,
-          "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
-          "use_kahan"_a = false,
-          nb::sig(
-              "def point_normal_epsilon_gradient(self, points: "
-              "winder.types.Array[winder.types.Shape[winder.types.N, "
-              "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
-              "scaled_normals: "
-              "winder.types.Array[winder.types.Shape[winder.types.N, "
-              "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
-              "payload: "
-              "winder.types.Array[winder.types.Shape[winder.types.N, "
-              "winder.types.D], winder.types.float32, winder.types.cuda], "
-              "epsilon_gradient: "
-              "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
-              "winder.types.float32, winder.types.cuda], "
-              "beta: float = -1, epsilon: float = 0.004, "
-              "stream: int = 0, use_kahan: bool = False) -> None"),
-          (std::string(R"doc(
+      .def("point_normal_epsilon_gradient",
+           &PayloadFieldAdjoint::point_normal_epsilon_gradient, "points"_a,
+           "scaled_normals"_a, "payload"_a, "epsilon_gradient"_a,
+           "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
+           "use_kahan"_a = false,
+           nb::sig(
+               "def point_normal_epsilon_gradient(self, points: "
+               "winder.types.Array[winder.types.Shape[winder.types.N, "
+               "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
+               "scaled_normals: "
+               "winder.types.Array[winder.types.Shape[winder.types.N, "
+               "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
+               "payload: "
+               "winder.types.Array[winder.types.Shape[winder.types.N, "
+               "winder.types.D], winder.types.float32, winder.types.cuda], "
+               "epsilon_gradient: "
+               "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
+               "winder.types.float32, winder.types.cuda], "
+               "beta: float = -1, epsilon: float = 0.004, "
+               "stream: int = 0, use_kahan: bool = False) -> None"),
+           (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the payload
                 field loss with respect to the regularization scale `epsilon`,
                 for an oriented point cloud, using the BVH-accelerated
@@ -5061,31 +5090,30 @@ NB_MODULE(winder_module, m) {
                     scalar `WindingFieldAdjoint`. Use any negative number to
                     fall back to the default (2.3 for point clouds).
             )doc") +
-              EPSILON_DOC + R"doc(
+            EPSILON_DOC + R"doc(
                 `stream` : int, optional
                     Raw 64-bit CUDA stream handle for the compute kernel.
                     Default is 0 (default/null stream).
             )doc" +
-              USE_KAHAN_DOC)
-                .c_str())
-      .def(
-          "triangle_epsilon_gradient",
-          &PayloadFieldAdjoint::triangle_epsilon_gradient, "triangles"_a,
-          "payload"_a, "epsilon_gradient"_a, "beta"_a = -1.F,
-          "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
-          nb::sig(
-              "def triangle_epsilon_gradient(self, triangles: "
-              "winder.types.Array[winder.types.Shape[winder.types.N, "
-              "typing.Literal[3], typing.Literal[3]], winder.types.float32, "
-              "winder.types.cuda], payload: "
-              "winder.types.Array[winder.types.Shape[winder.types.N, "
-              "winder.types.D], winder.types.float32, winder.types.cuda], "
-              "epsilon_gradient: "
-              "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
-              "winder.types.float32, winder.types.cuda], "
-              "beta: float = -1, epsilon: float = 0.004, "
-              "stream: int = 0, use_kahan: bool = False) -> None"),
-          (std::string(R"doc(
+            USE_KAHAN_DOC)
+               .c_str())
+      .def("triangle_epsilon_gradient",
+           &PayloadFieldAdjoint::triangle_epsilon_gradient, "triangles"_a,
+           "payload"_a, "epsilon_gradient"_a, "beta"_a = -1.F,
+           "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+           nb::sig(
+               "def triangle_epsilon_gradient(self, triangles: "
+               "winder.types.Array[winder.types.Shape[winder.types.N, "
+               "typing.Literal[3], typing.Literal[3]], winder.types.float32, "
+               "winder.types.cuda], payload: "
+               "winder.types.Array[winder.types.Shape[winder.types.N, "
+               "winder.types.D], winder.types.float32, winder.types.cuda], "
+               "epsilon_gradient: "
+               "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
+               "winder.types.float32, winder.types.cuda], "
+               "beta: float = -1, epsilon: float = 0.004, "
+               "stream: int = 0, use_kahan: bool = False) -> None"),
+           (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the payload
                 field loss with respect to the regularization scale `epsilon`,
                 for an explicit triangle soup, using the BVH-accelerated
@@ -5121,34 +5149,33 @@ NB_MODULE(winder_module, m) {
                     scalar `WindingFieldAdjoint`. Use any negative number to
                     fall back to the default (2.3 for triangle soups).
             )doc") +
-              EPSILON_DOC + R"doc(
+            EPSILON_DOC + R"doc(
                 `stream` : int, optional
                     Raw 64-bit CUDA stream handle for the compute kernel.
                     Default is 0 (default/null stream).
             )doc" +
-              USE_KAHAN_DOC)
-                .c_str())
-      .def(
-          "mesh_epsilon_gradient", &PayloadFieldAdjoint::mesh_epsilon_gradient,
-          "vertices"_a, "triangle_indices"_a, "payload"_a, "epsilon_gradient"_a,
-          "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
-          "use_kahan"_a = false,
-          nb::sig(
-              "def mesh_epsilon_gradient(self, vertices: "
-              "winder.types.Array[winder.types.Shape[winder.types.K, "
-              "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
-              "triangle_indices: "
-              "winder.types.Array[winder.types.Shape[winder.types.N, "
-              "typing.Literal[3]], winder.types.uint32, winder.types.cuda], "
-              "payload: "
-              "winder.types.Array[winder.types.Shape[winder.types.N, "
-              "winder.types.D], winder.types.float32, winder.types.cuda], "
-              "epsilon_gradient: "
-              "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
-              "winder.types.float32, winder.types.cuda], "
-              "beta: float = -1, epsilon: float = 0.004, "
-              "stream: int = 0, use_kahan: bool = False) -> None"),
-          (std::string(R"doc(
+            USE_KAHAN_DOC)
+               .c_str())
+      .def("mesh_epsilon_gradient", &PayloadFieldAdjoint::mesh_epsilon_gradient,
+           "vertices"_a, "triangle_indices"_a, "payload"_a,
+           "epsilon_gradient"_a, "beta"_a = -1.F, "epsilon"_a = 0.004F,
+           "stream"_a = 0, "use_kahan"_a = false,
+           nb::sig(
+               "def mesh_epsilon_gradient(self, vertices: "
+               "winder.types.Array[winder.types.Shape[winder.types.K, "
+               "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
+               "triangle_indices: "
+               "winder.types.Array[winder.types.Shape[winder.types.N, "
+               "typing.Literal[3]], winder.types.uint32, winder.types.cuda], "
+               "payload: "
+               "winder.types.Array[winder.types.Shape[winder.types.N, "
+               "winder.types.D], winder.types.float32, winder.types.cuda], "
+               "epsilon_gradient: "
+               "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
+               "winder.types.float32, winder.types.cuda], "
+               "beta: float = -1, epsilon: float = 0.004, "
+               "stream: int = 0, use_kahan: bool = False) -> None"),
+           (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the payload
                 field loss with respect to the regularization scale `epsilon`,
                 for a shared-vertex triangle mesh, using the BVH-accelerated
@@ -5185,33 +5212,32 @@ NB_MODULE(winder_module, m) {
                     scalar `WindingFieldAdjoint`. Use any negative number to
                     fall back to the default.
             )doc") +
-              EPSILON_DOC + R"doc(
+            EPSILON_DOC + R"doc(
                 `stream` : int, optional
                     Raw 64-bit CUDA stream handle for the compute kernel.
                     Default is 0 (default/null stream).
             )doc" +
-              USE_KAHAN_DOC)
-                .c_str())
+            USE_KAHAN_DOC)
+               .c_str())
 
       // --- payload_gradients_point_normal --------------------------
-      .def(
-          "payload_gradients_point_normal",
-          &PayloadFieldAdjoint::payload_gradients_point_normal,
-          "points"_a, "scaled_normals"_a, "out_gradients"_a, "beta"_a = -1.F,
-          "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
-          nb::sig(
-              "def payload_gradients_point_normal(self, points: "
-              "winder.types.Array[winder.types.Shape[winder.types.N, "
-              "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
-              "scaled_normals: "
-              "winder.types.Array[winder.types.Shape[winder.types.N, "
-              "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
-              "out_gradients: "
-              "winder.types.Array[winder.types.Shape[winder.types.N, "
-              "winder.types.D], winder.types.float32, winder.types.cuda], "
-              "beta: float = -1, epsilon: float = 0.004, "
-              "stream: int = 0, use_kahan: bool = False) -> None"),
-          (std::string(R"doc(
+      .def("payload_gradients_point_normal",
+           &PayloadFieldAdjoint::payload_gradients_point_normal, "points"_a,
+           "scaled_normals"_a, "out_gradients"_a, "beta"_a = -1.F,
+           "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+           nb::sig(
+               "def payload_gradients_point_normal(self, points: "
+               "winder.types.Array[winder.types.Shape[winder.types.N, "
+               "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
+               "scaled_normals: "
+               "winder.types.Array[winder.types.Shape[winder.types.N, "
+               "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
+               "out_gradients: "
+               "winder.types.Array[winder.types.Shape[winder.types.N, "
+               "winder.types.D], winder.types.float32, winder.types.cuda], "
+               "beta: float = -1, epsilon: float = 0.004, "
+               "stream: int = 0, use_kahan: bool = False) -> None"),
+           (std::string(R"doc(
                 Computes the gradient of the loss with respect to the
                 per-primitive payloads of a point cloud, using the
                 BVH-accelerated Barnes-Hut traversal:
@@ -5236,19 +5262,18 @@ NB_MODULE(winder_module, m) {
                     Barnes-Hut opening criterion. Use any negative number to
                     fall back to the default.
             )doc") +
-           EPSILON_DOC + R"doc(
+            EPSILON_DOC + R"doc(
                 `stream` : int, optional
                     Raw 64-bit CUDA stream handle. Default is 0.
             )doc" +
-           USE_KAHAN_DOC)
-              .c_str())
+            USE_KAHAN_DOC)
+               .c_str())
 
       // --- payload_gradients_triangle -------------------------
       .def("payload_gradients_triangle",
-           &PayloadFieldAdjoint::
-               payload_gradients_triangle,
-           "triangles"_a, "out_gradients"_a, "beta"_a = -1.F,
-           "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+           &PayloadFieldAdjoint::payload_gradients_triangle, "triangles"_a,
+           "out_gradients"_a, "beta"_a = -1.F, "epsilon"_a = 0.004F,
+           "stream"_a = 0, "use_kahan"_a = false,
            nb::sig(
                "def payload_gradients_triangle(self, triangles: "
                "winder.types.Array[winder.types.Shape[winder.types.N, "
@@ -5289,10 +5314,9 @@ NB_MODULE(winder_module, m) {
 
       // --- payload_gradients_mesh ----------------------------------
       .def("payload_gradients_mesh",
-           &PayloadFieldAdjoint::payload_gradients_mesh,
-           "vertices"_a, "triangle_indices"_a, "out_gradients"_a,
-           "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
-           "use_kahan"_a = false,
+           &PayloadFieldAdjoint::payload_gradients_mesh, "vertices"_a,
+           "triangle_indices"_a, "out_gradients"_a, "beta"_a = -1.F,
+           "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
            nb::sig(
                "def payload_gradients_mesh(self, vertices: "
                "winder.types.Array[winder.types.Shape[winder.types.K, "
@@ -5339,8 +5363,7 @@ NB_MODULE(winder_module, m) {
                .c_str())
 
       // --- dump -----------------------------------------------------------
-      .def("dump", &PayloadFieldAdjoint::dump,
-           nb::sig("def dump(self) -> str"),
+      .def("dump", &PayloadFieldAdjoint::dump, nb::sig("def dump(self) -> str"),
            R"doc(
                 Returns a Graphviz .dot representation of the query BVH
                 used by the fast geometry-gradient traversal.

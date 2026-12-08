@@ -27,7 +27,8 @@ public:
   // payload is (N, D) row-major float32, already padded to the bucket size.
   // D=1 is guaranteed bit-identical to WindingNumbersBackend<Geometry>.
   static auto CreateFromTriangles(const float *triangles, const float *payload,
-                                  size_t triangle_count, uint32_t payload_user_dim, int device_id,
+                                  size_t triangle_count,
+                                  uint32_t payload_user_dim, int device_id,
                                   uint64_t stream)
       -> std::unique_ptr<PayloadFieldImpl<Triangle, D>>
     requires std::is_same_v<Geometry, Triangle>;
@@ -35,15 +36,15 @@ public:
   static auto CreateFromMesh(const float *vertices, size_t vertex_count,
                              const uint32_t *triangle_indices,
                              const float *payload, size_t triangle_count,
-                             uint32_t payload_user_dim,
-                             int device_id, uint64_t stream)
+                             uint32_t payload_user_dim, int device_id,
+                             uint64_t stream)
       -> std::unique_ptr<PayloadFieldImpl<Triangle, D>>
     requires std::is_same_v<Geometry, Triangle>;
 
   static auto CreateFromPoints(const float *points, const float *scaled_normals,
                                const float *payload, size_t point_count,
-                               uint32_t payload_user_dim,
-                               int device_id, uint64_t stream)
+                               uint32_t payload_user_dim, int device_id,
+                               uint64_t stream)
       -> std::unique_ptr<PayloadFieldImpl<PointNormal, D>>
     requires std::is_same_v<Geometry, PointNormal>;
 
@@ -54,16 +55,14 @@ public:
   [[nodiscard]] auto payload_dim_bucket() const -> uint32_t { return D; }
 
   // --- Inference ---------------------------------------------------------
-  auto evaluate(const float *queries, size_t query_count,
-                       float *out_payload, float beta = -1.F,
-                       float epsilon = 0.004F, size_t stream = 0, bool use_kahan = false) const -> void;
+  auto evaluate(const float *queries, size_t query_count, float *out_payload,
+                float beta = -1.F, float epsilon = 0.004F, size_t stream = 0,
+                bool use_kahan = false) const -> void;
 
-  auto query_gradients(const float *grad_output,
-                                       const float *queries, size_t query_count,
-                                       float *out_query_gradients,
-                                       float beta = -1.F,
-                                       float epsilon = 0.004F,
-                                       size_t stream = 0, bool use_kahan = false) const -> void;
+  auto query_gradients(const float *grad_output, const float *queries,
+                       size_t query_count, float *out_query_gradients,
+                       float beta = -1.F, float epsilon = 0.004F,
+                       size_t stream = 0, bool use_kahan = false) const -> void;
 
   [[nodiscard]] auto point_count() const -> size_t { return m_count; }
   [[nodiscard]] auto device_id() const -> int { return m_device; }

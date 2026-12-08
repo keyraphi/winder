@@ -58,8 +58,8 @@
 
 #define LEAF_SIZE 32
 
-WindingFieldAdjointImpl::WindingFieldAdjointImpl(size_t query_count, int device_id,
-                                 uint64_t stream)
+WindingFieldAdjointImpl::WindingFieldAdjointImpl(size_t query_count,
+                                                 int device_id, uint64_t stream)
     : m_device{device_id}, m_query_count{query_count} {
   uint32_t leaf_count = (m_query_count + LEAF_SIZE - 1) / LEAF_SIZE;
 
@@ -140,7 +140,8 @@ WindingFieldAdjointImpl::~WindingFieldAdjointImpl() {
 }
 
 // Build BVH8
-void WindingFieldAdjointImpl::init(const float *queries, const float *grad_outputs) {
+void WindingFieldAdjointImpl::init(const float *queries,
+                                   const float *grad_outputs) {
   const auto *queries_v3 = reinterpret_cast<const Vec3 *>(queries);
   auto build_stream_policy = thrust::cuda::par.on(m_build_stream);
 
@@ -293,10 +294,10 @@ void WindingFieldAdjointImpl::init(const float *queries, const float *grad_outpu
       cudaEventRecord(m_tree_construction_finished_event, m_build_stream));
 }
 
-auto WindingFieldAdjointImpl::point_normal_gradients(const float *points, const float *scaled_normals,
-                              size_t geometry_count, float *gradients,
-                              float *epsilon_gradient, float beta,
-                              float epsilon, uint64_t stream, bool compute_geometry) -> void {
+auto WindingFieldAdjointImpl::point_normal_gradients(
+    const float *points, const float *scaled_normals, size_t geometry_count,
+    float *gradients, float *epsilon_gradient, float beta, float epsilon,
+    uint64_t stream, bool compute_geometry) -> void {
   ScopedCudaDevice device_scope{m_device};
   // convert stream to cuda stream
   cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
@@ -459,10 +460,10 @@ auto WindingFieldAdjointImpl::point_normal_gradients(const float *points, const 
   CUDA_CHECK(cudaFreeAsync(epsilon_gradients, compute_stream));
 }
 
-auto WindingFieldAdjointImpl::triangle_gradients(const float *triangles_float,
-                              size_t geometry_count, float *gradients,
-                              float *epsilon_gradient, float beta,
-                              float epsilon, uint64_t stream, bool compute_geometry) -> void {
+auto WindingFieldAdjointImpl::triangle_gradients(
+    const float *triangles_float, size_t geometry_count, float *gradients,
+    float *epsilon_gradient, float beta, float epsilon, uint64_t stream,
+    bool compute_geometry) -> void {
   ScopedCudaDevice device_scope{m_device};
   // convert stream to cuda stream
   cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
@@ -544,12 +545,11 @@ auto WindingFieldAdjointImpl::triangle_gradients(const float *triangles_float,
   CUDA_CHECK(cudaFreeAsync(epsilon_gradients, compute_stream));
 }
 
-auto WindingFieldAdjointImpl::mesh_gradients(const float *vertices,
-                              const uint32_t *triangle_indices,
-                              size_t vertex_count, size_t geometry_count,
-                              float *vertex_gradients, float *epsilon_gradient,
-                              float beta, float epsilon, uint64_t stream, bool compute_geometry)
-    -> void {
+auto WindingFieldAdjointImpl::mesh_gradients(
+    const float *vertices, const uint32_t *triangle_indices,
+    size_t vertex_count, size_t geometry_count, float *vertex_gradients,
+    float *epsilon_gradient, float beta, float epsilon, uint64_t stream,
+    bool compute_geometry) -> void {
   if (m_query_count == 0) {
     return;
   }
@@ -568,23 +568,25 @@ auto WindingFieldAdjointImpl::mesh_gradients(const float *vertices,
 
   if (compute_geometry) {
     float *triangle_gradients;
-    CUDA_CHECK(cudaMallocAsync(
-        &triangle_gradients, geometry_count * sizeof(Triangle), compute_stream));
+    CUDA_CHECK(cudaMallocAsync(&triangle_gradients,
+                               geometry_count * sizeof(Triangle),
+                               compute_stream));
 
-    this->triangle_gradients(triangles, geometry_count, triangle_gradients, epsilon_gradient,
-                  beta, epsilon, stream, true);
+    this->triangle_gradients(triangles, geometry_count, triangle_gradients,
+                             epsilon_gradient, beta, epsilon, stream, true);
     CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
 
-    CUDA_CHECK(cudaMemsetAsync(vertex_gradients, 0,
-                               vertex_count * 3 * sizeof(float), compute_stream));
+    CUDA_CHECK(cudaMemsetAsync(
+        vertex_gradients, 0, vertex_count * 3 * sizeof(float), compute_stream));
 
     accumulate_vertex_gradients(triangle_gradients, triangle_indices,
-                                geometry_count, vertex_gradients, compute_stream);
+                                geometry_count, vertex_gradients,
+                                compute_stream);
 
     CUDA_CHECK(cudaFreeAsync(triangle_gradients, compute_stream));
   } else {
-    this->triangle_gradients(triangles, geometry_count, nullptr, epsilon_gradient,
-                  beta, epsilon, stream, false);
+    this->triangle_gradients(triangles, geometry_count, nullptr,
+                             epsilon_gradient, beta, epsilon, stream, false);
     CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
   }
 }
