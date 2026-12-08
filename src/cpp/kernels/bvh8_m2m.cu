@@ -166,10 +166,17 @@ __global__ void compute_internal_tailor_coefficients_m2m_kernel(
           child_second.data[17] + shift_vector.z * child_first.data[8] +
           0.5F * shift_vector.z * shift_vector.z * zero_child.z;
     }
-    // store accumulated coefficients
-    node_tailor_coefficients[current_node_idx].zero_order = zero_order;
-    node_tailor_coefficients[current_node_idx].first_order = first_order;
+    // store accumulated coefficients with per-node fp16 exponents
+    int8_t ez = 0;
+    int8_t ef = 0;
+    node_tailor_coefficients[current_node_idx].zero_order =
+        winder_fp16_detail::quantize_vec3_f16(zero_order, ez);
+    node_tailor_coefficients[current_node_idx].first_order =
+        winder_fp16_detail::quantize_mat3x3_f16(first_order, ef);
     node_tailor_coefficients[current_node_idx].second_order = second_order;
+    node_tailor_coefficients[current_node_idx].exp_zero = ez;
+    node_tailor_coefficients[current_node_idx].exp_first = ef;
+    node_tailor_coefficients[current_node_idx]._pad = 0;
     // store accumulated in m2m_f32_coefficients (full resolution)
     m2m_f32_coefficients[current_node_idx] =
         TaylorCoefficients{zero_order, first_order, second_order};
@@ -368,8 +375,8 @@ template <uint32_t D>
 __device__ __forceinline__ void
 load_d_f16(const PayloadTaylorCoefficientsF16<D> &src, uint32_t d, Vec3 &zero,
            Mat3x3 &first, Tensor3_compressed &second) {
-  zero = Vec3::from_f16(src.getZeroOrder(d));
-  first = Mat3x3::from_f16(src.getFirstOrder(d));
+  zero = Vec3::from_f16(src.getZeroOrder(d)) * src.getZeroScale(d);
+  first = Mat3x3::from_f16(src.getFirstOrder(d)) * src.getFirstScale(d);
   second = Tensor3_compressed::from_bf16(src.getSecondOrder(d));
 }
 
@@ -386,8 +393,8 @@ template <uint32_t D>
 __device__ __forceinline__ void
 write_d_f16(PayloadTaylorCoefficientsF16<D> &dst, uint32_t d, const Vec3 &zero,
             const Mat3x3 &first, const Tensor3_compressed &second) {
-  dst.set_zero_order(d, Vec3_f16::from_float(zero));
-  dst.set_first_order(d, Mat3x3_f16::from_float(first));
+  dst.set_zero_order_f32(d, zero);
+  dst.set_first_order_f32(d, first);
   dst.set_second_order(d, Tensor3_bf16_compressed::from_float(second));
 }
 

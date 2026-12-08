@@ -389,18 +389,23 @@ __global__ void __launch_bounds__(128) traverse_geometry_tree_kernel(
 
         AABB parent_aabb = current_node.getAABB();
 
+        const float scale_zero =
+            winder_fp16_detail::exp2_from_i8(current_node_coefficients.exp_zero);
+        const float scale_first =
+            winder_fp16_detail::exp2_from_i8(current_node_coefficients.exp_first);
+
         // Do approximation
         if constexpr (Out == TraversalOutput::WindingNumbersField) {
           float approx_contribution = compute_node_approximation(
               my_query, parent_aabb.center_of_mass, zero_order_coeff,
-              first_order_coeff, second_order_coeff);
+              first_order_coeff, second_order_coeff, scale_zero, scale_first);
           kahan_add(my_result, approx_contribution, my_comp);
         } else {
           Vec3 approx_grad = compute_node_query_grad_approximation(
               my_query, parent_aabb.center_of_mass,
               current_node_coefficients.zero_order,
               current_node_coefficients.first_order,
-              current_node_coefficients.second_order);
+              current_node_coefficients.second_order, scale_zero, scale_first);
           kahan_add(my_result, approx_grad, my_comp);
         }
 
@@ -451,19 +456,25 @@ __global__ void __launch_bounds__(128) traverse_geometry_tree_kernel(
             const TaylorCoefficientsF16 &current_leaf_coefficients =
                 current_taylor_coefficients_cache[warp_id];
             const Vec3 leaf_center_of_mass = child_aabb.center_of_mass;
+            const float scale_zero = winder_fp16_detail::exp2_from_i8(
+                current_leaf_coefficients.exp_zero);
+            const float scale_first = winder_fp16_detail::exp2_from_i8(
+                current_leaf_coefficients.exp_first);
             if constexpr (Out == TraversalOutput::WindingNumbersField) {
               float approx_contribution = compute_node_approximation(
                   my_query, leaf_center_of_mass,
                   current_leaf_coefficients.zero_order,
                   current_leaf_coefficients.first_order,
-                  current_leaf_coefficients.second_order);
+                  current_leaf_coefficients.second_order, scale_zero,
+                  scale_first);
               kahan_add(my_result, approx_contribution, my_comp);
             } else {
               Vec3 approx_gradient = compute_node_query_grad_approximation(
                   my_query, leaf_center_of_mass,
                   current_leaf_coefficients.zero_order,
                   current_leaf_coefficients.first_order,
-                  current_leaf_coefficients.second_order);
+                  current_leaf_coefficients.second_order, scale_zero,
+                  scale_first);
               kahan_add(my_result, approx_gradient, my_comp);
             }
             is_detail_eval_needed = false;
@@ -1670,9 +1681,10 @@ __global__ void __launch_bounds__(128) payload_field_kernel(
           const uint32_t d = my_d0 + c;
           const auto &coeffs = current_coeff_cache[warp_id];
           float v =
-              computeZeroOrderContribution(coeffs.getZeroOrder(d), r_hat) * f0;
+              computeZeroOrderContribution(coeffs.getZeroOrder(d), r_hat) *
+              (f0 * coeffs.getZeroScale(d));
           v += computeFirstOrderContribution(coeffs.getFirstOrder(d), r_hat) *
-               f1;
+               (f1 * coeffs.getFirstScale(d));
           v += computeSecondOrderContribution(coeffs.getSecondOrder(d), r_hat) *
                f2;
           payload_accum_scalar<UseKahan>(acc[c], acc_comp[c], v);
@@ -1739,10 +1751,10 @@ __global__ void __launch_bounds__(128) payload_field_kernel(
               const auto &coeffs = current_coeff_cache[warp_id];
               float v =
                   computeZeroOrderContribution(coeffs.getZeroOrder(d), r_hat) *
-                  f0;
+                  (f0 * coeffs.getZeroScale(d));
               v += computeFirstOrderContribution(coeffs.getFirstOrder(d),
                                                  r_hat) *
-                   f1;
+                   (f1 * coeffs.getFirstScale(d));
               v += computeSecondOrderContribution(coeffs.getSecondOrder(d),
                                                   r_hat) *
                    f2;
@@ -2150,15 +2162,23 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_query_kernel(
           }
           const float g = g_block[c];
           const uint32_t d = my_d0 + c;
-          tilde_0 += g * Vec3::from_f16(coeffs.getZeroOrder(d));
-          tilde_1 += g * Mat3x3::from_f16(coeffs.getFirstOrder(d));
+          tilde_0 += (g * coeffs.getZeroScale(d)) *
+                     Vec3::from_f16(coeffs.getZeroOrder(d));
+          tilde_1 += (g * coeffs.getFirstScale(d)) *
+                     Mat3x3::from_f16(coeffs.getFirstOrder(d));
           tilde_2 +=
               g * Tensor3_compressed::from_bf16(coeffs.getSecondOrder(d));
         }
+        int8_t e0 = 0;
+        int8_t e1 = 0;
+        const Vec3_f16 t0_h = winder_fp16_detail::quantize_vec3_f16(tilde_0, e0);
+        const Mat3x3_f16 t1_h =
+            winder_fp16_detail::quantize_mat3x3_f16(tilde_1, e1);
         Vec3 approx_grad = compute_node_query_grad_approximation(
-            my_query, current_node.getAABB().center_of_mass,
-            Vec3_f16::from_float(tilde_0), Mat3x3_f16::from_float(tilde_1),
-            Tensor3_bf16_compressed::from_float(tilde_2));
+            my_query, current_node.getAABB().center_of_mass, t0_h, t1_h,
+            Tensor3_bf16_compressed::from_float(tilde_2),
+            winder_fp16_detail::exp2_from_i8(e0),
+            winder_fp16_detail::exp2_from_i8(e1));
         if constexpr (UseKahan) {
           kahan_add(acc_grad, approx_grad, acc_grad_comp);
         } else {
@@ -2219,15 +2239,24 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_query_kernel(
               }
               const float g = g_block[c];
               const uint32_t d = my_d0 + c;
-              tilde_0 += g * Vec3::from_f16(coeffs.getZeroOrder(d));
-              tilde_1 += g * Mat3x3::from_f16(coeffs.getFirstOrder(d));
+              tilde_0 += (g * coeffs.getZeroScale(d)) *
+                         Vec3::from_f16(coeffs.getZeroOrder(d));
+              tilde_1 += (g * coeffs.getFirstScale(d)) *
+                         Mat3x3::from_f16(coeffs.getFirstOrder(d));
               tilde_2 +=
                   g * Tensor3_compressed::from_bf16(coeffs.getSecondOrder(d));
             }
+            int8_t e0 = 0;
+            int8_t e1 = 0;
+            const Vec3_f16 t0_h =
+                winder_fp16_detail::quantize_vec3_f16(tilde_0, e0);
+            const Mat3x3_f16 t1_h =
+                winder_fp16_detail::quantize_mat3x3_f16(tilde_1, e1);
             Vec3 approx_grad = compute_node_query_grad_approximation(
-                my_query, child_aabb.center_of_mass,
-                Vec3_f16::from_float(tilde_0), Mat3x3_f16::from_float(tilde_1),
-                Tensor3_bf16_compressed::from_float(tilde_2));
+                my_query, child_aabb.center_of_mass, t0_h, t1_h,
+                Tensor3_bf16_compressed::from_float(tilde_2),
+                winder_fp16_detail::exp2_from_i8(e0),
+                winder_fp16_detail::exp2_from_i8(e1));
 
             if constexpr (UseKahan) {
               kahan_add(acc_grad, approx_grad, acc_grad_comp);

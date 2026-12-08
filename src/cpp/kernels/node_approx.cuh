@@ -329,7 +329,8 @@ computeSecondOrderContribution(const Tensor3_bf16_compressed &C,
 __device__ __forceinline__ auto compute_node_approximation(
     const Vec3 &query, const Vec3 &center_of_mass,
     const Vec3_f16 &zero_order_coeff, const Mat3x3_f16 &first_order_coeff,
-    const Tensor3_bf16_compressed &second_order_coeff) -> float {
+    const Tensor3_bf16_compressed &second_order_coeff,
+    const float scale_zero = 1.F, const float scale_first = 1.F) -> float {
   Vec3 r = center_of_mass - query;
   float inv_norm_r = r.inv_length();
 
@@ -341,8 +342,8 @@ __device__ __forceinline__ auto compute_node_approximation(
   float inv_norm_r4 = inv_norm_r3 * inv_norm_r;
 
   float inv_4pi = 0.07957747154F;
-  float factor_zero = inv_4pi * inv_norm_r2;
-  float factor_first = inv_4pi * inv_norm_r3;
+  float factor_zero = inv_4pi * inv_norm_r2 * scale_zero;
+  float factor_first = inv_4pi * inv_norm_r3 * scale_first;
   float factor_second = inv_4pi * inv_norm_r4;
 
   float result = 0.F;
@@ -591,7 +592,8 @@ computeSecondOrderQueryGrad(const Tensor3_bf16_compressed &C,
 // Far-field query gradient for one node.
 __device__ __forceinline__ auto compute_node_query_grad_approximation(
     const Vec3 &query, const Vec3 &center_of_mass, const Vec3_f16 &M0_f16,
-    const Mat3x3_f16 &M1_f16, const Tensor3_bf16_compressed &M2_bf16) -> Vec3 {
+    const Mat3x3_f16 &M1_f16, const Tensor3_bf16_compressed &M2_bf16,
+    const float scale_zero = 1.F, const float scale_first = 1.F) -> Vec3 {
 
   const Vec3 r = center_of_mass - query;
   const float inv_R = r.inv_length();
@@ -613,7 +615,7 @@ __device__ __forceinline__ auto compute_node_query_grad_approximation(
   const Vec3_f16 grad0_h =
       Vec3_f16::fma(r_hat, __hmul(three_h, M0_f16.dot(r_hat)), -M0_f16);
 
-  const float scale0 = INV_4PI * inv_R3;
+  const float scale0 = INV_4PI * inv_R3 * scale_zero;
   Vec3 grad{
       .x = __half2float(grad0_h.x) * scale0,
       .y = __half2float(grad0_h.y) * scale0,
@@ -642,7 +644,7 @@ __device__ __forceinline__ auto compute_node_query_grad_approximation(
   // (tr(M1) - 5 q_rr) r_hat + 2 M1_sym r_hat
   const Vec3_f16 grad1_h = Vec3_f16::fma(r_hat, tr_5q, v * two_h);
 
-  const float scale1 = 3.F * INV_4PI * inv_R4;
+  const float scale1 = 3.F * INV_4PI * inv_R4 * scale_first;
   grad += Vec3::from_f16(grad1_h) * scale1;
 
   // Second order -------------------------------------------------------------

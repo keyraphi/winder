@@ -721,15 +721,17 @@ auto PayloadFieldImpl<Geometry, D>::dump() const -> std::string {
   //   slots 12..29 : second order, 18 unique symmetric entries
   auto read_zero = [&](const PayloadTaylorCoefficientsF16<D> &c,
                        uint32_t d) -> Vec3 {
-    return {__half2float(read_half(c.data[0][d])),
-            __half2float(read_half(c.data[1][d])),
-            __half2float(read_half(c.data[2][d]))};
+    const float sz = c.getZeroScale(d);
+    return {__half2float(read_half(c.data[0][d])) * sz,
+            __half2float(read_half(c.data[1][d])) * sz,
+            __half2float(read_half(c.data[2][d])) * sz};
   };
   auto read_first = [&](const PayloadTaylorCoefficientsF16<D> &c,
                         uint32_t d) -> Mat3x3 {
+    const float sf = c.getFirstScale(d);
     Mat3x3 m;
     for (int i = 0; i < 9; ++i) {
-      m.data[i] = __half2float(read_half(c.data[3 + i][d]));
+      m.data[i] = __half2float(read_half(c.data[3 + i][d])) * sf;
     }
     return m;
   };

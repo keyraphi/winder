@@ -402,13 +402,15 @@ __global__ void populate_binary_tree_aabb_and_leaf_coefficients_kernel(
   geometry.get_taylor_terms(center_of_mass, is_thread_active, zero_order,
                             first_order, second_order);
 
-  // aggregate zero order
+  // write aggregated zero/first/second order coefficients with per-leaf fp16 exponents
   zero_order.x = warp_reduce_add_down(zero_order.x);
   zero_order.y = warp_reduce_add_down(zero_order.y);
   zero_order.z = warp_reduce_add_down(zero_order.z);
-  // write aggregated coefficient for leaf
   if (lane_id == 0) {
-    leaf_coefficients[leaf_idx].zero_order = zero_order;
+    int8_t ez = 0;
+    leaf_coefficients[leaf_idx].zero_order =
+        winder_fp16_detail::quantize_vec3_f16(zero_order, ez);
+    leaf_coefficients[leaf_idx].exp_zero = ez;
   }
 
 // aggregate first order
@@ -416,16 +418,18 @@ __global__ void populate_binary_tree_aabb_and_leaf_coefficients_kernel(
   for (int i = 0; i < 9; ++i) {
     first_order.data[i] = warp_reduce_add_down(first_order.data[i]);
   }
-  // write aggregated coefficient for leaf
   if (lane_id == 0) {
-    leaf_coefficients[leaf_idx].first_order = first_order;
+    int8_t ef = 0;
+    leaf_coefficients[leaf_idx].first_order =
+        winder_fp16_detail::quantize_mat3x3_f16(first_order, ef);
+    leaf_coefficients[leaf_idx].exp_first = ef;
+    leaf_coefficients[leaf_idx]._pad = 0;
   }
 // aggregate second order
 #pragma unroll
   for (int i = 0; i < 18; ++i) {
     second_order.data[i] = warp_reduce_add_down(second_order.data[i]);
   }
-  // write aggregated coefficient for leaf
   if (lane_id == 0) {
     leaf_coefficients[leaf_idx].second_order = second_order;
   }
@@ -717,7 +721,8 @@ void populate_binary_tree_aabb_and_leaf_coefficients_backward(
 }
 
 template <IsGeometry Geometry, uint32_t D>
-__global__ void populate_binary_tree_aabb_and_leaf_coefficients_payload_kernel(
+__global__ void __launch_bounds__(256)
+    populate_binary_tree_aabb_and_leaf_coefficients_payload_kernel(
     const SoAView<Geometry> sorted_geometry,
     const float *__restrict__ sorted_payload,
     PayloadTaylorCoefficientsF16<D> *leaf_coefficients,
@@ -806,8 +811,11 @@ __global__ void populate_binary_tree_aabb_and_leaf_coefficients_payload_kernel(
       is_thread_active ? sorted_payload + static_cast<size_t>(geometry_idx) * D
                        : sorted_payload;
 
-  constexpr uint32_t CHUNK_SIZE = (D < 32U) ? D : 32U;
+  constexpr uint32_t CHUNK_SIZE = (D < 8U) ? D : 8U;
   constexpr uint32_t NUM_CHUNKS = (D + CHUNK_SIZE - 1U) / CHUNK_SIZE;
+  constexpr uint32_t WARPS_PER_BLOCK = 8; // enforced by __launch_bounds__(256) and 256-thread launch
+  const uint32_t warp_id = threadIdx.x / 32;
+  __shared__ float sh_first[WARPS_PER_BLOCK][9][CHUNK_SIZE];
 
   for (uint32_t chunk_idx = 0; chunk_idx < NUM_CHUNKS; ++chunk_idx) {
     const uint32_t d0 = chunk_idx * CHUNK_SIZE;
@@ -819,54 +827,66 @@ __global__ void populate_binary_tree_aabb_and_leaf_coefficients_payload_kernel(
       v_slice[d] = (is_thread_active && d < d_count) ? my_payload[d0 + d] : 0.F;
     }
 
-    // Warp-leader writes are the only writes; other lanes just participate in
-    // the reduction. This helper is inlined.
-    auto aggregate_slot = [&](uint32_t slot_k, float c_k) -> void {
-      // Thread-local: acc[d] = v_i[d] * c_k_i
-      float acc[CHUNK_SIZE];
+    auto reduce_chunk_component = [&](float c_k, float (&out_acc)[CHUNK_SIZE]) {
 #pragma unroll
       for (uint32_t d = 0; d < CHUNK_SIZE; ++d) {
-        acc[d] = v_slice[d] * c_k;
+        out_acc[d] = v_slice[d] * c_k;
       }
-      // Warp-reduce
 #pragma unroll
       for (int offset = 16; offset > 0; offset /= 2) {
 #pragma unroll
         for (uint32_t d = 0; d < CHUNK_SIZE; ++d) {
-          acc[d] += __shfl_down_sync(0xFFFFFFFF, acc[d], offset);
-        }
-      }
-      // Lane 0 writes.
-      if (lane_id == 0) {
-        const bool is_half_slot = (slot_k < 12U);
-#pragma unroll
-        for (uint32_t d = 0; d < CHUNK_SIZE; ++d) {
-          if (d < d_count) {
-            const uint16_t bits =
-                is_half_slot
-                    ? __half_as_ushort(__float2half_rn(acc[d]))
-                    : __bfloat16_as_ushort(__float2bfloat16_rn(acc[d]));
-            leaf_coefficients[leaf_idx].data[slot_k][d0 + d] = bits;
-          }
+          out_acc[d] += __shfl_down_sync(0xFFFFFFFF, out_acc[d], offset);
         }
       }
     };
 
-    // Zero order: slots 0..2 (half)
-    aggregate_slot(0u, zero_order.x);
-    aggregate_slot(1u, zero_order.y);
-    aggregate_slot(2u, zero_order.z);
-
-    // First order: slots 3..11 (half)
-#pragma unroll
-    for (int i = 0; i < 9; ++i) {
-      aggregate_slot(3u + static_cast<uint32_t>(i), first_order.data[i]);
+    // Zero order: reduce x, y, z across warp then quantize with per-leaf exp_zero[d]
+    float z0[CHUNK_SIZE], z1[CHUNK_SIZE], z2[CHUNK_SIZE];
+    reduce_chunk_component(zero_order.x, z0);
+    reduce_chunk_component(zero_order.y, z1);
+    reduce_chunk_component(zero_order.z, z2);
+    if (lane_id == 0) {
+      for (uint32_t d = 0; d < d_count; ++d) {
+        leaf_coefficients[leaf_idx].set_zero_order_f32(
+            d0 + d, Vec3{z0[d], z1[d], z2[d]});
+      }
     }
 
-    // Second order: slots 12..29 (bf16)
+    // First order: reduce 9 slots into per-warp shared staging then quantize with exp_first[d]
+#pragma unroll
+    for (int i = 0; i < 9; ++i) {
+      float f_acc[CHUNK_SIZE];
+      reduce_chunk_component(first_order.data[i], f_acc);
+      if (lane_id == 0) {
+        for (uint32_t d = 0; d < d_count; ++d) {
+          sh_first[warp_id][i][d] = f_acc[d];
+        }
+      }
+    }
+    if (lane_id == 0) {
+      for (uint32_t d = 0; d < d_count; ++d) {
+        Mat3x3 m;
+#pragma unroll
+        for (int i = 0; i < 9; ++i) {
+          m.data[i] = sh_first[warp_id][i][d];
+        }
+        leaf_coefficients[leaf_idx].set_first_order_f32(d0 + d, m);
+      }
+    }
+
+    // Second order: slots 12..29 (bf16, wide dynamic range preserved)
 #pragma unroll
     for (int i = 0; i < 18; ++i) {
-      aggregate_slot(12u + static_cast<uint32_t>(i), second_order.data[i]);
+      float s_acc[CHUNK_SIZE];
+      reduce_chunk_component(second_order.data[i], s_acc);
+      if (lane_id == 0) {
+        for (uint32_t d = 0; d < d_count; ++d) {
+          leaf_coefficients[leaf_idx].data[12u + static_cast<uint32_t>(i)]
+                                        [d0 + d] =
+              __bfloat16_as_ushort(__float2bfloat16_rn(s_acc[d]));
+        }
+      }
     }
   }
 
