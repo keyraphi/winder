@@ -38,12 +38,16 @@ import argparse
 import datetime
 import gc
 import json
+import math
+import os
 import platform
+import re
 import sys
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterator, Optional
 
 import numpy as np
 import torch
@@ -476,6 +480,218 @@ OP_BY_KEY = {o.key: o for o in OPS}
 
 
 # =============================================================================
+# Adjoint variants
+# =============================================================================
+
+
+@dataclass(frozen=True)
+class AdjointVariant:
+    name: str
+    description: str
+    env: dict[str, str]
+
+
+ADJOINT_VARIANTS: dict[str, AdjointVariant] = {
+    "reversed-split": AdjointVariant(
+        "reversed-split",
+        "Reversed adjoint; query splitting unset = automatic; no two-stage variables.",
+        {},
+    ),
+    "twostage-harmonic-5": AdjointVariant(
+        "twostage-harmonic-5",
+        "Two-stage adjoint; harmonic far-field rows, rank 5; Cartesian overrides removed.",
+        {"WINDER_ADJOINT": "twostage", "WINDER_TS_RANK": "5"},
+    ),
+    "twostage-cartesian-3": AdjointVariant(
+        "twostage-cartesian-3",
+        "Two-stage adjoint; Cartesian order-3 rows; harmonic-rank overrides removed.",
+        {"WINDER_ADJOINT": "twostage", "WINDER_TS_DP_ORDER": "3"},
+    ),
+}
+
+# Snapshot + restore every algorithm-selection switch read by the CUDA kernels.
+# Diagnostic/cache switches are cleared per variant for clean, comparable runs.
+WINDER_ENV_KEYS = [
+    "WINDER_ADJOINT",
+    "WINDER_SPLIT",
+    "WINDER_TS_DP_ORDER",
+    "WINDER_TS_RANK",
+    "WINDER_TS_DN_RANK",
+    "WINDER_TS_PROFILE",
+    "WINDER_TS_NEARSPLIT",
+    "WINDER_TS_LISTCAP",
+    "WINDER_TS_STATS",
+    "WINDER_TWOSTAGE_CACHE",
+]
+
+
+@contextmanager
+def adjoint_env(variant: AdjointVariant) -> Iterator[None]:
+    """Apply one variant without leaking environment changes to other runs."""
+    saved = {key: os.environ.get(key) for key in WINDER_ENV_KEYS}
+    try:
+        for key in WINDER_ENV_KEYS:
+            os.environ.pop(key, None)
+        os.environ.update(variant.env)
+        yield
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+# =============================================================================
+# Checkpointing + versioned results
+# =============================================================================
+
+CHECKPOINT_FORMAT_VERSION = 1
+
+
+def checkpoint_key(variant: str, path: Path, kind: str, d: int, beta: float) -> str:
+    """Stable per-record checkpoint key; `beta` is a JSON float, not a rounded label."""
+    return json.dumps(
+        {
+            "variant": variant,
+            "path": str(path.resolve()),
+            "kind": kind,
+            "d_payload": int(d),
+            "beta": float(beta),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+@dataclass
+class CheckpointStore:
+    path: Path
+    variants: list[str]
+    config: dict
+    completed: dict[str, dict]
+
+    @classmethod
+    def open(
+        cls,
+        path: Path,
+        variants: list[str],
+        config: dict,
+        resume: bool,
+    ) -> "CheckpointStore":
+        path.parent.mkdir(parents=True, exist_ok=True)
+        completed: dict[str, dict] = {}
+        meta: dict = {
+            "type": "meta",
+            "format_version": CHECKPOINT_FORMAT_VERSION,
+            "variants": variants,
+            "config": config,
+        }
+
+        if resume:
+            if not path.exists():
+                raise SystemExit(f"Cannot resume: checkpoint does not exist: {path}")
+            lines = [line for line in path.read_text().splitlines() if line.strip()]
+            if not lines:
+                raise SystemExit(f"Cannot resume: empty checkpoint: {path}")
+            saved_meta = json.loads(lines[0])
+            if saved_meta.get("type") != "meta":
+                raise SystemExit(f"Cannot resume: invalid checkpoint header: {path}")
+            if saved_meta.get("format_version") != CHECKPOINT_FORMAT_VERSION:
+                raise SystemExit(
+                    f"Cannot resume checkpoint format {saved_meta.get('format_version')!r}; "
+                    f"expected {CHECKPOINT_FORMAT_VERSION}"
+                )
+            # Requirement: variants are explicitly stated again and must match exactly.
+            if saved_meta.get("variants") != variants:
+                raise SystemExit(
+                    "Cannot resume with different variants.\n"
+                    f"checkpoint: {saved_meta.get('variants')}\nrequested:  {variants}"
+                )
+            if saved_meta.get("config") != config:
+                raise SystemExit(
+                    "Cannot resume with different benchmark configuration.\n"
+                    + json.dumps(
+                        {"checkpoint": saved_meta.get("config"), "requested": config},
+                        indent=1,
+                        sort_keys=True,
+                    )
+                )
+            for line in lines[1:]:
+                try:
+                    item = json.loads(line)
+                except json.JSONDecodeError:
+                    # A process killed during append may leave one partial last line.
+                    print(f"WARNING: ignoring partial checkpoint line in {path}", file=sys.stderr)
+                    break
+                if item.get("type") == "record":
+                    completed[str(item["key"])] = item["record"]
+            return cls(path, variants, config, completed)
+
+        path.write_text(json.dumps(meta, sort_keys=True) + "\n")
+        return cls(path, variants, config, completed)
+
+    def get(self, key: str) -> Optional[dict]:
+        return self.completed.get(key)
+
+    def add(self, key: str, record: dict) -> None:
+        # Only fully successful records are checkpointed. Failed operations are retried.
+        if any(k.endswith("_error") for k in record):
+            return
+        if any(
+            isinstance(v, float) and not math.isfinite(v) for v in record.values()
+        ):
+            print("WARNING: not checkpointing non-finite record", file=sys.stderr)
+            return
+        item = {"type": "record", "key": key, "record": record}
+        line = json.dumps(item, sort_keys=True, allow_nan=False)
+        with self.path.open("a") as f:
+            f.write(line + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        self.completed[key] = record
+
+
+def slug(value: Any, max_len: int = 96) -> str:
+    text = re.sub(r"[^A-Za-z0-9._-]+", "-", str(value)).strip("-._")
+    return (text or "item")[:max_len]
+
+
+def next_version_dir(root: Path, name: str) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    version = 1
+    while (root / f"{slug(name)}-v{version}").exists():
+        version += 1
+    out = root / f"{slug(name)}-v{version}"
+    out.mkdir(parents=True)
+    return out
+
+
+def prepare_versioned_run(
+    root: Path,
+    name: str,
+    variants: list[str],
+    config: dict,
+    resume: Optional[Path],
+) -> tuple[Path, CheckpointStore]:
+    if resume is not None:
+        version_dir = resume
+        version_dir.mkdir(parents=True, exist_ok=True)
+        checkpoint_path = version_dir / "checkpoint.jsonl"
+    else:
+        version_dir = next_version_dir(root, name)
+        checkpoint_path = version_dir / "checkpoint.jsonl"
+    checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+    store = CheckpointStore.open(
+        checkpoint_path,
+        variants,
+        config,
+        resume=resume is not None,
+    )
+    return version_dir, store
+
+
+# =============================================================================
 # One (mesh, kind, D) benchmark; the engines are reused across all betas.
 # =============================================================================
 
@@ -529,6 +745,8 @@ def benchmark_config(
     ops: list[OpSpec],
     q_fast: torch.Tensor,
     q_brute: Optional[torch.Tensor],
+    variant_name: str = "default",
+    checkpoint_store: Optional[CheckpointStore] = None,
 ) -> list[dict]:
     stream = torch.cuda.current_stream().cuda_stream
     do_brute = q_brute is not None
@@ -564,7 +782,33 @@ def benchmark_config(
         "M_brute": M_brute,
         "d_payload": d,
         "broken": args.broken,
+        "variant": variant_name,
+        "variant_env": ADJOINT_VARIANTS.get(variant_name).env.copy()
+        if variant_name in ADJOINT_VARIANTS
+        else {},
     }
+
+    def cache_key(beta: float) -> str:
+        return checkpoint_key(variant_name, path, kind, d, float(beta))
+
+    def checkpointed(beta: float) -> Optional[dict]:
+        if checkpoint_store is None:
+            return None
+        return checkpoint_store.get(cache_key(beta))
+
+    # Fast path: every requested beta (or an earlier early-stop point) is not
+    # knowable until cached betas are replayed; full caches avoid all CUDA work.
+    if checkpoint_store is not None and all(checkpointed(float(beta)) for beta in betas):
+        restored: list[dict] = []
+        for bi, beta in enumerate(betas):
+            r = checkpointed(float(beta))
+            assert r is not None
+            restored.append(r)
+            if args.target_rel_rms is not None and len(betas) > 1:
+                worst = worst_rel_rms(r, ops)
+                if worst is not None and worst <= args.target_rel_rms:
+                    return restored
+        return restored
 
     setup = measure_setup(ctx, qs_fast, ops) if args.setup else {}
 
@@ -583,15 +827,28 @@ def benchmark_config(
             errors[op.key] = f"{type(e).__name__}: {e}"
             print(f"    {op.key}: SKIPPED ({errors[op.key]})", file=sys.stderr)
 
-    # ---- sweep betas ----
+    # ---- sweep betas; checkpoint each fully successful record ---------------
     records = []
     for bi, beta in enumerate(betas):
+        key = cache_key(float(beta))
+        saved = checkpointed(float(beta))
+        if saved is not None:
+            r = saved
+            records.append(r)
+            print(f"    checkpoint: beta={beta} ({variant_name})", file=sys.stderr)
+            print_record(r, ops)
+            if args.target_rel_rms is not None and len(betas) > 1:
+                worst = worst_rel_rms(r, ops)
+                if worst is not None and worst <= args.target_rel_rms:
+                    break
+            continue
+
         ctx.beta = float(beta)
         r = dict(base, beta=beta, beta_index=bi)
         if bi == 0:
             r.update(setup)
-        for key, msg in errors.items():
-            r[f"{key}_error"] = msg
+        for err_key, msg in errors.items():
+            r[f"{err_key}_error"] = msg
 
         for op in ops:
             if op.key not in bound:
@@ -614,6 +871,8 @@ def benchmark_config(
                 print(f"    {op.key}: FAILED ({r[f'{op.key}_error']})", file=sys.stderr)
 
         records.append(r)
+        if checkpoint_store is not None:
+            checkpoint_store.add(key, r)
         print_record(r, ops)
 
         if args.target_rel_rms is not None and len(betas) > 1:
@@ -633,7 +892,12 @@ def benchmark_config(
 
 
 def worst_rel_rms(r: dict, ops: list[OpSpec]) -> Optional[float]:
-    vals = [r[f"{o.key}_rms_rel"] for o in ops if f"{o.key}_rms_rel" in r]
+    vals = [
+        float(r[f"{o.key}_rms_rel"])
+        for o in ops
+        if isinstance(r.get(f"{o.key}_rms_rel"), (int, float))
+        and math.isfinite(float(r[f"{o.key}_rms_rel"]))
+    ]
     return max(vals) if vals else None
 
 
@@ -656,10 +920,14 @@ def print_record(r: dict, ops: list[OpSpec]) -> None:
 
 
 def _fmt_time(ms: float) -> str:
+    if not isinstance(ms, (int, float)) or not math.isfinite(ms):
+        return "failed"
     return f"{ms / 1000:.2f} s" if ms >= 1000 else f"{ms:.2f} ms"
 
 
 def _fmt_speedup(s: float) -> str:
+    if not isinstance(s, (int, float)) or not math.isfinite(s) or s <= 0.0:
+        return "—"
     if s >= 100:
         return f"**{s:,.0f}×**"
     if s >= 10:
@@ -668,7 +936,175 @@ def _fmt_speedup(s: float) -> str:
 
 
 def _fmt_err(x: float) -> str:
+    if not isinstance(x, (int, float)) or not math.isfinite(x):
+        return "failed"
     return "0" if x == 0.0 else f"{x:.1e}"
+
+
+# ===========================================================================
+# SVG charts (optional Matplotlib; numeric tables are always retained)
+# ===========================================================================
+
+
+def _chart_save(fig: Any, output: Path) -> None:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output, format="svg", bbox_inches="tight", metadata={"Date": None})
+    import matplotlib.pyplot as plt
+
+    plt.close(fig)
+
+
+def render_bar_chart(
+    title: str,
+    labels: list[str],
+    series: list[tuple[str, list[float], str]],
+    output: Path,
+    *,
+    x_label: str = "",
+    log_scale: bool = False,
+    horizontal: bool = True,
+) -> bool:
+    """Render a grouped bar chart; return False when no finite values exist."""
+    finite_series: list[tuple[str, list[float], str]] = []
+    for name, values, color in series:
+        cleaned = [
+            float(v) if isinstance(v, (int, float)) and math.isfinite(v) else float("nan")
+            for v in values
+        ]
+        finite_series.append((name, cleaned, color))
+    if not labels or not finite_series:
+        return False
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except Exception as e:
+        raise RuntimeError("--charts requires Matplotlib") from e
+
+    n_series = len(finite_series)
+    width = 11
+    height = max(3.5, 0.48 * len(labels) * n_series + 1.8)
+    fig, ax = plt.subplots(figsize=(width, height))
+    pos = np.arange(len(labels))
+    bar_h = 0.78 / n_series
+    for si, (name, values, color) in enumerate(finite_series):
+        offset = (si - (n_series - 1) / 2) * bar_h
+        # Keep zero/failed values visible in the table; log-scaled charts cannot
+        # render zero on a log axis, so only those rendering points are omitted.
+        render_values = [v if v > 0 else float("nan") for v in values] if log_scale else values
+        if horizontal:
+            ax.barh(pos + offset, render_values, height=bar_h, label=name, color=color)
+        else:
+            ax.bar(pos + offset, render_values, width=bar_h, label=name, color=color)
+    if log_scale and any(v > 0 for _, vals, _ in finite_series for v in vals):
+        if horizontal:
+            ax.set_xscale("log")
+        else:
+            ax.set_yscale("log")
+    if horizontal:
+        ax.set_yticks(pos, labels)
+        ax.invert_yaxis()
+        ax.set_xlabel(x_label)
+    else:
+        ax.set_xticks(pos, labels, rotation=35, ha="right")
+        ax.set_ylabel(x_label)
+    ax.set_title(title)
+    ax.grid(axis="x" if horizontal else "y", alpha=0.25)
+    ax.legend(fontsize=8)
+    _chart_save(fig, output)
+    return True
+
+
+def render_scatter_chart(
+    title: str,
+    points: list[dict],
+    output: Path,
+    *,
+    x_label: str,
+    y_label: str,
+    x_log: bool = True,
+    y_log: bool = True,
+) -> bool:
+    """Render grouped scatter points; each point is label/x/y/group/color."""
+    usable = [
+        p
+        for p in points
+        if isinstance(p.get("x"), (int, float))
+        and isinstance(p.get("y"), (int, float))
+        and math.isfinite(float(p["x"]))
+        and math.isfinite(float(p["y"]))
+        and (not x_log or float(p["x"]) > 0.0)
+        and (not y_log or float(p["y"]) > 0.0)
+    ]
+    if not usable:
+        return False
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except Exception as e:
+        raise RuntimeError("--charts requires Matplotlib") from e
+
+    fig, ax = plt.subplots(figsize=(9, 6))
+    groups: dict[str, list[dict]] = {}
+    for p in usable:
+        groups.setdefault(str(p.get("group", "value")), []).append(p)
+    for name, pts in groups.items():
+        xs = [float(p["x"]) for p in pts]
+        ys = [float(p["y"]) for p in pts]
+        ax.scatter(xs, ys, label=name, alpha=0.78, s=34)
+    if x_log and any(float(p["x"]) > 0 for p in usable):
+        ax.set_xscale("log")
+    if y_log and any(float(p["y"]) > 0 for p in usable):
+        ax.set_yscale("log")
+    ax.set_xlabel(x_label)
+    ax.set_ylabel(y_label)
+    ax.set_title(title)
+    ax.grid(alpha=0.25)
+    ax.legend(fontsize=8, loc="best")
+    _chart_save(fig, output)
+    return True
+
+
+def chart_url(prefix: str, filename: str) -> str:
+    return f"{prefix.rstrip('/')}/{filename}" if prefix else filename
+
+
+def render_operation_charts(
+    r: dict,
+    ops: list[OpSpec],
+    charts_dir: Path,
+    stem: str,
+    url_prefix: str,
+) -> list[tuple[str, str]]:
+    """Create per-table time / speedup / accuracy charts and return Markdown links."""
+    d = r["d_payload"]
+    labels = [o.label.format(d=d) for o in ops]
+    fast = [float(r[f"{o.key}_fast_ms"]) if f"{o.key}_fast_ms" in r else float("nan") for o in ops]
+    speedup = [float(r[f"{o.key}_speedup"]) if f"{o.key}_speedup" in r else float("nan") for o in ops]
+    rel = [float(r[f"{o.key}_rms_rel"]) if f"{o.key}_rms_rel" in r else float("nan") for o in ops]
+    brute = [
+        float(r[f"{o.key}_brute_ms"]) * (r["grid_n"] / r["brute_grid_n"]) ** 3
+        if f"{o.key}_brute_ms" in r
+        else float("nan")
+        for o in ops
+    ]
+    base_title = f"{Path(r['path']).name} · {r['kind']} · D={d} · {r.get('variant', 'default')} · β={r['beta']}"
+    outputs: list[tuple[str, str]] = []
+
+    chart_specs = [
+        ("Fast vs brute time", "time", [("Fast", fast, "#4C78A8"), ("Brute (extrap.)", brute, "#F58518")], "Time (ms)", True),
+        ("Speedup vs brute force", "speedup", [("Speedup", speedup, "#54A24B")], "Speedup ×", True),
+        ("Relative accuracy", "accuracy", [("Rel. RMS", rel, "#E45756")], "Rel. RMS", False),
+    ]
+    for title, suffix, series, x_label, log in chart_specs:
+        filename = f"{slug(stem)}-{suffix}.svg"
+        output = charts_dir / filename
+        if render_bar_chart(f"{base_title}\n{title}", labels, series, output, x_label=x_label, log_scale=log):
+            outputs.append((f"{base_title} — {title}", chart_url(url_prefix, filename)))
+    return outputs
 
 
 SETUP_ROWS = [
@@ -679,7 +1115,9 @@ SETUP_ROWS = [
 ]
 
 
-def format_record(r: dict, ops: list[OpSpec]) -> str:
+def format_record(
+    r: dict, ops: list[OpSpec], charts: Optional[list[tuple[str, str]]] = None
+) -> str:
     d = r["d_payload"]
     header = (
         f"#### `{Path(r['path']).name}`\n\n"
@@ -687,6 +1125,12 @@ def format_record(r: dict, ops: list[OpSpec]) -> str:
         f"- **Fast grid:** {r['grid_n']}³ = {r['M_fast']:,} queries  ·  "
         f"**Payload:** D = {d}  ·  **β** = {r['beta']}\n"
     )
+    if r.get("variant"):
+        header += f"- **Adjoint variant:** `{r['variant']}`\n"
+    if r.get("variant"):
+        env_text = ", ".join(f"`{k}={v}`" for k, v in sorted(r.get("variant_env", {}).items()))
+        env_text = env_text or "algorithm/cache `WINDER_*` variables unset; automatic split"
+        header += f"- **Variant environment:** {env_text}\n"
     if r["broken"]:
         header += "- **Mesh state:** 50% of triangles removed\n"
     has_brute = any(f"{o.key}_brute_ms" in r for o in ops)
@@ -731,6 +1175,10 @@ def format_record(r: dict, ops: list[OpSpec]) -> str:
         body += "\n| One-time setup | Time |\n|:--|--:|\n"
         for lbl, ms in setup_rows:
             body += f"| {lbl} | {_fmt_time(ms)} |\n"
+    if charts:
+        body += "\n"
+        for alt, url in charts:
+            body += f"![{alt}]({url})\n\n"
     return header + body + "\n"
 
 
@@ -756,6 +1204,102 @@ def format_summary(results: list[dict], ops: list[OpSpec]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _select_at_accuracy(recs: list[dict], op_key: str, target: float) -> dict:
+    acc_key = f"{op_key}_rms_rel"
+    accuracy_records = [r for r in recs if isinstance(r.get(acc_key), (int, float))]
+    if not accuracy_records:
+        return {}
+    reaching = [r for r in accuracy_records if float(r[acc_key]) <= target]
+    if reaching:
+        return {"record": min(reaching, key=lambda r: r.get(f"{op_key}_fast_ms", float("inf"))), "reached": True}
+    return {"record": min(accuracy_records, key=lambda r: float(r[acc_key])), "reached": False}
+
+
+def format_equal_accuracy_cross_variant(
+    recs: list[dict],
+    ops: list[OpSpec],
+    target: float,
+    charts_dir: Optional[Path] = None,
+    stem: str = "equal-accuracy",
+    url_prefix: str = "",
+) -> str:
+    """Cross-variant per-operation comparison at `Rel. RMS <= target`, or closest accuracy."""
+    variants = sorted({str(r.get("variant", "default")) for r in recs})
+    if not variants:
+        return ""
+    mesh_name = Path(recs[0]["path"]).name
+    kind = recs[0]["kind"]
+    d = recs[0]["d_payload"]
+    lines = [
+        f"### Equal accuracy (Rel. RMS ≤ {target:g}); closest achieved otherwise\n",
+        "Speed comparison uses the recorded run with **lowest Fast time among runs meeting "
+        "the accuracy target**, or separately reports the run with **closest accuracy** when "
+        "no recorded β reaches it. `Fast` at equal accuracy is shown only when target was reached.\n",
+    ]
+
+    for op in ops:
+        acc_key = f"{op.key}_rms_rel"
+        speed_key = f"{op.key}_fast_ms"
+        speedup_key = f"{op.key}_speedup"
+        op_label = op.label.format(d=d)
+        lines.extend(
+            [
+                f"#### {op_label}\n",
+                "| Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |",
+                "|:--|:-:|--:|--:|--:|--:|--:|",
+            ]
+        )
+        scatter_points: list[dict] = []
+        for r in recs:
+            if isinstance(r.get(acc_key), (int, float)) and isinstance(r.get(speed_key), (int, float)):
+                scatter_points.append(
+                    {
+                        "label": f"{r.get('variant', 'default')} β={r['beta']}",
+                        "x": r[speed_key],
+                        "y": r[acc_key],
+                        "group": str(r.get("variant", "default")),
+                    }
+                )
+        for variant in variants:
+            vrecs = [r for r in recs if str(r.get("variant", "default")) == variant]
+            sel = _select_at_accuracy(vrecs, op.key, target)
+            if not sel:
+                lines.append(f"| `{variant}` | — | — | — | — | — | — |")
+                continue
+            r = sel["record"]
+            reached = bool(sel["reached"])
+            acc_value = float(r[acc_key])
+            acc_values = [float(x[acc_key]) for x in vrecs if isinstance(x.get(acc_key), (int, float))]
+            best_accuracy = min(acc_values) if acc_values else acc_value
+            if reached:
+                fast = _fmt_time(float(r[speed_key]))
+                speedup = _fmt_speedup(float(r[speedup_key])) if speedup_key in r else "—"
+                reached_text = "yes"
+            else:
+                fast = "—"
+                speedup = "—"
+                reached_text = "no"
+            lines.append(
+                f"| `{variant}` | {reached_text} | {r['beta']} | {_fmt_err(acc_value)} | "
+                f"{_fmt_err(best_accuracy)} | {fast} | {speedup} |"
+            )
+        if scatter_points and charts_dir is not None:
+            filename = f"{slug(stem)}-{slug(op.key)}-speed-accuracy.svg"
+            output = charts_dir / filename
+            if render_scatter_chart(
+                f"{mesh_name} · {kind} · D={d} · {op_label}\nSpeed–accuracy by variant + β",
+                scatter_points,
+                output,
+                x_label="Fast time (ms)",
+                y_label="Rel. RMS",
+                x_log=True,
+                y_log=True,
+            ):
+                lines.append(f"\n![{mesh_name} {op_label} speed-accuracy]({chart_url(url_prefix, filename)})\n")
+
+    return "\n".join(lines) + "\n"
+
+
 def environment_block(env: dict) -> str:
     lines = ["- **GPU:** " + env.get("gpu", "?")]
     if "sm" in env:
@@ -766,34 +1310,105 @@ def environment_block(env: dict) -> str:
     )
     if "date" in env:
         lines.append(f"- **Date:** {env['date']}")
+    if env.get("scope"):
+        lines.append(f"- **Scope:** {env['scope']}")
+    if env.get("command"):
+        lines.append("\n**Reproduce / resume.**\n\n```bash\n" + str(env["command"]) + "\n```")
     return "\n".join(lines) + "\n"
 
 
-def render_markdown(results: list[dict], env: dict, ops: list[OpSpec], betas: list[float]) -> str:
+def render_markdown(
+    results: list[dict],
+    env: dict,
+    ops: list[OpSpec],
+    betas: list[float],
+    *,
+    target_rel_rms: Optional[float] = None,
+    charts_dir: Optional[Path] = None,
+    chart_url_prefix: str = "",
+) -> str:
     md = ["# winder benchmarks\n", environment_block(env)]
+    charts = charts_dir is not None
+    if charts_dir is not None:
+        charts_dir.mkdir(parents=True, exist_ok=True)
 
-    # one section per (kind, D); inside, one block per beta when sweeping
+    # Group by kind / D / variant / mesh-state; preserve original summaries,
+    # but keep adjoint variants in separate, independently rendered sections.
     groups: dict[tuple, list[dict]] = {}
     for r in results:
-        groups.setdefault((r["kind"], r["d_payload"], r["broken"]), []).append(r)
+        variant = str(r.get("variant", "default"))
+        key = (r["kind"], r["d_payload"], r["broken"], variant)
+        groups.setdefault(key, []).append(r)
 
-    for (kind, d, broken), recs in groups.items():
+    for (kind, d, broken, variant), variant_recs in groups.items():
         title = f"## {KINDS[kind]['label']} · D = {d}" + (" · 50% of triangles removed" if broken else "")
         md.append(title + "\n")
-        for beta in sorted({r["beta"] for r in recs}):
-            sel = [r for r in recs if r["beta"] == beta]
+        md.append(f"### Adjoint variant: `{variant}`\n")
+        if variant in ADJOINT_VARIANTS:
+            md.append(ADJOINT_VARIANTS[variant].description + "\n")
+
+        for beta in sorted({r["beta"] for r in variant_recs}):
+            sel = [r for r in variant_recs if r["beta"] == beta]
             if len(betas) > 1:
                 md.append(f"### β = {beta}\n")
             for r in sel:
-                md.append(format_record(r, ops))
+                record_charts: list[tuple[str, str]] = []
+                if charts and charts_dir is not None:
+                    stem = "-".join(
+                        [
+                            slug(Path(r["path"]).stem),
+                            slug(kind),
+                            f"d{d}",
+                            slug(variant),
+                            f"beta-index-{r.get('beta_index', 0)}",
+                            slug(r["beta"]),
+                        ]
+                    )
+                    if r.get("broken"):
+                        stem += "-broken"
+                    record_charts = render_operation_charts(r, ops, charts_dir, stem, chart_url_prefix)
+                md.append(format_record(r, ops, record_charts))
             md.append("### Summary\n\n" + format_summary(sel, ops))
+
+    if len({str(r.get("variant", "default")) for r in results}) > 1:
+        md.append("# Cross-variant comparisons at equal accuracy\n")
+        cross_groups: dict[tuple, list[dict]] = {}
+        for r in results:
+            key = (
+                str(Path(r["path"]).resolve()),
+                r["kind"],
+                r["d_payload"],
+                r["broken"],
+            )
+            cross_groups.setdefault(key, []).append(r)
+        for (mesh_path, kind, d, broken), recs in cross_groups.items():
+            mesh_name = Path(mesh_path).name
+            title = f"## {mesh_name} · {KINDS[kind]['label']} · D = {d}" + (
+                " · 50% of triangles removed" if broken else ""
+            )
+            md.append(title + "\n")
+            stem = "-".join([slug(Path(mesh_path).stem), slug(kind), f"d{d}", "cross-variant"])
+            if broken:
+                stem += "-broken"
+            md.append(
+                format_equal_accuracy_cross_variant(
+                    recs,
+                    ops,
+                    target_rel_rms if target_rel_rms is not None else 1e-2,
+                    charts_dir if charts else None,
+                    stem,
+                    chart_url_prefix,
+                )
+            )
 
     md.append(
         "\n---\n\n"
         "**Notes**\n\n"
         "- *Brute* timings are measured on the small grid and extrapolated "
         "linearly in query count; brute force is exactly `O(N·M)`, so the "
-        "extrapolation is exact up to constant overhead.\n"
+        "extrapolation is exact up to constant overhead. Brute-force references "
+        "are independent of the adjoint variant; shared references may be "
+        "re-measured unless cached externally.\n"
         "- *Fast* timings are the median end-to-end GPU time of one call, "
         "excluding the one-time setup listed under *One-time setup*.\n"
         "- *RMS err* = `||fast − brute||₂ / √M`. *Rel. RMS* = `RMS err / "
@@ -801,6 +1416,13 @@ def render_markdown(results: list[dict], env: dict, ops: list[OpSpec], betas: li
         "- `β` is the Barnes–Hut opening criterion: lower β → more "
         "approximation (faster, less accurate), higher β → closer to brute "
         "force. `β = -1` selects the per-geometry default.\n"
+        "- Charts are supplemental SVG renderings of the numeric tables. "
+        "Missing / failed values remain in tables but are omitted from "
+        "log-scaled charts; equal-accuracy speed is not inferred at equal β.\n"
+        "- Variant comparisons are fair only at equal accuracy, mesh / kind / "
+        "D / operation / seed / scene, with all unrelated `WINDER_*` settings "
+        "cleared. `reversed-split` uses automatic query splitting; two-stage "
+        "variants remove `WINDER_SPLIT`. `WINDER_TWOSTAGE_CACHE` is disabled.\n"
     )
     return "\n".join(md)
 
@@ -841,6 +1463,13 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--geometry", nargs="+", choices=list(KINDS), default=["mesh"], help="geometry kinds to benchmark")
     ap.add_argument("--d-payload", type=int, nargs="+", default=[3], help="payload dimensions")
     ap.add_argument("--ops", nargs="+", choices=list(OP_BY_KEY), default=list(OP_BY_KEY), help="subset of operations")
+    ap.add_argument(
+        "--adjoint-variants",
+        nargs="+",
+        choices=list(ADJOINT_VARIANTS),
+        default=None,
+        help="run an explicit adjoint comparison; choices: " + ", ".join(ADJOINT_VARIANTS),
+    )
     ap.add_argument("--beta", type=float, default=-1.0, help="-1 = per-geometry default")
     ap.add_argument("--beta-sweep", type=float, nargs="+", default=None)
     ap.add_argument("--target-rel-rms", type=float, default=None, help="per config: stop the beta sweep once reached")
@@ -852,16 +1481,79 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--no-setup", dest="setup", action="store_false", help="skip the one-time setup timings")
     ap.add_argument("--json", type=Path, help="also dump the raw results as JSON")
     ap.add_argument("--from-json", type=Path, help="re-render markdown from a previous --json dump")
+    ap.add_argument("--charts", action="store_true", help="generate SVG charts + GitHub image links")
+    ap.add_argument(
+        "--checkpoint",
+        action="store_true",
+        help="checkpoint + versioned output under --results-root (alias for results-root when set)",
+    )
+    ap.add_argument(
+        "--results-root",
+        type=Path,
+        default=None,
+        help="create results/ version directory + checkpoint; render output unless -o is given",
+    )
+    ap.add_argument("--run-name", default="adjoint-comparison", help="versioned run directory prefix")
+    ap.add_argument(
+        "--resume",
+        type=Path,
+        default=None,
+        metavar="VERSION_DIR",
+        help="resume a checkpointed version directory; require identical explicit variants + configuration",
+    )
     ap.add_argument("-o", "--output", type=Path)
     return ap.parse_args()
 
 
 def write_output(text: str, output: Optional[Path]) -> None:
     if output:
+        output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(text)
         print(f"\nWrote {output}", file=sys.stderr)
     else:
         print(text)
+
+
+def render_for_output(
+    output: Optional[Path],
+    results: list[dict],
+    env: dict,
+    ops: list[OpSpec],
+    betas: list[float],
+    target_rel_rms: Optional[float],
+    charts_dir: Optional[Path],
+) -> None:
+    """Render numeric tables + generated charts; chart links are output-relative."""
+    if output is None:
+        write_output(
+            render_markdown(
+                results,
+                env,
+                ops,
+                betas,
+                target_rel_rms=target_rel_rms,
+                charts_dir=charts_dir,
+                chart_url_prefix="",
+            ),
+            None,
+        )
+        return
+    if charts_dir is not None:
+        chart_url_prefix = os.path.relpath(charts_dir, output.parent).replace(os.sep, "/")
+    else:
+        chart_url_prefix = ""
+    write_output(
+        render_markdown(
+            results,
+            env,
+            ops,
+            betas,
+            target_rel_rms=target_rel_rms,
+            charts_dir=charts_dir,
+            chart_url_prefix=chart_url_prefix,
+        ),
+        output,
+    )
 
 
 def main() -> None:
@@ -870,7 +1562,22 @@ def main() -> None:
     if args.from_json:
         blob = json.loads(args.from_json.read_text())
         ops = [OP_BY_KEY[k] for k in blob["ops"]]
-        write_output(render_markdown(blob["results"], blob["env"], ops, blob["betas"]), args.output)
+        output = args.output
+        charts_dir = None
+        if args.charts:
+            if output is None:
+                charts_dir = Path("results") / f"{blob.get('run_name', 'benchmark')}_assets"
+            else:
+                charts_dir = output.parent / f"{output.stem}_assets"
+        render_for_output(
+            output,
+            blob["results"],
+            blob["env"],
+            ops,
+            blob["betas"],
+            blob.get("target_rel_rms"),
+            charts_dir,
+        )
         return
 
     if args.mesh_dir is None:
@@ -882,13 +1589,78 @@ def main() -> None:
     if not meshes:
         sys.exit(f"No meshes found under {args.mesh_dir}")
 
-    betas = sorted(args.beta_sweep) if args.beta_sweep else [args.beta]
+    betas = sorted(set(args.beta_sweep)) if args.beta_sweep else [args.beta]
     ops = [OP_BY_KEY[k] for k in args.ops]
     env = collect_environment()
+
+    requested_variant_names = list(args.adjoint_variants) if args.adjoint_variants else ["default"]
+    if requested_variant_names == ["default"]:
+        variants = [AdjointVariant("default", "Single run; inherited WINDER_* restored afterward.", {})]
+        # Preserve inherited environment for backwards-compatible single runs.
+    else:
+        variants = [ADJOINT_VARIANTS[name] for name in requested_variant_names]
+    variant_names = [v.name for v in variants]
+
+    versioned = args.checkpoint or args.results_root is not None or args.resume is not None
+    if versioned:
+        if not args.adjoint_variants:
+            sys.exit("Checkpointed versioned runs require explicit --adjoint-variants.")
+        if len(set(variant_names)) != len(variant_names):
+            sys.exit("Duplicate adjoint variants are not allowed.")
+
+    run_config = {
+        "format": "winder-bench-v1",
+        "mesh_dir": str(args.mesh_dir.resolve()),
+        "meshes": [str(p.resolve()) for p in meshes],
+        "kinds": sorted(set(args.geometry)),
+        "d_payload": sorted(set(args.d_payload)),
+        "betas": betas,
+        "ops": [o.key for o in ops],
+        "grid": args.grid,
+        "brute_grid": args.brute_grid,
+        "no_brute": args.no_brute,
+        "setup": args.setup,
+        "warmup": args.warmup,
+        "iters": args.iters,
+        "seed": args.seed,
+        "broken": args.broken,
+        "target_rel_rms": args.target_rel_rms,
+    }
+
+    version_dir: Optional[Path] = None
+    checkpoint_store: Optional[CheckpointStore] = None
+    charts_dir: Optional[Path] = None
+    output: Optional[Path] = args.output
+
+    if versioned:
+        if args.results_root is not None:
+            results_root = args.results_root
+        elif args.resume is not None:
+            results_root = args.resume.parent
+        else:
+            results_root = Path("scripts/bench/results")
+        version_dir, checkpoint_store = prepare_versioned_run(
+            results_root,
+            args.run_name,
+            variant_names,
+            run_config,
+            args.resume,
+        )
+        print(f"Versioned run: {version_dir}", file=sys.stderr)
+        print(f"Checkpoint:    {checkpoint_store.path}", file=sys.stderr)
+        output = args.output if args.output is not None else version_dir / "README.md"
+        if args.charts:
+            charts_dir = version_dir / "assets"
+    elif args.charts:
+        if output is None:
+            charts_dir = Path("results") / "bench_winder_assets"
+        else:
+            charts_dir = output.parent / f"{output.stem}_assets"
 
     print(f"GPU:        {env.get('gpu')}", file=sys.stderr)
     print(f"Meshes:     {len(meshes)} under {args.mesh_dir}", file=sys.stderr)
     print(f"Geometry:   {args.geometry}   D: {args.d_payload}   betas: {betas}", file=sys.stderr)
+    print(f"Variants:   {variant_names}", file=sys.stderr)
     print(f"Fast grid:  {args.grid}^3 = {args.grid**3:,} queries", file=sys.stderr)
     if not args.no_brute:
         print(f"Brute grid: {args.brute_grid}^3 = {args.brute_grid**3:,} queries", file=sys.stderr)
@@ -908,27 +1680,76 @@ def main() -> None:
 
         for kind in args.geometry:
             for d in args.d_payload:
-                try:
-                    results += benchmark_config(
-                        path, verts_np, faces_np, kind, d, betas, args, ops, q_fast, q_brute
-                    )
-                except Exception as e:
-                    print(f"    SKIPPED {kind} D={d}: {type(e).__name__}: {e}", file=sys.stderr)
-                    gc.collect()
-                    torch.cuda.empty_cache()
+                for variant in variants:
+                    print(f"    variant: {variant.name}", file=sys.stderr)
+                    try:
+                        if requested_variant_names == ["default"] and not versioned:
+                            # No algorithm variables are touched in legacy mode;
+                            # preserve any caller-provided WINDER_* settings.
+                            results += benchmark_config(
+                                path,
+                                verts_np,
+                                faces_np,
+                                kind,
+                                d,
+                                betas,
+                                args,
+                                ops,
+                                q_fast,
+                                q_brute,
+                                variant_name=variant.name,
+                                checkpoint_store=checkpoint_store,
+                            )
+                        else:
+                            with adjoint_env(variant):
+                                results += benchmark_config(
+                                    path,
+                                    verts_np,
+                                    faces_np,
+                                    kind,
+                                    d,
+                                    betas,
+                                    args,
+                                    ops,
+                                    q_fast,
+                                    q_brute,
+                                    variant_name=variant.name,
+                                    checkpoint_store=checkpoint_store,
+                                )
+                    except Exception as e:
+                        print(
+                            f"    SKIPPED {kind} D={d} variant={variant.name}: "
+                            f"{type(e).__name__}: {e}",
+                            file=sys.stderr,
+                        )
+                        gc.collect()
+                        torch.cuda.empty_cache()
 
     if not results:
         sys.exit("No meshes benchmarked successfully")
 
+    json_blob = {
+        "env": env,
+        "ops": [o.key for o in ops],
+        "betas": betas,
+        "variants": variant_names,
+        "target_rel_rms": args.target_rel_rms,
+        "results": results,
+    }
+    json_text = json.dumps(json_blob, indent=1)
     if args.json:
-        args.json.write_text(
-            json.dumps(
-                {"env": env, "ops": [o.key for o in ops], "betas": betas, "results": results},
-                indent=1,
-            )
-        )
+        args.json.parent.mkdir(parents=True, exist_ok=True)
+        args.json.write_text(json_text)
         print(f"Wrote {args.json}", file=sys.stderr)
-    write_output(render_markdown(results, env, ops, betas), args.output)
+    if version_dir is not None:
+        (version_dir / "results.json").write_text(json_text)
+        print(f"Wrote {version_dir / 'results.json'}", file=sys.stderr)
+
+    render_for_output(output, results, env, ops, betas, args.target_rel_rms, charts_dir)
+
+    if versioned and version_dir is not None:
+        version_output = version_dir / "README.md"
+        render_for_output(version_output, results, env, ops, betas, args.target_rel_rms, charts_dir)
 
 
 if __name__ == "__main__":
