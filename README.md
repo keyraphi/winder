@@ -199,6 +199,20 @@ winder.brute_force_payload_field_grad_wrt_epsilon_triangle_soup(grad_out, triang
 winder.brute_force_payload_field_grad_wrt_epsilon_point_normal(grad_out, points, scaled_normals, payload, queries, grad_eps, stream=stream)
 ```
 
+### Adjoint tuning switches (environment variables)
+
+Read at every adjoint call; unset means the default.
+
+| Variable | Values | Effect |
+|---|---|---|
+| `WINDER_SPLIT` | integer ≥ 1 | Number of query subtrees each geometry tile is split over in the point-normal winding adjoint and the payload-w.r.t.-payload adjoint. Default: automatic (1 when there are enough geometry tiles to fill the GPU). `1` = no split. |
+| `WINDER_ADJOINT` | `twostage`, `twostage_scatter`, `twostage_deferred` | Two-stage adjoint for point clouds (`WindingFieldAdjoint.point_normal_gradients`, and payload gradients with payload dimension ≤ 8): queries walk the geometry tree and deposit local expansions, then every point gathers from its ancestors. In our measurements (one GPU, bumpy-sphere test cloud) it was faster than the default reversed adjoint from about 3·10⁵ points and slower below 10⁵. Its error at a given `beta` is not the same as the reversed adjoint's; compare at equal error, not equal `beta`. Default: reversed adjoint. |
+| `WINDER_TS_DP_ORDER` | `2` | Two-stage only: drop the third-order term of the position gradient (faster, position gradient one order less accurate than the normal gradient). Default: third order. |
+| `WINDER_TWOSTAGE_CACHE` | any | Two-stage only, benchmarking aid: reuse the geometry tree of the previous call if the geometry pointers and count are unchanged. Only valid if the data behind the pointers did not change. |
+
+The brute-force adjoints (`brute_force_*_grad_wrt_geometry_*`, `brute_force_*_grad_epsilon_*`, `brute_force_payload_field_grad_wrt_payload_*`) use Kahan summation by default (`use_kahan=True`), so they can serve as the reference for the tree adjoints at large sizes.
+
+
 ## Performance
 
 Numbers from one **RTX 4090** run (FP32, default parameters, D = 4 payload, **SM89**), 2.1 M queries (128³ grid), triangle mesh, `seed=42`, default `beta` + `epsilon`. Brute force is the exact O(N·M) GPU kernel. **Geometry gradient** = payload-field geometry gradient; query-gradient + scalar-geometry + epsilon breakdowns aren't in this table.
