@@ -27,14 +27,14 @@ void compute_brute_force_triangle_with_payload(
     const Vec3 *queries_vec3, const Triangle *triangles, const float *payload,
     uint32_t query_count, uint32_t geometry_count, uint32_t payload_size,
     float *out_payload, float epsilon, float scene_scale,
-    cudaStream_t compute_stream, bool use_kahan = false,
+    cudaStream_t compute_stream, bool use_kahan = true,
     bool use_vectorized_loads = false);
 
 void compute_brute_force_winding_number_grad_wrt_geometry_point_normals(
     const float *grad_output, const Vec3 *points, const Vec3 *scaled_normals,
     const Vec3 *queries_vec3, uint32_t geometry_count, uint32_t query_count,
     float *gradients, float *epsilon_gradients, float epsilon,
-    float scene_scale, cudaStream_t compute_stream, bool use_kahan = false,
+    float scene_scale, cudaStream_t compute_stream, bool use_kahan = true,
     bool compute_geometry = true);
 
 void compute_brute_force_winding_number_grad_wrt_queries_point_normals(
@@ -48,7 +48,7 @@ void compute_brute_force_winding_number_grad_wrt_geometry_triangles(
     const float *grad_output, const Triangle *triangles,
     const Vec3 *queries_vec3, uint32_t geometry_count, uint32_t query_count,
     float *gradients, float *epsilon_gradients, float epsilon,
-    float scene_scale, cudaStream_t compute_stream, bool use_kahan = false,
+    float scene_scale, cudaStream_t compute_stream, bool use_kahan = true,
     bool compute_geometry = true);
 
 void compute_brute_force_winding_number_grad_wrt_queries_triangles(
@@ -62,14 +62,14 @@ void compute_brute_force_payload_field_grad_wrt_payload_point_normal(
     const Vec3 *queries, const Vec3 *points, const Vec3 *normals,
     const float *grad_output, uint32_t query_count, uint32_t geometry_count,
     uint32_t payload_size, float *out_grad, float epsilon, float scene_scale,
-    cudaStream_t compute_stream, bool use_kahan = false,
+    cudaStream_t compute_stream, bool use_kahan = true,
     bool use_vectorized_loads = false);
 
 void compute_brute_force_payload_field_grad_wrt_payload_triangle(
     const Vec3 *queries, const Triangle *triangles, const float *grad_output,
     uint32_t query_count, uint32_t geometry_count, uint32_t payload_size,
     float *out_grad, float epsilon, float scene_scale,
-    cudaStream_t compute_stream, bool use_kahan = false,
+    cudaStream_t compute_stream, bool use_kahan = true,
     bool use_vectorized_loads = false);
 
 // Geometry gradients with payload
@@ -78,14 +78,14 @@ void compute_brute_force_geometry_gradients_with_payload_point_normal(
     const float *payload, const Vec3 *queries, uint32_t geometry_count,
     uint32_t query_count, uint32_t payload_size, float *gradients,
     float *epsilon_gradients, float epsilon, float scene_scale,
-    cudaStream_t compute_stream, bool use_kahan = false);
+    cudaStream_t compute_stream, bool use_kahan = true);
 
 void compute_brute_force_geometry_gradients_with_payload_triangle(
     const float *grad_output, const Triangle *triangles, const float *payload,
     const Vec3 *queries, uint32_t geometry_count, uint32_t query_count,
     uint32_t payload_size, float *gradients, float *epsilon_gradients,
     float epsilon, float scene_scale, cudaStream_t compute_stream,
-    bool use_kahan = false);
+    bool use_kahan = true);
 
 // Query gradients with payload
 void compute_brute_force_payload_field_grad_wrt_queries_point_normal(

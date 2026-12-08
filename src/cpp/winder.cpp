@@ -232,7 +232,7 @@ auto brute_force_winding_number_gradients_wrt_geometry(
     const Vec3_t &scaled_normals, const Vec3_t &queries,
     GradResult_t &output_gradients, SingleScalar_t &epsilon_gradient,
     float epsilon = 0.004F, const uint64_t stream = 0,
-    const bool use_kahan = false) -> void {
+    const bool use_kahan = true) -> void {
   if (points.device_id() != grad_output.device_id()) {
     throw std::runtime_error(
         "points and grad_output must be on the same CUDA device.");
@@ -274,7 +274,7 @@ auto brute_force_winding_number_gradients_wrt_geometry(
     const TriangleIdx_t &triangle_indices, const Vec3_t &queries,
     VertexGradResult_t &output_gradients, SingleScalar_t &epsilon_gradient,
     float epsilon = 0.004F, const uint64_t stream = 0,
-    const bool use_kahan = false) -> void {
+    const bool use_kahan = true) -> void {
   if (vertices.device_id() != grad_output.device_id()) {
     throw std::runtime_error(
         "vertices and grad_output must be on the same CUDA device.");
@@ -309,7 +309,7 @@ auto brute_force_winding_number_gradients_wrt_geometry(
     const Scalar_t &grad_output, const Triangle_t &triangles,
     const Vec3_t &queries, GradResult_t &output_gradients,
     SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
-    const uint64_t stream = 0, const bool use_kahan = false) -> void {
+    const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (triangles.device_id() != grad_output.device_id()) {
     throw std::runtime_error(
         "triangles and grad_output must be on the same CUDA device.");
@@ -342,7 +342,7 @@ auto brute_force_winding_number_grad_wrt_epsilon_point_normal(
     const Scalar_t &grad_output, const Vec3_t &points,
     const Vec3_t &scaled_normals, const Vec3_t &queries,
     SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
-    const uint64_t stream = 0, const bool use_kahan = false) -> void {
+    const uint64_t stream = 0, const bool use_kahan = true) -> void {
   brute_force_winding_number_gradients_wrt_point_normal_impl(
       grad_output.data(), points.data(), scaled_normals.data(), queries.data(),
       points.shape(0), queries.shape(0), nullptr, epsilon_gradient.data(),
@@ -353,7 +353,7 @@ auto brute_force_winding_number_grad_wrt_epsilon_mesh(
     const Scalar_t &grad_output, const Vec3_t &vertices,
     const TriangleIdx_t &triangle_indices, const Vec3_t &queries,
     SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
-    const uint64_t stream = 0, const bool use_kahan = false) -> void {
+    const uint64_t stream = 0, const bool use_kahan = true) -> void {
   brute_force_winding_number_gradients_wrt_mesh_impl(
       grad_output.data(), vertices.data(), triangle_indices.data(),
       queries.data(), triangle_indices.shape(0), queries.shape(0),
@@ -365,7 +365,7 @@ auto brute_force_winding_number_grad_wrt_epsilon_triangle_soup(
     const Scalar_t &grad_output, const Triangle_t &triangles,
     const Vec3_t &queries, SingleScalar_t &epsilon_gradient,
     float epsilon = 0.004F, const uint64_t stream = 0,
-    const bool use_kahan = false) -> void {
+    const bool use_kahan = true) -> void {
   brute_force_winding_number_gradients_wrt_triangle_impl(
       grad_output.data(), triangles.data(), queries.data(), triangles.shape(0),
       queries.shape(0), nullptr, epsilon_gradient.data(), epsilon,
@@ -451,7 +451,7 @@ auto brute_force_winding_number_grad_wrt_queries(
     const Scalar_t &grad_output, const Vec3_t &vertices,
     const TriangleIdx_t &triangle_indices, const Vec3_t &queries,
     Vec3_t &query_gradients, float epsilon = 0.004F, const uint64_t stream = 0,
-    const bool use_kahan = false) -> void {
+    const bool use_kahan = true) -> void {
   if (vertices.device_id() != grad_output.device_id()) {
     throw std::runtime_error(
         "vertices and grad_output must be on the same CUDA device.");
@@ -487,7 +487,7 @@ auto brute_force_payload_field_grad_wrt_payload(
     const Payload_t &grad_output, const Vec3_t &points,
     const Vec3_t &scaled_normals, const Vec3_t &queries,
     Payload_t &out_gradients, float epsilon = 0.004F, const uint64_t stream = 0,
-    const bool use_kahan = false) -> void {
+    const bool use_kahan = true) -> void {
   if (points.device_id() != scaled_normals.device_id()) {
     throw std::runtime_error(
         "points and scaled_normals must be on the same CUDA device.");
@@ -530,7 +530,7 @@ auto brute_force_payload_field_grad_wrt_payload(
     const Payload_t &grad_output, const Vec3_t &vertices,
     const TriangleIdx_t &triangle_indices, const Vec3_t &queries,
     Payload_t &out_gradients, float epsilon = 0.004F, const uint64_t stream = 0,
-    const bool use_kahan = false) -> void {
+    const bool use_kahan = true) -> void {
   if (vertices.device_id() != triangle_indices.device_id()) {
     throw std::runtime_error(
         "vertices and triangle_indices must be on the same CUDA device.");
@@ -569,7 +569,7 @@ auto brute_force_payload_field_grad_wrt_payload(
 auto brute_force_payload_field_grad_wrt_payload(
     const Payload_t &grad_output, const Triangle_t &triangles,
     const Vec3_t &queries, Payload_t &out_gradients, float epsilon = 0.004F,
-    const uint64_t stream = 0, const bool use_kahan = false) -> void {
+    const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (triangles.device_id() != grad_output.device_id()) {
     throw std::runtime_error(
         "triangles and grad_output must be on the same CUDA device.");
@@ -606,7 +606,7 @@ auto brute_force_payload_field_grad_wrt_geometry(
     const Vec3_t &scaled_normals, const Payload_t &payload,
     const Vec3_t &queries, GradResult_t &output_gradients,
     SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
-    const uint64_t stream = 0, const bool use_kahan = false) -> void {
+    const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (points.device_id() != scaled_normals.device_id()) {
     throw std::runtime_error(
         "points and scaled_normals must be on the same CUDA device.");
@@ -662,7 +662,7 @@ auto brute_force_payload_field_grad_wrt_geometry(
     const TriangleIdx_t &triangle_indices, const Payload_t &payload,
     const Vec3_t &queries, VertexGradResult_t &output_gradients,
     SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
-    const uint64_t stream = 0, const bool use_kahan = false) -> void {
+    const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (vertices.device_id() != triangle_indices.device_id()) {
     throw std::runtime_error(
         "vertices and triangle_indices must be on the same CUDA device.");
@@ -715,7 +715,7 @@ auto brute_force_payload_field_grad_wrt_geometry(
     const Payload_t &payload, const Vec3_t &queries,
     GradResult_t &output_gradients, SingleScalar_t &epsilon_gradient,
     float epsilon = 0.004F, const uint64_t stream = 0,
-    const bool use_kahan = false) -> void {
+    const bool use_kahan = true) -> void {
   if (triangles.device_id() != payload.device_id()) {
     throw std::runtime_error(
         "triangles and payload must be on the same CUDA device.");
@@ -764,7 +764,7 @@ auto brute_force_payload_field_grad_wrt_epsilon_point_normal(
     const Vec3_t &scaled_normals, const Payload_t &payload,
     const Vec3_t &queries, SingleScalar_t &epsilon_gradient,
     float epsilon = 0.004F, const uint64_t stream = 0,
-    const bool use_kahan = false) -> void {
+    const bool use_kahan = true) -> void {
   if (points.device_id() != scaled_normals.device_id()) {
     throw std::runtime_error(
         "points and scaled_normals must be on the same CUDA device.");
@@ -813,7 +813,7 @@ auto brute_force_payload_field_grad_wrt_epsilon_mesh(
     const TriangleIdx_t &triangle_indices, const Payload_t &payload,
     const Vec3_t &queries, SingleScalar_t &epsilon_gradient,
     float epsilon = 0.004F, const uint64_t stream = 0,
-    const bool use_kahan = false) -> void {
+    const bool use_kahan = true) -> void {
   if (vertices.device_id() != triangle_indices.device_id()) {
     throw std::runtime_error(
         "vertices and triangle_indices must be on the same CUDA device.");
@@ -858,7 +858,7 @@ auto brute_force_payload_field_grad_wrt_epsilon_triangle_soup(
     const Payload_t &grad_output, const Triangle_t &triangles,
     const Payload_t &payload, const Vec3_t &queries,
     SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
-    const uint64_t stream = 0, const bool use_kahan = false) -> void {
+    const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (triangles.device_id() != payload.device_id()) {
     throw std::runtime_error(
         "triangles and payload must be on the same CUDA device.");
@@ -2547,7 +2547,7 @@ NB_MODULE(winder_module, m) {
       "brute_force_winding_number_grad_wrt_epsilon_point_normal",
       &brute_force_winding_number_grad_wrt_epsilon_point_normal, "grad_output"_a,
       "points"_a, "scaled_normals"_a, "queries"_a, "epsilon_gradient"_a,
-      "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+      "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = true,
       (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
                 respect to the regularization scale `epsilon`, for an oriented
@@ -2591,7 +2591,7 @@ NB_MODULE(winder_module, m) {
       "brute_force_winding_number_grad_wrt_epsilon_mesh",
       &brute_force_winding_number_grad_wrt_epsilon_mesh, "grad_output"_a,
       "vertices"_a, "triangle_indices"_a, "queries"_a, "epsilon_gradient"_a,
-      "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+      "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = true,
       (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
                 respect to the regularization scale `epsilon`, for a
@@ -2634,7 +2634,7 @@ NB_MODULE(winder_module, m) {
       "brute_force_winding_number_grad_wrt_epsilon_triangle_soup",
       &brute_force_winding_number_grad_wrt_epsilon_triangle_soup, "grad_output"_a,
       "triangles"_a, "queries"_a, "epsilon_gradient"_a,
-      "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+      "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = true,
       (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
                 respect to the regularization scale `epsilon`, for an explicit
@@ -2680,7 +2680,7 @@ NB_MODULE(winder_module, m) {
           &brute_force_winding_number_gradients_wrt_geometry),
       "grad_output"_a, "points"_a, "scaled_normals"_a, "queries"_a,
       "out_gradients"_a, "epsilon_gradient"_a, "epsilon"_a = 0.004F,
-      "stream"_a = 0, "use_kahan"_a = false,
+      "stream"_a = 0, "use_kahan"_a = true,
       nb::sig("def "
               "brute_force_winding_number_grad_wrt_geometry_point_normal(grad_"
               "output: "
@@ -2758,7 +2758,7 @@ NB_MODULE(winder_module, m) {
           &brute_force_winding_number_gradients_wrt_geometry),
       "grad_output"_a, "vertices"_a, "triangle_indices"_a, "queries"_a,
       "out_gradients"_a, "epsilon_gradient"_a, "epsilon"_a = 0.004F,
-      "stream"_a = 0, "use_kahan"_a = false,
+      "stream"_a = 0, "use_kahan"_a = true,
       nb::sig(
           "def brute_force_winding_number_grad_wrt_geometry_mesh(grad_output: "
           "winder.types.Array[winder.types.Shape[winder.types.M], "
@@ -2828,7 +2828,7 @@ NB_MODULE(winder_module, m) {
             &brute_force_winding_number_gradients_wrt_geometry),
         "grad_output"_a, "triangles"_a, "queries"_a, "out_gradients"_a,
         "epsilon_gradient"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
-        "use_kahan"_a = false,
+        "use_kahan"_a = true,
         nb::sig("def "
                 "brute_force_winding_number_grad_wrt_geometry_triangle_soup("
                 "grad_output: "
@@ -3112,7 +3112,7 @@ NB_MODULE(winder_module, m) {
             &brute_force_payload_field_grad_wrt_payload),
         "grad_output"_a, "points"_a, "scaled_normals"_a, "queries"_a,
         "out_gradients"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
-        "use_kahan"_a = false,
+        "use_kahan"_a = true,
         nb::sig("def "
                 "brute_force_payload_field_grad_wrt_payload_point_normal(grad_"
                 "output: "
@@ -3184,7 +3184,7 @@ NB_MODULE(winder_module, m) {
             &brute_force_payload_field_grad_wrt_payload),
         "grad_output"_a, "vertices"_a, "triangle_indices"_a, "queries"_a,
         "out_gradients"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
-        "use_kahan"_a = false,
+        "use_kahan"_a = true,
         nb::sig(
             "def brute_force_payload_field_grad_wrt_payload_mesh(grad_output: "
             "winder.types.Array[winder.types.Shape[winder.types.M, "
@@ -3256,7 +3256,7 @@ NB_MODULE(winder_module, m) {
                           Payload_t &, float, const uint64_t, const bool>(
             &brute_force_payload_field_grad_wrt_payload),
         "grad_output"_a, "triangles"_a, "queries"_a, "out_gradients"_a,
-        "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+        "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = true,
         nb::sig("def "
                 "brute_force_payload_field_grad_wrt_payload_triangle_soup(grad_"
                 "output: "
@@ -3321,7 +3321,7 @@ NB_MODULE(winder_module, m) {
       &brute_force_payload_field_grad_wrt_epsilon_point_normal, "grad_output"_a,
       "points"_a, "scaled_normals"_a, "payload"_a, "queries"_a,
       "epsilon_gradient"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
-      "use_kahan"_a = false,
+      "use_kahan"_a = true,
       nb::sig(
           "def brute_force_payload_field_grad_wrt_epsilon_point_normal("
           "grad_output: "
@@ -3396,7 +3396,7 @@ NB_MODULE(winder_module, m) {
       &brute_force_payload_field_grad_wrt_epsilon_mesh, "grad_output"_a,
       "vertices"_a, "triangle_indices"_a, "payload"_a, "queries"_a,
       "epsilon_gradient"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
-      "use_kahan"_a = false,
+      "use_kahan"_a = true,
       nb::sig(
           "def brute_force_payload_field_grad_wrt_epsilon_mesh(grad_output: "
           "winder.types.Array[winder.types.Shape[winder.types.M, "
@@ -3470,7 +3470,7 @@ NB_MODULE(winder_module, m) {
       &brute_force_payload_field_grad_wrt_epsilon_triangle_soup,
       "grad_output"_a, "triangles"_a, "payload"_a, "queries"_a,
       "epsilon_gradient"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
-      "use_kahan"_a = false,
+      "use_kahan"_a = true,
       nb::sig(
           "def brute_force_payload_field_grad_wrt_epsilon_triangle_soup("
           "grad_output: "
@@ -3541,7 +3541,7 @@ NB_MODULE(winder_module, m) {
             &brute_force_payload_field_grad_wrt_geometry),
         "grad_output"_a, "points"_a, "scaled_normals"_a, "payload"_a,
         "queries"_a, "out_gradients"_a, "epsilon_gradient"_a,
-        "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+        "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = true,
         nb::sig("def "
                 "brute_force_payload_field_grad_wrt_geometry_point_normal(grad_"
                 "output: "
@@ -3627,7 +3627,7 @@ NB_MODULE(winder_module, m) {
             &brute_force_payload_field_grad_wrt_geometry),
         "grad_output"_a, "vertices"_a, "triangle_indices"_a, "payload"_a,
         "queries"_a, "out_gradients"_a, "epsilon_gradient"_a,
-        "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+        "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = true,
         nb::sig(
             "def brute_force_payload_field_grad_wrt_geometry_mesh(grad_output: "
             "winder.types.Array[winder.types.Shape[winder.types.M, "
@@ -3705,7 +3705,7 @@ NB_MODULE(winder_module, m) {
             &brute_force_payload_field_grad_wrt_geometry),
         "grad_output"_a, "triangles"_a, "payload"_a, "queries"_a,
         "out_gradients"_a, "epsilon_gradient"_a, "epsilon"_a = 0.004F,
-        "stream"_a = 0, "use_kahan"_a = false,
+        "stream"_a = 0, "use_kahan"_a = true,
         nb::sig("def "
                 "brute_force_payload_field_grad_wrt_geometry_triangle_soup("
                 "grad_output: "
