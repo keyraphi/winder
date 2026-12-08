@@ -238,7 +238,7 @@ __global__ void __launch_bounds__(128) traverse_geometry_tree_kernel(
     stack_ptr++; // increment stack pointer for all lanes
 
     float two_eps = 0.F;
-    two_eps = 2.F * ctx.eps_length;
+    two_eps = 4.F * ctx.eps_length;
     // Do traversal as full warps
     while (true) {
       // Check if stack is empty
@@ -1462,7 +1462,7 @@ __global__ void __launch_bounds__(128) payload_field_kernel(
     if (lane_id == 0)
       shared_stack[warp_id][stack_ptr] = 0;
     stack_ptr++;
-    const float two_eps = 2.F * ctx.eps_length;
+    const float two_eps = 4.F * ctx.eps_length;
 
     while (true) {
       uint32_t stack_not_empty_mask = __ballot_sync(0xFFFFFFFF, stack_ptr > 0);
@@ -1950,7 +1950,7 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_query_kernel(
     if (lane_id == 0)
       shared_stack[warp_id][stack_ptr] = 0;
     stack_ptr++;
-    const float two_eps = 2.F * ctx.eps_length;
+    const float two_eps = 4.F * ctx.eps_length;
 
     while (true) { // traversal
       uint32_t stack_not_empty_mask = __ballot_sync(0xFFFFFFFF, stack_ptr > 0);
