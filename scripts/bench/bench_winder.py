@@ -1317,6 +1317,280 @@ def environment_block(env: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _mesh_key(r: dict) -> str:
+    try:
+        return str(Path(r["path"]).resolve())
+    except Exception:
+        return str(r["path"])
+
+
+def _mesh_label(r: dict) -> str:
+    return Path(str(r["path"])).name
+
+
+def _is_finite_number(v: Any) -> bool:
+    return isinstance(v, (int, float)) and math.isfinite(float(v))
+
+
+def _aggregate_metric(
+    recs: list[dict],
+    kind: str,
+    d: int,
+    variant: str,
+    op_key: str,
+    metric_suffix: str,
+    target_rel_rms: Optional[float],
+) -> float:
+    """Median across meshes; choose one recorded run per mesh + variant + op.
+
+    With `target_rel_rms`, `_select_at_accuracy` selects equal accuracy (or
+    closest accuracy); `metric_suffix` then reads from that selected run.
+    Without a target, choose the first recorded β for each mesh + variant.
+    """
+    matching = [
+        r
+        for r in recs
+        if r.get("kind") == kind
+        and int(r.get("d_payload", -1)) == int(d)
+        and str(r.get("variant", "default")) == variant
+    ]
+    by_mesh: dict[str, list[dict]] = {}
+    for r in matching:
+        by_mesh.setdefault(_mesh_key(r), []).append(r)
+
+    values: list[float] = []
+    metric_key = f"{op_key}_{metric_suffix}"
+    acc_key = f"{op_key}_rms_rel"
+    for mesh_recs in by_mesh.values():
+        mesh_recs.sort(key=lambda r: float(r.get("beta", 0.0)))
+        representative: Optional[dict] = None
+        if target_rel_rms is not None:
+            selected = _select_at_accuracy(mesh_recs, op_key, target_rel_rms)
+            if selected:
+                representative = selected["record"]
+        else:
+            representative = next((r for r in mesh_recs if _is_finite_number(r.get(metric_key))), None)
+            if representative is None:
+                representative = next((r for r in mesh_recs if _is_finite_number(r.get(acc_key))), None)
+        if representative is None:
+            continue
+        value = representative.get(metric_key)
+        if not _is_finite_number(value):
+            continue
+        # Time / speedup cannot render negative values; zero accuracy is valid.
+        if metric_suffix != "rms_rel" and float(value) < 0.0:
+            continue
+        values.append(float(value))
+    return float(np.median(values)) if values else float("nan")
+
+
+def _aggregate_matrix(
+    recs: list[dict],
+    kind: str,
+    d: int,
+    variants: list[str],
+    ops: list[OpSpec],
+    metric_suffix: str,
+    target_rel_rms: Optional[float],
+) -> list[tuple[str, list[float], str]]:
+    colors = ["#4C78A8", "#E45756", "#54A24B", "#F58518", "#B279A2", "#72B7B2"]
+    series: list[tuple[str, list[float], str]] = []
+    for vi, variant in enumerate(variants):
+        series.append(
+            (
+                variant,
+                [
+                    _aggregate_metric(recs, kind, d, variant, op.key, metric_suffix, target_rel_rms)
+                    for op in ops
+                ],
+                colors[vi % len(colors)],
+            )
+        )
+    return series
+
+
+def render_aggregate_charts(
+    results: list[dict],
+    ops: list[OpSpec],
+    charts_dir: Path,
+    stem_prefix: str = "summary",
+    url_prefix: str = "",
+    target_rel_rms: Optional[float] = None,
+) -> list[tuple[str, str, str, int]]:
+    """Joint SVGs per (D, kind); median across meshes, not per-mesh plots.
+
+    Returns `(title, url, kind, D)`. Existing per-mesh numeric tables remain
+    below. Meshes lacking finite data for a given op + variant are omitted from
+    that rendered statistic, not silently counted as zero; tables retain them.
+    """
+    variants = sorted({str(r.get("variant", "default")) for r in results})
+    keys = sorted({(int(r["d_payload"]), str(r["kind"])) for r in results}, key=lambda x: (x[0], x[1]))
+    outputs: list[tuple[str, str, str, int]] = []
+    charts_dir.mkdir(parents=True, exist_ok=True)
+
+    for d, kind in keys:
+        kind_recs = [r for r in results if int(r["d_payload"]) == d and r.get("kind") == kind]
+        kind_name = KINDS[kind]["label"]
+        scope = f"D={d} · {kind_name}"
+        labels = [o.label.format(d=d) for o in ops]
+        group_stem = f"{slug(stem_prefix)}-d{d}-{slug(kind)}"
+
+        chart_specs = [
+            ("Fast time per call", "fast", "fast_ms", "Time (ms)", True, "median Fast time"),
+            ("Speedup vs brute force", "speedup", "speedup", "Speedup ×", True, "median speedup"),
+            ("Relative accuracy", "accuracy", "rms_rel", "Rel. RMS", False, "median Rel. RMS"),
+        ]
+        for title, suffix, metric, axis_label, log_scale, aggregate_label in chart_specs:
+            filename = f"{group_stem}-{suffix}.svg"
+            output = charts_dir / filename
+            series = _aggregate_matrix(kind_recs, kind, d, variants, ops, metric, target_rel_rms)
+            chart_title = f"{scope}\n{title} · {aggregate_label} across meshes"
+            if target_rel_rms is not None:
+                chart_title += f"\nper-op equal accuracy target Rel. RMS ≤ {target_rel_rms:g}; closest if unreached"
+            if render_bar_chart(
+                chart_title,
+                labels,
+                series,
+                output,
+                x_label=axis_label,
+                log_scale=log_scale,
+                horizontal=False,
+            ):
+                outputs.append((f"{scope} — {title}", chart_url(url_prefix, filename), kind, d))
+
+        outputs.extend(
+            render_focused_dlp_charts(
+                kind_recs,
+                kind,
+                d,
+                variants,
+                charts_dir,
+                group_stem,
+                url_prefix,
+                target_rel_rms,
+                len({float(r.get("beta", 0.0)) for r in kind_recs}) > 1,
+                scope,
+            )
+        )
+    return outputs
+
+
+def render_focused_dlp_charts(
+    kind_recs: list[dict],
+    kind: str,
+    d: int,
+    variants: list[str],
+    charts_dir: Path,
+    group_stem: str,
+    url_prefix: str,
+    target_rel_rms: Optional[float],
+    beta_sweep: bool,
+    scope: str,
+) -> list[tuple[str, str, str, int]]:
+    """Focused `dL/dp` charts for point-normal `WindingFieldAdjoint`.
+
+    `gg` = `WindingFieldAdjoint.point_normal_gradients`; its call-level runtime
+    computes `dL/dn` + `dL/dp` together. `dL/dp` is output `[i, 1]`, but the
+    kernel does not expose output-specific `dL/dp`-only timing. This is not
+    relabeled as an independently measured `dL/dp` kernel.
+    """
+    outputs: list[tuple[str, str, str, int]] = []
+    if kind != "pn":
+        return outputs
+    op_key = "gg"
+    if not any(_is_finite_number(r.get(f"{op_key}_fast_ms")) for r in kind_recs):
+        return outputs
+
+    # 1) Mesh-many vertical sections; only equal-error runtime; bars per method.
+    if len(variants) > 1 and target_rel_rms is not None and beta_sweep:
+        equal_variants = variants
+        mesh_keys = sorted({_mesh_key(r) for r in kind_recs})
+        mesh_labels = {
+            mesh_key: _mesh_label(next(r for r in kind_recs if _mesh_key(r) == mesh_key))
+            for mesh_key in mesh_keys
+        }
+        labels = [mesh_labels[m] for m in mesh_keys]
+        series: list[tuple[str, list[float], str]] = []
+        colors = ["#4C78A8", "#E45756", "#54A24B", "#F58518", "#B279A2"]
+        for vi, variant in enumerate(equal_variants):
+            values: list[float] = []
+            for mesh_key in mesh_keys:
+                recs = [
+                    r
+                    for r in kind_recs
+                    if _mesh_key(r) == mesh_key
+                    and str(r.get("variant", "default")) == variant
+                    and _is_finite_number(r.get(f"{op_key}_rms_rel"))
+                ]
+                recs.sort(key=lambda r: float(r.get("beta", 0.0)))
+                selected = _select_at_accuracy(recs, op_key, target_rel_rms)
+                if selected and selected["reached"]:
+                    value = selected["record"].get(f"{op_key}_fast_ms")
+                    values.append(float(value) if _is_finite_number(value) and float(value) >= 0.0 else float("nan"))
+                else:
+                    values.append(float("nan"))
+            series.append((variant, values, colors[vi % len(colors)]))
+
+        filename = f"{group_stem}-dlp-equal-accuracy-mesh.svg"
+        output = charts_dir / filename
+        if render_bar_chart(
+            f"{scope}\nPoint-normal `dL/dp`-capable `point_normal_gradients`\n"
+            f"Equal-error runtime · Rel. RMS ≤ {target_rel_rms:g} · one section per mesh\n"
+            "`dL/dp` output + `dL/dn`; call-level Fast time; bar per method",
+            labels,
+            series,
+            output,
+            x_label="Time (ms)",
+            log_scale=False,
+            horizontal=False,
+        ):
+            outputs.append((f"{scope} — `dL/dp` equal-error runtime per mesh + method", chart_url(url_prefix, filename), kind, d))
+
+    # 2) Beta sweep per method: one joint chart per method + (D, kind),
+    # across all meshes; Rel. RMS y, per-call Fast x. Accuracy + speed per mesh
+    # + β are included; no per-mesh chart output.
+    if beta_sweep:
+        for variant in variants:
+            points: list[dict] = []
+            for mesh_key in sorted({_mesh_key(r) for r in kind_recs}):
+                mesh_recs = [
+                    r
+                    for r in kind_recs
+                    if _mesh_key(r) == mesh_key and str(r.get("variant", "default")) == variant
+                ]
+                mesh_recs.sort(key=lambda r: float(r.get("beta", 0.0)))
+                mesh_name = _mesh_label(mesh_recs[0]) if mesh_recs else Path(mesh_key).name
+                for r in mesh_recs:
+                    x = r.get(f"{op_key}_fast_ms")
+                    y = r.get(f"{op_key}_rms_rel")
+                    if not _is_finite_number(x) or not _is_finite_number(y):
+                        continue
+                    if float(x) <= 0.0 or float(y) <= 0.0:
+                        continue
+                    points.append(
+                        {
+                            "label": f"{mesh_name} β={r.get('beta')}",
+                            "x": float(x),
+                            "y": float(y),
+                            "group": mesh_name,
+                        }
+                    )
+            filename = f"{group_stem}-{slug(variant)}-dlp-beta-sweep.svg"
+            output = charts_dir / filename
+            if render_scatter_chart(
+                f"{scope} · method={variant}\nPoint-normal `dL/dp`-capable `point_normal_gradients`\n"
+                "β sweep; all meshes; Rel. RMS vs per-call time",
+                points,
+                output,
+                x_label="Time per call (ms)",
+                y_label="Rel. RMS",
+                x_log=True,
+                y_log=True,
+            ):
+                outputs.append((f"{scope} `{variant}` — `dL/dp` β sweep", chart_url(url_prefix, filename), kind, d))
+    return outputs
+
+
 def render_markdown(
     results: list[dict],
     env: dict,
@@ -1326,56 +1600,138 @@ def render_markdown(
     target_rel_rms: Optional[float] = None,
     charts_dir: Optional[Path] = None,
     chart_url_prefix: str = "",
+    report_mode: str = "full",
 ) -> str:
     md = ["# winder benchmarks\n", environment_block(env)]
-    charts = charts_dir is not None
+
+    # ------------------------------------------------------------------
+    # All plots first. Joint per (D, kind), aggregated across all meshes.
+    # No per-mesh or per-table chart output; numeric per-mesh tables follow.
+    # ------------------------------------------------------------------
     if charts_dir is not None:
         charts_dir.mkdir(parents=True, exist_ok=True)
+        summary_charts: list[tuple[str, str, str, int]] = []
+        if report_mode == "focused-dlp":
+            variants = sorted({str(r.get("variant", "default")) for r in results})
+            pn_recs = [r for r in results if r.get("kind") == "pn"]
+            for d in sorted({int(r["d_payload"]) for r in pn_recs}):
+                d_recs = [r for r in pn_recs if int(r["d_payload"]) == d]
+                beta_sweep = len({float(r.get("beta", 0.0)) for r in d_recs}) > 1
+                summary_charts.extend(
+                    render_focused_dlp_charts(
+                        d_recs,
+                        "pn",
+                        d,
+                        variants,
+                        charts_dir,
+                        f"focused-dlp-d{d}-pn",
+                        chart_url_prefix,
+                        target_rel_rms,
+                        beta_sweep,
+                        f"D={d} · {KINDS['pn']['label']}",
+                    )
+                )
+            summary_description = (
+                "Focused **`dL/dp`** report; only summary charts, per-mesh + per-β tables follow. "
+                "**Single equal-error mesh-many bar chart** per D: one vertical bar per method "
+                "per mesh at `Rel. RMS ≤ target` (closest / no bar is not counted); runtime in "
+                "ms; equal-error uses `_select_at_accuracy`. **β sweep per method**, one chart "
+                "per method per D; `Rel. RMS` y vs per-call time x; all meshes + β; scatter "
+                "points grouped by mesh. `dL/dp` output `[i,1]` belongs to point-normal "
+                "`WindingFieldAdjoint.point_normal_gradients`, which computes `dL/dn` + `dL/dp`; "
+                "no output-specific `dL/dp`-only kernel timing is claimed.\n"
+            )
+        else:
+            summary_charts = render_aggregate_charts(
+                results,
+                ops,
+                charts_dir,
+                stem_prefix="joint",
+                url_prefix=chart_url_prefix,
+                target_rel_rms=target_rel_rms,
+            )
+            summary_description = (
+                "All charts are shown first; per-mesh + per-β numeric tables follow. "
+                "**Joint plots are per payload dimension D + geometry kind, not per mesh.** "
+                "Bars / aggregate values show the **median across meshes**, selecting one recorded "
+                "β per mesh + variant + operation. When `target_rel_rms` is set, selection uses "
+                "equal accuracy (`Rel. RMS ≤ target`) or closest accuracy; equal-accuracy bars "
+                "require target actually reached. Meshes lacking finite data for a rendered "
+                "statistic are omitted from that rendering, not counted as zero; tables retain "
+                "missing / failed data. Focused `dL/dp` plots are included for point-normal "
+                "`WindingFieldAdjoint.point_normal_gradients`, which computes `dL/dn` + `dL/dp`; "
+                "`dL/dp` is output `[i, 1]`, but no output-specific `dL/dp`-only kernel timing "
+                "is claimed.\n"
+            )
+        if report_mode not in {"full", "focused-dlp"}:
+            raise ValueError(f"Unknown report_mode={report_mode!r}")
+        if summary_charts:
+            md.append("## Summary charts\n")
+            md.append(summary_description)
+            current_group: Optional[tuple[int, str]] = None
+            for title, url, kind, d in summary_charts:
+                group = (d, kind)
+                if group != current_group:
+                    md.append(f"### D = {d} · {KINDS[kind]['label']}\n")
+                    current_group = group
+                md.append(f"![{title}]({url})\n")
 
-    # Group by kind / D / variant / mesh-state; preserve original summaries,
-    # but keep adjoint variants in separate, independently rendered sections.
+    # ------------------------------------------------------------------
+    # Numeric tables. Per-mesh + per-kind + per-D + per-variant + per-β.
+    # ------------------------------------------------------------------
+    md.append("## Tables\n")
+
     groups: dict[tuple, list[dict]] = {}
     for r in results:
         variant = str(r.get("variant", "default"))
         key = (r["kind"], r["d_payload"], r["broken"], variant)
         groups.setdefault(key, []).append(r)
 
+    # Group per mesh inside each kind + D + variant section.
     for (kind, d, broken, variant), variant_recs in groups.items():
-        title = f"## {KINDS[kind]['label']} · D = {d}" + (" · 50% of triangles removed" if broken else "")
+        title = f"### {KINDS[kind]['label']} · D = {d}" + (" · 50% of triangles removed" if broken else "")
         md.append(title + "\n")
-        md.append(f"### Adjoint variant: `{variant}`\n")
+        md.append(f"#### Adjoint variant: `{variant}`\n")
         if variant in ADJOINT_VARIANTS:
             md.append(ADJOINT_VARIANTS[variant].description + "\n")
 
-        for beta in sorted({r["beta"] for r in variant_recs}):
-            sel = [r for r in variant_recs if r["beta"] == beta]
+        mesh_groups: dict[str, list[dict]] = {}
+        for r in variant_recs:
+            mesh_groups.setdefault(_mesh_key(r), []).append(r)
+        for mesh_key in sorted(mesh_groups, key=lambda m: _mesh_label(mesh_groups[m][0])):
+            mesh_recs = mesh_groups[mesh_key]
+            mesh_recs.sort(key=lambda r: float(r.get("beta", 0.0)))
+            mesh_name = _mesh_label(mesh_recs[0])
+            md.append(f"##### `{mesh_name}`\n")
             if len(betas) > 1:
-                md.append(f"### β = {beta}\n")
-            for r in sel:
-                record_charts: list[tuple[str, str]] = []
-                if charts and charts_dir is not None:
-                    stem = "-".join(
-                        [
-                            slug(Path(r["path"]).stem),
-                            slug(kind),
-                            f"d{d}",
-                            slug(variant),
-                            f"beta-index-{r.get('beta_index', 0)}",
-                            slug(r["beta"]),
-                        ]
-                    )
-                    if r.get("broken"):
-                        stem += "-broken"
-                    record_charts = render_operation_charts(r, ops, charts_dir, stem, chart_url_prefix)
-                md.append(format_record(r, ops, record_charts))
-            md.append("### Summary\n\n" + format_summary(sel, ops))
+                md.append("Per-β records; `Summary` across meshes follows per kind + D + variant + β.\n")
+
+            # Original per-mesh detailed records, one per recorded β.
+            for r in mesh_recs:
+                if len(betas) > 1:
+                    md.append(f"###### β = {r['beta']}\n")
+                md.append(format_record(r, ops))
+
+            # Keep per-mesh equal accuracy numeric table; no per-mesh plots.
+            if len({str(r.get("variant", "default")) for r in results}) > 1:
+                # Cross-variant rendering is handled separately below; avoid
+                # duplicating it inside each variant section.
+                pass
+
+        # Original per-mesh tables above. Kind + D + variant summary across
+        # meshes, per β, retained for backwards numeric compatibility.
+        for beta in sorted({float(r.get("beta", 0.0)) for r in variant_recs}):
+            sel = [r for r in variant_recs if float(r.get("beta", 0.0)) == beta]
+            if len(betas) > 1:
+                md.append(f"##### Summary at β = {beta}\n")
+            md.append("##### Summary\n\n" + format_summary(sel, ops) if not len(betas) > 1 else format_summary(sel, ops) + "\n")
 
     if len({str(r.get("variant", "default")) for r in results}) > 1:
         md.append("# Cross-variant comparisons at equal accuracy\n")
         cross_groups: dict[tuple, list[dict]] = {}
         for r in results:
             key = (
-                str(Path(r["path"]).resolve()),
+                _mesh_key(r),
                 r["kind"],
                 r["d_payload"],
                 r["broken"],
@@ -1383,21 +1739,16 @@ def render_markdown(
             cross_groups.setdefault(key, []).append(r)
         for (mesh_path, kind, d, broken), recs in cross_groups.items():
             mesh_name = Path(mesh_path).name
-            title = f"## {mesh_name} · {KINDS[kind]['label']} · D = {d}" + (
+            title = f"### {mesh_name} · {KINDS[kind]['label']} · D = {d}" + (
                 " · 50% of triangles removed" if broken else ""
             )
             md.append(title + "\n")
-            stem = "-".join([slug(Path(mesh_path).stem), slug(kind), f"d{d}", "cross-variant"])
-            if broken:
-                stem += "-broken"
             md.append(
                 format_equal_accuracy_cross_variant(
                     recs,
                     ops,
                     target_rel_rms if target_rel_rms is not None else 1e-2,
-                    charts_dir if charts else None,
-                    stem,
-                    chart_url_prefix,
+                    charts_dir=None,
                 )
             )
 
@@ -1416,9 +1767,10 @@ def render_markdown(
         "- `β` is the Barnes–Hut opening criterion: lower β → more "
         "approximation (faster, less accurate), higher β → closer to brute "
         "force. `β = -1` selects the per-geometry default.\n"
-        "- Charts are supplemental SVG renderings of the numeric tables. "
-        "Missing / failed values remain in tables but are omitted from "
-        "log-scaled charts; equal-accuracy speed is not inferred at equal β.\n"
+        "- Charts are supplemental SVG renderings of numeric tables. "
+        "Cross-variant + joint aggregate charts are shown once per D + kind, "
+        "not per mesh. Missing / failed values remain in tables but are omitted "
+        "from log-scaled charts; equal-accuracy speed is not inferred at equal β.\n"
         "- Variant comparisons are fair only at equal accuracy, mesh / kind / "
         "D / operation / seed / scene, with all unrelated `WINDER_*` settings "
         "cleared. `reversed-split` uses automatic query splitting; two-stage "
@@ -1483,6 +1835,12 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--from-json", type=Path, help="re-render markdown from a previous --json dump")
     ap.add_argument("--charts", action="store_true", help="generate SVG charts + GitHub image links")
     ap.add_argument(
+        "--report-mode",
+        choices=["full", "focused-dlp"],
+        default="full",
+        help="full = joint per-D + per-kind summary; focused-dlp = only dL/dp equal-error + β-sweep charts",
+    )
+    ap.add_argument(
         "--checkpoint",
         action="store_true",
         help="checkpoint + versioned output under --results-root (alias for results-root when set)",
@@ -1522,8 +1880,13 @@ def render_for_output(
     betas: list[float],
     target_rel_rms: Optional[float],
     charts_dir: Optional[Path],
+    report_mode: str = "full",
 ) -> None:
-    """Render numeric tables + generated charts; chart links are output-relative."""
+    """Render numeric tables + generated charts; chart links are output-relative.
+
+    Preserve an existing hand-written / previously inserted usage + reading
+    preamble in a README output, replacing only generated content.
+    """
     if output is None:
         write_output(
             render_markdown(
@@ -1534,6 +1897,7 @@ def render_for_output(
                 target_rel_rms=target_rel_rms,
                 charts_dir=charts_dir,
                 chart_url_prefix="",
+                report_mode=report_mode,
             ),
             None,
         )
@@ -1542,18 +1906,26 @@ def render_for_output(
         chart_url_prefix = os.path.relpath(charts_dir, output.parent).replace(os.sep, "/")
     else:
         chart_url_prefix = ""
-    write_output(
-        render_markdown(
-            results,
-            env,
-            ops,
-            betas,
-            target_rel_rms=target_rel_rms,
-            charts_dir=charts_dir,
-            chart_url_prefix=chart_url_prefix,
-        ),
-        output,
+    rendered = render_markdown(
+        results,
+        env,
+        ops,
+        betas,
+        target_rel_rms=target_rel_rms,
+        charts_dir=charts_dir,
+        chart_url_prefix=chart_url_prefix,
+        report_mode=report_mode,
     )
+    existing_prefix = ""
+    if output.exists():
+        current = output.read_text()
+        marker = "- **GPU:**"
+        if "## Using `bench_winder.py`" in current and marker in current:
+            existing_prefix = current[: current.index(marker)]
+    if existing_prefix:
+        rendered = rendered.removeprefix("# winder benchmarks\n\n")
+        rendered = existing_prefix + rendered
+    write_output(rendered, output)
 
 
 def main() -> None:
@@ -1577,6 +1949,7 @@ def main() -> None:
             blob["betas"],
             blob.get("target_rel_rms"),
             charts_dir,
+            report_mode=args.report_mode,
         )
         return
 
@@ -1746,11 +2119,22 @@ def main() -> None:
         (version_dir / "results.json").write_text(json_text)
         print(f"Wrote {version_dir / 'results.json'}", file=sys.stderr)
 
-    render_for_output(output, results, env, ops, betas, args.target_rel_rms, charts_dir)
+    render_for_output(
+        output, results, env, ops, betas, args.target_rel_rms, charts_dir, report_mode=args.report_mode
+    )
 
     if versioned and version_dir is not None:
         version_output = version_dir / "README.md"
-        render_for_output(version_output, results, env, ops, betas, args.target_rel_rms, charts_dir)
+        render_for_output(
+            version_output,
+            results,
+            env,
+            ops,
+            betas,
+            args.target_rel_rms,
+            charts_dir,
+            report_mode=args.report_mode,
+        )
 
 
 if __name__ == "__main__":
