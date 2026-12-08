@@ -4040,9 +4040,29 @@ void launch_gradient_wrt_payload(
                                     device_id));
   const int blocks = std::max(blocks_per_sm, 1) * sm_count;
 
+  const uint32_t split =
+      choose_query_split(kernel_params.geometry_count, blocks);
+  uint32_t *frontier =
+      make_query_frontier(kernel_params.bvh8_nodes,
+                          kernel_params.bvh8_leaf_pointers, split, stream);
+  PayloadFieldGradWRTPayloadKernelParams<Geometry, D> split_params =
+      kernel_params;
+  split_params.frontier = frontier;
+  split_params.frontier_count = frontier + kFrontierCap;
+  split_params.geometry_tiles = (kernel_params.geometry_count + 31) / 32;
+  split_params.atomic_out = split > 1;
+  if (split_params.atomic_out) {
+    CUDA_CHECK(cudaMemsetAsync(
+        kernel_params.payload_gradients, 0,
+        size_t(kernel_params.geometry_count) * kernel_params.payload_dim_user *
+            sizeof(float),
+        stream));
+  }
+
   payload_field_grad_wrt_payload_kernel<Geometry, D, UseKahan>
-      <<<blocks, threads, 0, stream>>>(kernel_params);
+      <<<blocks, threads, 0, stream>>>(split_params);
   CUDA_CHECK(cudaGetLastError());
+  CUDA_CHECK(cudaFreeAsync(frontier, stream));
 }
 
 template <uint32_t D>
