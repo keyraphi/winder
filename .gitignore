@@ -5,6 +5,7 @@ dist/
 __pycache__/
 *.so
 *.pyd
+*.pyi
 
 # Virtual environment
 venv/
