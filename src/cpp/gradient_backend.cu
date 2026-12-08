@@ -4,6 +4,10 @@
 #include "cuda/std/__functional/operations.h"
 #include "geometry.h"
 #include "gradient_backend.h"
+#include "winding_numbers_backend.h"
+#include <cstdlib>
+#include <cstring>
+#include <memory>
 #include "kernels/binary2bvh8.cuh"
 #include "kernels/build_binary_tree.cuh"
 #include "kernels/bvh8_m2m.cuh"
@@ -297,6 +301,85 @@ auto WindingFieldAdjointImpl::point_normal_gradients(const float *points, const 
   // convert stream to cuda stream
   cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
   auto compute_stream_policy = thrust::cuda::par.on(compute_stream);
+
+  // ---- two-stage (FDS-style) adjoint: WINDER_ADJOINT=twostage ------------
+  // Not used for the epsilon-only path (compute_geometry == false, gradients
+  // may be nullptr); that one stays on the reversed kernel below.
+  if (const char *mode = std::getenv("WINDER_ADJOINT");
+      mode != nullptr &&
+      (std::strcmp(mode, "twostage") == 0 ||
+       std::strcmp(mode, "twostage_scatter") == 0 ||
+       std::strcmp(mode, "twostage_deferred") == 0) &&
+      compute_geometry && geometry_count > LEAF_SIZE && m_query_count > 0) {
+    // The forward tree over the geometry. WINDER_TWOSTAGE_CACHE=1 reuses the
+    // tree of the previous call when pointers and count are unchanged
+    // (benchmark aid: models sharing the tree with the forward pass; the
+    // caller must not have changed the data).
+    static std::unique_ptr<WindingFieldImpl<PointNormal>> cached;
+    static const float *cached_points = nullptr;
+    static const float *cached_normals = nullptr;
+    // unset, empty or "0" = off
+    const char *cache_env = std::getenv("WINDER_TWOSTAGE_CACHE");
+    const bool use_cache = cache_env != nullptr && cache_env[0] != '\0' &&
+                           std::strcmp(cache_env, "0") != 0;
+    std::unique_ptr<WindingFieldImpl<PointNormal>> local;
+    const WindingFieldImpl<PointNormal> *field = nullptr;
+    if (use_cache && cached && cached_points == points &&
+        cached_normals == scaled_normals &&
+        cached->point_count() == geometry_count) {
+      field = cached.get();
+    } else {
+      local = WindingFieldImpl<PointNormal>::CreateFromPoints(
+          points, scaled_normals, geometry_count, m_device, stream);
+      field = local.get();
+    }
+    const auto view = field->twostage_view();
+    CUDA_CHECK(cudaStreamWaitEvent(compute_stream, view.built));
+    CUDA_CHECK(cudaStreamWaitEvent(compute_stream,
+                                   m_tree_construction_finished_event));
+    if (beta < 0.F) {
+      beta = GeometryTraits<PointNormal>::default_beta;
+    }
+    epsilon = std::max(0.F, epsilon);
+    float *epsilon_gradients;
+    CUDA_CHECK(cudaMallocAsync(&epsilon_gradients,
+                               geometry_count * sizeof(float), compute_stream));
+    TwoStageAdjointParams ts{
+        .sorted_queries = SoAView<Vec3>{.base_ptr = m_sorted_queries,
+                                        .stride = m_query_count},
+        .sorted_grad_outputs = m_sorted_grad_outputs,
+        .query_norm = m_norm,
+        .query_count = (uint32_t)m_query_count,
+        .bvh8_nodes = view.bvh8_nodes,
+        .bvh8_leaf_pointers = view.bvh8_leaf_pointers,
+        .leaf_aabbs = view.leaf_aabbs,
+        .node_parents = view.node_parents,
+        .leaf_parents = view.leaf_parents,
+        .sorted_geometry = SoAView<PointNormal>{view.sorted_geometry,
+                                                view.count},
+        .sort_indirections = view.to_internal,
+        .node_count = view.node_count,
+        .geometry_count = (uint32_t)geometry_count,
+        .norm = view.norm,
+        .gradients = gradients,
+        .epsilon_gradients = epsilon_gradients,
+        .beta = beta,
+        .epsilon = epsilon,
+        .near_mode = std::strcmp(mode, "twostage_scatter") == 0
+                         ? 1
+                         : (std::strcmp(mode, "twostage_deferred") == 0 ? 2
+                                                                        : 0)};
+    winding_field_adjoint_twostage_point_normal(ts, m_device, compute_stream);
+    reduce_async(epsilon_gradients, epsilon_gradient, geometry_count,
+                 compute_stream);
+    CUDA_CHECK(cudaFreeAsync(epsilon_gradients, compute_stream));
+    if (use_cache && local) {
+      cached = std::move(local);
+      cached_points = points;
+      cached_normals = scaled_normals;
+    }
+    return;
+  }
 
   const Vec3 *points_vec3 = reinterpret_cast<const Vec3 *>(points);
   const Vec3 *normals_vec3 = reinterpret_cast<const Vec3 *>(scaled_normals);

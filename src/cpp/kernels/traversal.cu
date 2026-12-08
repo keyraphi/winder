@@ -29,6 +29,95 @@
 #include <type_traits>
 #include <vector_functions.h>
 #include <vector_types.h>
+#include <cstdlib>
+
+// ===========================================================================
+// Query-tree frontier: the adjoint kernels parallelise over geometry tiles.
+// For small geometry counts that leaves most of a large GPU idle, so each
+// geometry tile is additionally split over a frontier of disjoint query
+// subtrees and the partial gradients are combined with atomics.
+// Frontier entries: BVH8 inner-node index, or leaf index | kFrontierLeafFlag.
+// ===========================================================================
+namespace {
+constexpr uint32_t kFrontierCap = 1024;
+constexpr uint32_t kFrontierLeafFlag = 0x80000000U;
+
+__global__ void build_query_frontier_kernel(
+    const BVH8Node *__restrict__ nodes,
+    const LeafPointers *__restrict__ leaf_ptrs, const uint32_t target,
+    uint32_t *__restrict__ frontier, uint32_t *__restrict__ frontier_count) {
+  if (blockIdx.x != 0 || threadIdx.x != 0) {
+    return;
+  }
+  uint32_t count = 1;
+  frontier[0] = 0;
+  bool expanded = true;
+  while (count < target && expanded) {
+    expanded = false;
+    const uint32_t pass_end = count;
+    for (uint32_t i = 0; i < pass_end && count < target; ++i) {
+      const uint32_t e = frontier[i];
+      if ((e & kFrontierLeafFlag) != 0U) {
+        continue;
+      }
+      const BVH8Node node = nodes[e];
+      uint32_t kids[8];
+      uint32_t nk = 0;
+      uint32_t inner = 0;
+      for (uint32_t c = 0; c < 8; ++c) {
+        const ChildType t = node.getChildMeta(c);
+        if (t == ChildType::EMPTY) {
+          continue;
+        }
+        if (t == ChildType::LEAF) {
+          kids[nk++] = leaf_ptrs[e].indices[c] | kFrontierLeafFlag;
+        } else {
+          kids[nk++] = node.child_base + inner++;
+        }
+      }
+      if (nk == 0 || count + nk - 1 > kFrontierCap) {
+        continue;
+      }
+      frontier[i] = kids[0];
+      for (uint32_t k = 1; k < nk; ++k) {
+        frontier[count++] = kids[k];
+      }
+      expanded = true;
+    }
+  }
+  *frontier_count = count;
+}
+
+// Number of query subtrees to aim for. WINDER_SPLIT overrides (1 = original).
+auto choose_query_split(uint32_t geometry_count, int blocks) -> uint32_t {
+  if (const char *env = std::getenv("WINDER_SPLIT")) {
+    const int v = std::atoi(env);
+    if (v >= 1) {
+      return std::min<uint32_t>(static_cast<uint32_t>(v), kFrontierCap);
+    }
+  }
+  const uint64_t tiles = (static_cast<uint64_t>(geometry_count) + 31) / 32;
+  const uint64_t want = 8ULL * static_cast<uint64_t>(std::max(blocks, 1)) * 4;
+  if (tiles >= want) {
+    return 1;
+  }
+  return static_cast<uint32_t>(
+      std::min<uint64_t>(kFrontierCap / 8, (want + tiles - 1) / tiles));
+}
+
+// Allocates and fills the frontier on `stream`; returns device buffer of
+// kFrontierCap + 1 entries (count stored last). Caller frees it.
+auto make_query_frontier(const BVH8Node *nodes, const LeafPointers *leaf_ptrs,
+                         uint32_t target, cudaStream_t stream) -> uint32_t * {
+  uint32_t *buf = nullptr;
+  CUDA_CHECK(cudaMallocAsync(&buf, (kFrontierCap + 1) * sizeof(uint32_t),
+                             stream));
+  build_query_frontier_kernel<<<1, 1, 0, stream>>>(nodes, leaf_ptrs, target,
+                                                   buf, buf + kFrontierCap);
+  CUDA_CHECK(cudaGetLastError());
+  return buf;
+}
+} // namespace
 
 __device__ __forceinline__ auto warp_reduce_add_xor(float val) -> float {
 #pragma unroll
@@ -703,6 +792,10 @@ struct WindingFieldGradWrtPointNormalKernelParams {
   PointNormalContext reg_context;
   SceneNormalization norm;
   bool compute_geometry;
+  const uint32_t *frontier;       // query subtree roots
+  const uint32_t *frontier_count; // device scalar
+  uint32_t geometry_tiles;
+  bool atomic_out;
 };
 
 template <bool ComputeGeometry>
@@ -720,20 +813,23 @@ __global__ void __launch_bounds__(128) winding_field_grad_wrt_geometry_point_nor
   __shared__ BackwardTaylorCoefficients current_taylor_coefficients_cache[4];
   __shared__ LeafPointers shared_leaf_ptrs[4];
   uint32_t warp_tile_base;
+  const uint32_t n_sub = *params.frontier_count;
+  const uint32_t total_work = params.geometry_tiles * n_sub;
 
   while (true) {
-    // Claim a tile
-    // Dynamic work balancing. Not all blocks will need the same amount of time
-    // for their queries
+    // Claim a (query subtree, geometry tile) work item
+    uint32_t work;
     if (lane_id == 0) {
-      warp_tile_base = atomicAdd(params.global_device_counter, 32);
+      work = atomicAdd(params.global_device_counter, 1);
     }
-    warp_tile_base = __shfl_sync(0xFFFFFFFF, warp_tile_base, 0);
+    work = __shfl_sync(0xFFFFFFFF, work, 0);
 
-    if (warp_tile_base >= params.geometry_count) {
+    if (work >= total_work) {
       // No more work for this warp
       break;
     }
+    const uint32_t root_entry = params.frontier[work / params.geometry_tiles];
+    warp_tile_base = (work % params.geometry_tiles) * 32;
 
     // keep track of what subtrees have been approximated for this geometry item
     int my_required_stack_depth = std::numeric_limits<int>::max();
@@ -759,12 +855,34 @@ __global__ void __launch_bounds__(128) winding_field_grad_wrt_geometry_point_nor
                                  .n = Vec3::zero()}; // for Kahn summation
     float eps_compensation = 0.F;                    // for Kahan summation
 
-    // Always start traversal on root
+    // Start traversal at this work item's query subtree root
     int stack_ptr = 0;
-    if (lane_id == 0) {
-      shared_stack[warp_id][stack_ptr] = 0;
+    if ((root_entry & kFrontierLeafFlag) == 0U) {
+      if (lane_id == 0) {
+        shared_stack[warp_id][stack_ptr] = root_entry;
+      }
+      stack_ptr++; // increment stack pointer for all lanes
+    } else if (my_required_stack_depth >= 0) {
+      // subtree is a single leaf: evaluate exactly
+      const uint32_t leaf_idx = root_entry & ~kFrontierLeafFlag;
+      for (uint32_t query_counter = 0; query_counter < LEAF_SIZE;
+           ++query_counter) {
+        uint32_t query_idx = query_counter + leaf_idx * LEAF_SIZE;
+        if (query_idx >= params.query_count) {
+          break;
+        }
+        Vec3 query =
+            Vec3::load(params.sorted_queries, query_idx, params.query_count);
+        float grad_output = params.sorted_grad_outputs[query_idx];
+        GeometryGradient<PointNormal> grad_contribution =
+            my_geometry.gradContributionOfQuery(query, grad_output,
+                                                params.reg_context);
+        if constexpr (ComputeGeometry) {
+          kahan_add(my_gradient, grad_contribution.geometry, geo_compensation);
+        }
+        kahan_add(my_epsilon, grad_contribution.epsilon, eps_compensation);
+      }
     }
-    stack_ptr++; // increment stack pointer for all lanes
 
     // Do traversal as full warps
     while (true) {
@@ -897,21 +1015,34 @@ __global__ void __launch_bounds__(128) winding_field_grad_wrt_geometry_point_nor
     } // traversal while
     // winding number computation is complete
     if (my_required_stack_depth >= 0) {
+      // With a query split (atomic_out) several work items contribute to the
+      // same geometry item, so partial results are accumulated atomically
+      // into zero-initialised outputs.
       if constexpr (ComputeGeometry) {
-        params.gradients[original_geometry_idx * 6] =
-            my_gradient.n.x * params.norm.scale2;
-        params.gradients[original_geometry_idx * 6 + 1] =
-            my_gradient.n.y * params.norm.scale2;
-        params.gradients[original_geometry_idx * 6 + 2] =
-            my_gradient.n.z * params.norm.scale2;
-        params.gradients[original_geometry_idx * 6 + 3] =
-            my_gradient.p.x * params.norm.scale;
-        params.gradients[original_geometry_idx * 6 + 4] =
-            my_gradient.p.y * params.norm.scale;
-        params.gradients[original_geometry_idx * 6 + 5] =
-            my_gradient.p.z * params.norm.scale;
+        const float vals[6] = {my_gradient.n.x * params.norm.scale2,
+                               my_gradient.n.y * params.norm.scale2,
+                               my_gradient.n.z * params.norm.scale2,
+                               my_gradient.p.x * params.norm.scale,
+                               my_gradient.p.y * params.norm.scale,
+                               my_gradient.p.z * params.norm.scale};
+        float *g = params.gradients + original_geometry_idx * 6;
+        if (params.atomic_out) {
+#pragma unroll
+          for (int k = 0; k < 6; ++k) {
+            atomicAdd(g + k, vals[k]);
+          }
+        } else {
+#pragma unroll
+          for (int k = 0; k < 6; ++k) {
+            g[k] = vals[k];
+          }
+        }
       }
-      params.epsilon_gradients[original_geometry_idx] = my_epsilon;
+      if (params.atomic_out) {
+        atomicAdd(params.epsilon_gradients + original_geometry_idx, my_epsilon);
+      } else {
+        params.epsilon_gradients[original_geometry_idx] = my_epsilon;
+      }
     }
   } // grid while
 }
@@ -964,9 +1095,25 @@ void winding_field_grad_wrt_point_normal(
         &blocks_per_sm, winding_field_grad_wrt_geometry_point_normal_kernel<false>, threads, 0);
   }
 
-  cudaDeviceProp deviceProp;
-  cudaGetDeviceProperties(&deviceProp, device_id);
-  int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
+  int sm_count = 0;
+  CUDA_CHECK(cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount,
+                                    device_id));
+  int blocks = std::max(blocks_per_sm, 1) * sm_count;
+
+  const uint32_t split = choose_query_split(params.geometry_count, blocks);
+  uint32_t *frontier = make_query_frontier(
+      params.bvh8_nodes, params.bvh8_leaf_pointers, split, stream);
+  const bool atomic_out = split > 1;
+  if (atomic_out) {
+    if (params.compute_geometry) {
+      CUDA_CHECK(cudaMemsetAsync(
+          params.gradients, 0,
+          size_t(params.geometry_count) * 6 * sizeof(float), stream));
+    }
+    CUDA_CHECK(cudaMemsetAsync(params.epsilon_gradients, 0,
+                               size_t(params.geometry_count) * sizeof(float),
+                               stream));
+  }
 
   WindingFieldGradWrtPointNormalKernelParams kernel_params{
       .points = params.points,
@@ -986,7 +1133,11 @@ void winding_field_grad_wrt_point_normal(
       .beta = params.beta,
       .reg_context = ctx,
       .norm = params.norm,
-      .compute_geometry = params.compute_geometry};
+      .compute_geometry = params.compute_geometry,
+      .frontier = frontier,
+      .frontier_count = frontier + kFrontierCap,
+      .geometry_tiles = (params.geometry_count + 31) / 32,
+      .atomic_out = atomic_out};
   if (params.compute_geometry) {
     winding_field_grad_wrt_geometry_point_normal_kernel<true><<<blocks, threads, 0, stream>>>(
         kernel_params);
@@ -995,6 +1146,7 @@ void winding_field_grad_wrt_point_normal(
         kernel_params);
   }
   CUDA_CHECK(cudaGetLastError());
+  CUDA_CHECK(cudaFreeAsync(frontier, stream));
 }
 
 template <bool ComputeGeometry>
@@ -3614,6 +3766,10 @@ template <IsGeometry Geometry, uint32_t D> struct PayloadFieldGradWRTPayloadKern
   float beta;
   typename Geometry::Context reg_context;
   SceneNormalization norm;
+  const uint32_t *frontier = nullptr;       // query subtree roots
+  const uint32_t *frontier_count = nullptr; // device scalar
+  uint32_t geometry_tiles = 0;
+  bool atomic_out = false;
 };
 
 // Shared-memory slice of the node coefficients for the MaxAcc channels of the
@@ -3802,15 +3958,20 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_payload_kernel(
   __shared__ Geometry shared_warp_geometry[4][32];
 
   uint32_t warp_tile_base;
+  const uint32_t n_sub = *params.frontier_count;
+  const uint32_t total_work = params.geometry_tiles * n_sub;
 
   while (true) {
+    uint32_t work;
     if (lane_id == 0) {
-      warp_tile_base = atomicAdd(params.global_device_counter, 32);
+      work = atomicAdd(params.global_device_counter, 1);
     }
-    warp_tile_base = __shfl_sync(0xFFFFFFFF, warp_tile_base, 0);
-    if (warp_tile_base >= params.geometry_count) {
+    work = __shfl_sync(0xFFFFFFFF, work, 0);
+    if (work >= total_work) {
       break;
     }
+    const uint32_t root_entry = params.frontier[work / params.geometry_tiles];
+    warp_tile_base = (work % params.geometry_tiles) * 32;
 
     // ---- Load geometry once per tile (unchanged across chunks). ----
     const uint32_t my_geometry_idx = warp_tile_base + lane_id;
@@ -3846,10 +4007,36 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_payload_kernel(
       }
 
       int stack_ptr = 0;
-      if (lane_id == 0) {
-        shared_stack[warp_id][stack_ptr] = 0;
+      if ((root_entry & kFrontierLeafFlag) == 0U) {
+        if (lane_id == 0) {
+          shared_stack[warp_id][stack_ptr] = root_entry;
+        }
+        stack_ptr++;
+      } else if (my_active) {
+        // subtree is a single leaf: evaluate exactly
+        const uint32_t leaf_idx = root_entry & ~kFrontierLeafFlag;
+        const Geometry my_geom = shared_warp_geometry[warp_id][lane_id];
+        for (uint32_t query_counter = 0; query_counter < LEAF_SIZE;
+             ++query_counter) {
+          const uint32_t query_idx = query_counter + leaf_idx * LEAF_SIZE;
+          if (query_idx >= params.query_count) {
+            break;
+          }
+          const Vec3 query = Vec3::load(params.sorted_queries, query_idx,
+                                        params.query_count);
+          const float w_i =
+              my_geom.contributionToQuery(query, params.reg_context);
+          const float *g_j = params.sorted_grad_outputs +
+                             static_cast<size_t>(query_idx) * D + base_d;
+#pragma unroll
+          for (uint32_t d = 0; d < MaxAcc; ++d) {
+            if (d >= d_count) {
+              break;
+            }
+            payload_accum_fma<UseKahan>(acc[d], comp[d], w_i, g_j[d]);
+          }
+        }
       }
-      stack_ptr++;
 
       while (true) {
         uint32_t stack_not_empty_mask =
@@ -4002,7 +4189,11 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_payload_kernel(
           if (d >= d_count) {
             break;
           }
-          out[d] = acc[d];
+          if (params.atomic_out) {
+            atomicAdd(out + d, acc[d]);
+          } else {
+            out[d] = acc[d];
+          }
         }
       }
       __syncwarp();
@@ -4159,3 +4350,1003 @@ WINDER_INSTANTIATE_GRAD_WRT_PAYLOAD(64)
 WINDER_INSTANTIATE_GRAD_WRT_PAYLOAD(128)
 
 #undef WINDER_INSTANTIATE_GRAD_WRT_PAYLOAD
+
+// ===========================================================================
+// Two-stage adjoint (point-normal winding field)
+// ===========================================================================
+namespace {
+constexpr uint32_t kTsStride = 20; // 19 used: 3 (order 0) + 6 (1) + 10 (2)
+constexpr uint32_t kTsExactStride = 8; // dP (3), dN (3), deps (1)
+constexpr uint32_t kTsNil = 0xFFFFFFFFU;
+constexpr uint32_t kTsChunk = 32; // list slots reserved per atomic
+
+struct TwoStageNearEntry {
+  uint32_t tile_base; // first sorted query index of the warp tile
+  uint32_t mask;      // lanes (queries) of the tile that need the leaf exactly
+  uint32_t next;      // next record of the same list or kTsNil
+  uint32_t pad;
+};
+
+struct TwoStageKernelParams {
+  SoAView<Vec3> sorted_queries;
+  const float *sorted_grad_outputs;
+  const BVH8Node *bvh8_nodes;
+  const LeafPointers *bvh8_leaf_pointers;
+  const AABB *leaf_aabbs;
+  SoAView<PointNormal> sorted_geometry;
+  uint32_t query_count;
+  uint32_t geometry_count;
+  float *node_acc;
+  float *leaf_acc;
+  float *exact_acc;
+  uint32_t *global_device_counter;
+  float beta_2;
+  PointNormalContext ctx;
+  float q_scale;
+  Vec3 q_offset;
+  uint32_t flags; // profiling: 1 = no moment accumulation, 2 = no exact atomics, 4 = no exact pairs
+  // deferred near field: (leaf, query tile, lane mask) records in lock-free
+  // linked lists, `near_split` list heads per leaf. Null list = scatter.
+  TwoStageNearEntry *near_list;
+  uint32_t *near_heads;
+  uint32_t *near_counter;
+  uint32_t near_capacity;
+  uint32_t near_split;
+};
+
+// g * derivative of the order-2 node approximation w.r.t. its (symmetrised)
+// moments, for a query at `query` and expansion centre `com`.
+// v[0..2]  : G1_k   = r_k / (4 pi r^3)
+// v[3..8]  : G2_ij  = (delta_ij - 3 r_i r_j) / (4 pi r^3)       xx xy xz yy yz zz
+// v[9..18] : G3_ijk = (15 rrr - 3 (r delta)_sym) / (4 pi r^4)
+//            xxx xxy xxz xyy xyz xzz yyy yyz yzz zzz
+__device__ __forceinline__ void twostage_basis(const Vec3 &query,
+                                               const Vec3 &com, const float g,
+                                               float *v) {
+  const Vec3 r = com - query;
+  // The callers evaluate this for the whole warp and pass g == 0 for lanes
+  // that did not accept the node. Such a lane may sit exactly on the centre
+  // (r == 0): 1/|r| = inf and 0 * inf = NaN would poison the warp reduction.
+  // An accepting lane always has |r| > 0 (opening test).
+  const float inv = g != 0.F ? r.inv_length() : 0.F;
+  const float x = r.x * inv;
+  const float y = r.y * inv;
+  const float z = r.z * inv;
+  const float f0 = g * 0.07957747154F * inv * inv;
+  const float f1 = f0 * inv;
+  const float f2 = f1 * inv;
+  v[0] = f0 * x;
+  v[1] = f0 * y;
+  v[2] = f0 * z;
+  v[3] = f1 * (1.F - 3.F * x * x);
+  v[4] = f1 * (-3.F * x * y);
+  v[5] = f1 * (-3.F * x * z);
+  v[6] = f1 * (1.F - 3.F * y * y);
+  v[7] = f1 * (-3.F * y * z);
+  v[8] = f1 * (1.F - 3.F * z * z);
+  v[9] = f2 * (15.F * x * x * x - 9.F * x);
+  v[10] = f2 * (15.F * x * x * y - 3.F * y);
+  v[11] = f2 * (15.F * x * x * z - 3.F * z);
+  v[12] = f2 * (15.F * x * y * y - 3.F * x);
+  v[13] = f2 * (15.F * x * y * z);
+  v[14] = f2 * (15.F * x * z * z - 3.F * x);
+  v[15] = f2 * (15.F * y * y * y - 9.F * y);
+  v[16] = f2 * (15.F * y * y * z - 3.F * z);
+  v[17] = f2 * (15.F * y * z * z - 3.F * y);
+  v[18] = f2 * (15.F * z * z * z - 9.F * z);
+}
+
+// Warp-reduce the 19 values of the accepting lanes and add them to one
+// accumulator row; lane k issues the atomic for component k.
+__device__ __forceinline__ void twostage_accumulate(float *row, const float *v,
+                                                    const uint32_t lane_id,
+                                                    const uint32_t mask,
+                                                    const bool fast) {
+  if (fast && __popc(mask) <= 2) {
+    // few acceptors: they write directly, no warp reduction
+    if ((mask >> lane_id) & 1U) {
+#pragma unroll
+      for (uint32_t k = 0; k < 19; ++k) {
+        atomicAdd(row + k, v[k]);
+      }
+    }
+    return;
+  }
+#pragma unroll
+  for (uint32_t k = 0; k < 19; ++k) {
+    const float s = warp_reduce_add_xor(v[k]);
+    if (lane_id == k) {
+      atomicAdd(row + k, s);
+    }
+  }
+}
+
+__global__ void __launch_bounds__(128)
+    winding_field_twostage_gather_kernel(const TwoStageKernelParams params) {
+  const uint32_t warp_id = threadIdx.x / 32;
+  const uint32_t lane_id = threadIdx.x % 32;
+
+  __shared__ uint32_t shared_stack[4][64];
+  __shared__ BVH8Node current_node_cache[4];
+  __shared__ LeafPointers shared_leaf_ptrs[4];
+  uint32_t warp_tile_base;
+  const float two_eps = 4.F * params.ctx.eps_length;
+  const float beta_2 = params.beta_2;
+  // lane 0 only: reserved slots of the near-field record list
+  uint32_t chunk_next = 0;
+  uint32_t chunk_left = 0;
+  bool list_full = params.near_list == nullptr;
+
+  while (true) {
+    if (lane_id == 0) {
+      warp_tile_base = atomicAdd(params.global_device_counter, 32);
+    }
+    warp_tile_base = __shfl_sync(0xFFFFFFFF, warp_tile_base, 0);
+    if (warp_tile_base >= params.query_count) {
+      break;
+    }
+
+    int my_required_stack_depth = std::numeric_limits<int>::max();
+    const uint32_t my_query_idx = warp_tile_base + lane_id;
+    Vec3 my_query{0.F, 0.F, 0.F};
+    float my_g = 0.F;
+    if (my_query_idx >= params.query_count) {
+      my_required_stack_depth = -1;
+    } else {
+      const size_t s = params.sorted_queries.stride;
+      my_query =
+          Vec3{params.sorted_queries.base_ptr[my_query_idx],
+               params.sorted_queries.base_ptr[s + my_query_idx],
+               params.sorted_queries.base_ptr[2 * s + my_query_idx]} *
+              params.q_scale +
+          params.q_offset;
+      my_g = params.sorted_grad_outputs[my_query_idx];
+    }
+
+    int stack_ptr = 0;
+    if (lane_id == 0) {
+      shared_stack[warp_id][stack_ptr] = 0;
+    }
+    stack_ptr++;
+
+    while (true) {
+      uint32_t stack_not_empty_mask = __ballot_sync(0xFFFFFFFF, stack_ptr > 0);
+      if (stack_not_empty_mask == 0) {
+        break;
+      }
+      uint32_t current_node_idx = 0;
+      --stack_ptr;
+      if (lane_id == 0) {
+        current_node_idx = shared_stack[warp_id][stack_ptr];
+      }
+      current_node_idx = __shfl_sync(0xFFFFFFFF, current_node_idx, 0);
+      load_shared_cooperative<BVH8Node>(&current_node_cache[warp_id],
+                                        params.bvh8_nodes + current_node_idx,
+                                        lane_id);
+      __syncwarp();
+      const BVH8Node &current_node = current_node_cache[warp_id];
+
+      bool is_active = stack_ptr < my_required_stack_depth;
+      if (is_active) {
+        my_required_stack_depth = std::numeric_limits<int>::max();
+      }
+
+      const AABB node_aabb = current_node.getAABB();
+      const bool accept_node =
+          is_active &&
+          should_node_be_approximated(my_query, node_aabb, beta_2, two_eps);
+      const uint32_t accept_node_mask = __ballot_sync(0xFFFFFFFF, accept_node);
+      if (accept_node_mask != 0 && (params.flags & 1U) == 0) {
+        float v[19];
+        twostage_basis(my_query, node_aabb.center_of_mass,
+                       accept_node ? my_g : 0.F, v);
+        twostage_accumulate(params.node_acc +
+                                static_cast<size_t>(current_node_idx) *
+                                    kTsStride,
+                            v, lane_id, accept_node_mask,
+                            (params.flags & 16U) == 0);
+      }
+      if (accept_node) {
+        my_required_stack_depth = stack_ptr;
+      }
+      bool is_still_active = my_required_stack_depth > stack_ptr;
+      uint32_t interest_mask = __ballot_sync(0xFFFFFFFF, is_still_active);
+      if (interest_mask == 0) {
+        continue;
+      }
+      bool is_leaf = lane_id < 8
+                         ? current_node.getChildMeta(lane_id) == ChildType::LEAF
+                         : false;
+      uint32_t leaf_mask = __ballot_sync(0xFFFFFFFF, is_leaf);
+      if (leaf_mask > 0) {
+        load_shared_cooperative(&shared_leaf_ptrs[warp_id],
+                                &params.bvh8_leaf_pointers[current_node_idx],
+                                lane_id);
+        __syncwarp();
+      }
+
+      uint32_t added_inner_node_counter = 0;
+      for (uint32_t child_idx = 0; child_idx < 8; ++child_idx) {
+        ChildType child_type = current_node.getChildMeta(child_idx);
+        if (child_type == ChildType::EMPTY) {
+          continue;
+        }
+        if (child_type == ChildType::LEAF) {
+          const uint32_t leaf_idx = shared_leaf_ptrs[warp_id].indices[child_idx];
+          const AABB child_aabb = params.leaf_aabbs[leaf_idx];
+          const bool accept_leaf =
+              is_still_active &&
+              should_node_be_approximated(my_query, child_aabb, beta_2,
+                                          two_eps);
+          const uint32_t accept_leaf_mask =
+              __ballot_sync(0xFFFFFFFF, accept_leaf);
+          if (accept_leaf_mask != 0 && (params.flags & 1U) == 0) {
+            float v[19];
+            twostage_basis(my_query, child_aabb.center_of_mass,
+                           accept_leaf ? my_g : 0.F, v);
+            twostage_accumulate(
+                params.leaf_acc + static_cast<size_t>(leaf_idx) * kTsStride, v,
+                lane_id, accept_leaf_mask, (params.flags & 16U) == 0);
+          }
+          uint32_t detailed_mask =
+              __ballot_sync(0xFFFFFFFF, is_still_active && !accept_leaf);
+          if (detailed_mask == 0 || (params.flags & 4U) != 0) {
+            continue;
+          }
+          if (params.near_list != nullptr) {
+            // Deferred near field: record (leaf, tile, mask); a later
+            // leaf-parallel kernel evaluates the pairs without atomics.
+            int recorded = 0;
+            if (lane_id == 0 && !list_full) {
+              if (chunk_left == 0) {
+                chunk_next = atomicAdd(params.near_counter, kTsChunk);
+                if (chunk_next + kTsChunk <= params.near_capacity) {
+                  chunk_left = kTsChunk;
+                } else {
+                  list_full = true;
+                }
+              }
+              if (chunk_left > 0) {
+                const uint32_t slot = chunk_next++;
+                chunk_left--;
+                const uint32_t h = (warp_tile_base / 32) % params.near_split;
+                const uint32_t old = atomicExch(
+                    params.near_heads + leaf_idx * params.near_split + h, slot);
+                params.near_list[slot] = TwoStageNearEntry{
+                    warp_tile_base, detailed_mask, old, 0U};
+                recorded = 1;
+              }
+            }
+            recorded = __shfl_sync(0xFFFFFFFF, recorded, 0);
+            if (recorded != 0) {
+              continue;
+            }
+          }
+          // Exact part: every lane owns one primitive of the leaf and sums the
+          // gradients of all interested queries of the warp.
+          const uint32_t my_geometry_idx = leaf_idx * 32 + lane_id;
+          const bool in_bounds = my_geometry_idx < params.geometry_count;
+          const PointNormal my_geometry = PointNormal::load(
+              params.sorted_geometry, my_geometry_idx, params.geometry_count);
+          Vec3 acc_p = Vec3::zero();
+          Vec3 acc_n = Vec3::zero();
+          float acc_e = 0.F;
+          while (detailed_mask > 0) {
+            const int leader = __ffs(detailed_mask) - 1;
+            detailed_mask &= ~(1U << leader);
+            const Vec3 q{__shfl_sync(0xFFFFFFFF, my_query.x, leader),
+                         __shfl_sync(0xFFFFFFFF, my_query.y, leader),
+                         __shfl_sync(0xFFFFFFFF, my_query.z, leader)};
+            const float g = __shfl_sync(0xFFFFFFFF, my_g, leader);
+            if (in_bounds) {
+              const auto c =
+                  my_geometry.gradContributionOfQuery(q, g, params.ctx);
+              acc_p += c.geometry.p;
+              acc_n += c.geometry.n;
+              acc_e += c.epsilon;
+            }
+          }
+          if (in_bounds && (params.flags & 2U) == 0) {
+            float *row = params.exact_acc +
+                         static_cast<size_t>(my_geometry_idx) * kTsExactStride;
+            if ((params.flags & 8U) != 0) { // racy timing probe
+              row[0] += acc_p.x;
+              row[1] += acc_p.y;
+              row[2] += acc_p.z;
+              row[3] += acc_n.x;
+              row[4] += acc_n.y;
+              row[5] += acc_n.z;
+              row[6] += acc_e;
+            } else {
+              atomicAdd(row + 0, acc_p.x);
+              atomicAdd(row + 1, acc_p.y);
+              atomicAdd(row + 2, acc_p.z);
+              atomicAdd(row + 3, acc_n.x);
+              atomicAdd(row + 4, acc_n.y);
+              atomicAdd(row + 5, acc_n.z);
+              if (params.ctx.inv_eps_length > 0.F) {
+                atomicAdd(row + 6, acc_e);
+              }
+            }
+          }
+        } else {
+          uint32_t child_node_idx =
+              current_node.child_base + added_inner_node_counter;
+          added_inner_node_counter++;
+          if (lane_id == 0) {
+            shared_stack[warp_id][stack_ptr] = child_node_idx;
+          }
+          stack_ptr++;
+        }
+      }
+    }
+  }
+}
+
+// Deferred near field: one warp per (leaf, list); lane = primitive of the leaf.
+__global__ void __launch_bounds__(128)
+    winding_field_twostage_near_kernel(const TwoStageKernelParams params,
+                                       const uint32_t work_items) {
+  const uint32_t lane_id = threadIdx.x % 32;
+  uint32_t work = 0;
+  const size_t qs = params.sorted_queries.stride;
+  while (true) {
+    if (lane_id == 0) {
+      work = atomicAdd(params.global_device_counter, 1);
+    }
+    work = __shfl_sync(0xFFFFFFFF, work, 0);
+    if (work >= work_items) {
+      break;
+    }
+    uint32_t e = params.near_heads[work];
+    if (e == kTsNil) {
+      continue;
+    }
+    const uint32_t leaf_idx = work / params.near_split;
+    const uint32_t my_geometry_idx = leaf_idx * 32 + lane_id;
+    const bool in_bounds = my_geometry_idx < params.geometry_count;
+    const PointNormal my_geometry = PointNormal::load(
+        params.sorted_geometry, my_geometry_idx, params.geometry_count);
+    Vec3 acc_p = Vec3::zero();
+    Vec3 acc_n = Vec3::zero();
+    float acc_e = 0.F;
+    while (e != kTsNil) {
+      const TwoStageNearEntry entry = params.near_list[e];
+      uint32_t mask = entry.mask;
+      while (mask != 0) {
+        const uint32_t j = entry.tile_base + (__ffs(mask) - 1);
+        mask &= mask - 1;
+        const Vec3 q = Vec3{params.sorted_queries.base_ptr[j],
+                            params.sorted_queries.base_ptr[qs + j],
+                            params.sorted_queries.base_ptr[2 * qs + j]} *
+                           params.q_scale +
+                       params.q_offset;
+        const float g = params.sorted_grad_outputs[j];
+        if (in_bounds) {
+          const auto c = my_geometry.gradContributionOfQuery(q, g, params.ctx);
+          acc_p += c.geometry.p;
+          acc_n += c.geometry.n;
+          acc_e += c.epsilon;
+        }
+      }
+      e = entry.next;
+    }
+    if (in_bounds) {
+      float *row = params.exact_acc +
+                   static_cast<size_t>(my_geometry_idx) * kTsExactStride;
+      atomicAdd(row + 0, acc_p.x);
+      atomicAdd(row + 1, acc_p.y);
+      atomicAdd(row + 2, acc_p.z);
+      atomicAdd(row + 3, acc_n.x);
+      atomicAdd(row + 4, acc_n.y);
+      atomicAdd(row + 5, acc_n.z);
+      atomicAdd(row + 6, acc_e);
+    }
+  }
+}
+
+// Contribution of one local expansion (accumulator row A about centre c) to
+// the gradient of a primitive with offset d = p - c and scaled normal n:
+//   dL/dn_k = A1_k + A2_ik d_i + 1/2 A3_ijk d_i d_j
+//   dL/dp_i = A2_ij n_j + A3_ijk d_j n_k
+__device__ __forceinline__ void twostage_apply(const float *A, const Vec3 &d,
+                                               const Vec3 &n, Vec3 &gp,
+                                               Vec3 &gn) {
+  const float a1x = A[0], a1y = A[1], a1z = A[2];
+  const float xx = A[3], xy = A[4], xz = A[5], yy = A[6], yz = A[7], zz = A[8];
+  const float xxx = A[9], xxy = A[10], xxz = A[11], xyy = A[12], xyz = A[13],
+              xzz = A[14], yyy = A[15], yyz = A[16], yzz = A[17], zzz = A[18];
+  // B_ij = A3_ijk d_k (symmetric)
+  const float bxx = xxx * d.x + xxy * d.y + xxz * d.z;
+  const float bxy = xxy * d.x + xyy * d.y + xyz * d.z;
+  const float bxz = xxz * d.x + xyz * d.y + xzz * d.z;
+  const float byy = xyy * d.x + yyy * d.y + yyz * d.z;
+  const float byz = xyz * d.x + yyz * d.y + yzz * d.z;
+  const float bzz = xzz * d.x + yzz * d.y + zzz * d.z;
+  gn.x += a1x + (xx + 0.5F * bxx) * d.x + (xy + 0.5F * bxy) * d.y +
+          (xz + 0.5F * bxz) * d.z;
+  gn.y += a1y + (xy + 0.5F * bxy) * d.x + (yy + 0.5F * byy) * d.y +
+          (yz + 0.5F * byz) * d.z;
+  gn.z += a1z + (xz + 0.5F * bxz) * d.x + (yz + 0.5F * byz) * d.y +
+          (zz + 0.5F * bzz) * d.z;
+  gp.x += (xx + bxx) * n.x + (xy + bxy) * n.y + (xz + bxz) * n.z;
+  gp.y += (xy + bxy) * n.x + (yy + byy) * n.y + (yz + byz) * n.z;
+  gp.z += (xz + bxz) * n.x + (yz + byz) * n.y + (zz + bzz) * n.z;
+}
+
+__global__ void winding_field_twostage_pushdown_kernel(
+    const BVH8Node *__restrict__ bvh8_nodes,
+    const AABB *__restrict__ leaf_aabbs,
+    const uint32_t *__restrict__ node_parents,
+    const uint32_t *__restrict__ leaf_parents,
+    const SoAView<PointNormal> sorted_geometry,
+    const uint32_t *__restrict__ sort_indirections,
+    const float *__restrict__ node_acc, const float *__restrict__ leaf_acc,
+    const float *__restrict__ exact_acc, const uint32_t geometry_count,
+    const SceneNormalization norm, float *__restrict__ gradients,
+    float *__restrict__ epsilon_gradients) {
+  const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= geometry_count) {
+    return;
+  }
+  const PointNormal pn = PointNormal::load(sorted_geometry, i, geometry_count);
+  const float *e = exact_acc + static_cast<size_t>(i) * kTsExactStride;
+  Vec3 gp{e[0], e[1], e[2]};
+  Vec3 gn{e[3], e[4], e[5]};
+  const uint32_t leaf = i / 32;
+  twostage_apply(leaf_acc + static_cast<size_t>(leaf) * kTsStride,
+                 pn.p - leaf_aabbs[leaf].center_of_mass, pn.n, gp, gn);
+  uint32_t node = leaf_parents[leaf];
+  for (int depth = 0; depth < 64; ++depth) {
+    twostage_apply(node_acc + static_cast<size_t>(node) * kTsStride,
+                   pn.p - bvh8_nodes[node]._aabb_com, pn.n, gp, gn);
+    if (node == 0) {
+      break;
+    }
+    node = node_parents[node];
+  }
+  const uint32_t o = sort_indirections[i];
+  float *out = gradients + static_cast<size_t>(o) * 6;
+  out[0] = gn.x * norm.scale2;
+  out[1] = gn.y * norm.scale2;
+  out[2] = gn.z * norm.scale2;
+  out[3] = gp.x * norm.scale;
+  out[4] = gp.y * norm.scale;
+  out[5] = gp.z * norm.scale;
+  epsilon_gradients[o] = e[6];
+}
+} // namespace
+
+void winding_field_adjoint_twostage_point_normal(
+    const TwoStageAdjointParams &params, int device_id,
+    const cudaStream_t &stream) {
+  if (params.geometry_count == 0 || params.query_count == 0) {
+    return;
+  }
+  const uint32_t leaf_count = (params.geometry_count + 31) / 32;
+  const size_t node_bytes =
+      static_cast<size_t>(params.node_count) * kTsStride * sizeof(float);
+  const size_t leaf_bytes =
+      static_cast<size_t>(leaf_count) * kTsStride * sizeof(float);
+  const size_t exact_bytes = static_cast<size_t>(params.geometry_count) *
+                             kTsExactStride * sizeof(float);
+  float *node_acc;
+  float *leaf_acc;
+  float *exact_acc;
+  uint32_t *counter;
+  CUDA_CHECK(cudaMallocAsync(&node_acc, node_bytes, stream));
+  CUDA_CHECK(cudaMallocAsync(&leaf_acc, leaf_bytes, stream));
+  CUDA_CHECK(cudaMallocAsync(&exact_acc, exact_bytes, stream));
+  CUDA_CHECK(cudaMallocAsync(&counter, sizeof(uint32_t), stream));
+  CUDA_CHECK(cudaMemsetAsync(node_acc, 0, node_bytes, stream));
+  CUDA_CHECK(cudaMemsetAsync(leaf_acc, 0, leaf_bytes, stream));
+  CUDA_CHECK(cudaMemsetAsync(exact_acc, 0, exact_bytes, stream));
+  CUDA_CHECK(cudaMemsetAsync(counter, 0, sizeof(uint32_t), stream));
+
+  // queries are stored normalised by the query bounds; map them into the
+  // geometry normalisation: q_geo = (q_s / s_q + min_q - min_g) * s_g
+  const float q_scale = params.norm.scale / params.query_norm.scale;
+  const Vec3 q_offset =
+      (params.query_norm.min_p - params.norm.min_p) * params.norm.scale;
+
+  TwoStageKernelParams kp{
+      .sorted_queries = params.sorted_queries,
+      .sorted_grad_outputs = params.sorted_grad_outputs,
+      .bvh8_nodes = params.bvh8_nodes,
+      .bvh8_leaf_pointers = params.bvh8_leaf_pointers,
+      .leaf_aabbs = params.leaf_aabbs,
+      .sorted_geometry = params.sorted_geometry,
+      .query_count = params.query_count,
+      .geometry_count = params.geometry_count,
+      .node_acc = node_acc,
+      .leaf_acc = leaf_acc,
+      .exact_acc = exact_acc,
+      .global_device_counter = counter,
+      .beta_2 = params.beta * params.beta,
+      .ctx = PointNormalContext::make(params.epsilon, 1.F),
+      .q_scale = q_scale,
+      .q_offset = q_offset,
+      .flags = static_cast<uint32_t>(
+          std::getenv("WINDER_TS_PROFILE") != nullptr
+              ? std::atoi(std::getenv("WINDER_TS_PROFILE"))
+              : 0),
+      .near_list = nullptr,
+      .near_heads = nullptr,
+      .near_counter = nullptr,
+      .near_capacity = 0,
+      .near_split = 1};
+
+  int threads = 128;
+  int blocks_per_sm = 0;
+  cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+      &blocks_per_sm, winding_field_twostage_gather_kernel, threads, 0);
+  int sm_count = 0;
+  CUDA_CHECK(cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount,
+                                    device_id));
+  int blocks = std::max(blocks_per_sm, 1) * sm_count;
+
+  uint32_t work_items = 0;
+  size_t near_bytes = 0;
+  // Near field: deferred (recorded, then leaf-parallel without contention)
+  // pays off while many warps hit the same few leaves; for large clouds the
+  // in-traversal scatter is cheaper. Measured crossover: about 1e5 points.
+  const bool deferred_near =
+      params.near_mode == 2 || (params.near_mode == 0 && leaf_count <= 4096);
+  if (deferred_near) {
+    // list heads per leaf: enough work items to occupy the device
+    const uint64_t want = 24ULL * static_cast<uint64_t>(blocks) * 4;
+    uint32_t split = 1;
+    if (leaf_count < want) {
+      split = static_cast<uint32_t>(
+          std::min<uint64_t>(1024, (want + leaf_count - 1) / leaf_count));
+    }
+    if (const char *env = std::getenv("WINDER_TS_NEARSPLIT");
+        env != nullptr && std::atoi(env) > 0) {
+      split = static_cast<uint32_t>(std::min(std::atoi(env), 4096));
+    }
+    // record capacity: per query tile (default 384) + reservation slack
+    uint32_t per_tile = 384;
+    if (const char *env = std::getenv("WINDER_TS_LISTCAP")) {
+      per_tile = static_cast<uint32_t>(std::max(std::atoi(env), 1)); // NOLINT
+    }
+    const uint64_t cap64 =
+        static_cast<uint64_t>((params.query_count + 31) / 32) * per_tile +
+        static_cast<uint64_t>(blocks) * 4 * kTsChunk;
+    kp.near_capacity =
+        static_cast<uint32_t>(std::min<uint64_t>(cap64, 0x7FFFFFFFULL));
+    kp.near_split = split;
+    work_items = leaf_count * split;
+    near_bytes = static_cast<size_t>(kp.near_capacity) *
+                 sizeof(TwoStageNearEntry);
+    CUDA_CHECK(cudaMallocAsync(&kp.near_list, near_bytes, stream));
+    CUDA_CHECK(cudaMallocAsync(&kp.near_heads,
+                               static_cast<size_t>(work_items) *
+                                   sizeof(uint32_t),
+                               stream));
+    CUDA_CHECK(cudaMallocAsync(&kp.near_counter, sizeof(uint32_t), stream));
+    CUDA_CHECK(cudaMemsetAsync(
+        kp.near_heads, 0xFF, static_cast<size_t>(work_items) * sizeof(uint32_t),
+        stream));
+    CUDA_CHECK(cudaMemsetAsync(kp.near_counter, 0, sizeof(uint32_t), stream));
+  }
+
+  winding_field_twostage_gather_kernel<<<blocks, threads, 0, stream>>>(kp);
+  CUDA_CHECK(cudaGetLastError());
+
+  if (deferred_near) {
+    CUDA_CHECK(cudaMemsetAsync(counter, 0, sizeof(uint32_t), stream));
+    int near_blocks_per_sm = 0;
+    cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+        &near_blocks_per_sm, winding_field_twostage_near_kernel, threads, 0);
+    const int near_blocks = std::min<int>(
+        std::max(near_blocks_per_sm, 1) * sm_count,
+        static_cast<int>((work_items + 3) / 4));
+    winding_field_twostage_near_kernel<<<near_blocks, threads, 0, stream>>>(
+        kp, work_items);
+    CUDA_CHECK(cudaGetLastError());
+    if (std::getenv("WINDER_TS_STATS") != nullptr) {
+      uint32_t used = 0;
+      CUDA_CHECK(cudaStreamSynchronize(stream));
+      CUDA_CHECK(cudaMemcpy(&used, kp.near_counter, sizeof(uint32_t),
+                            cudaMemcpyDeviceToHost));
+      std::fprintf(stderr,
+                   "WINDER_TS_STATS near_records_reserved=%u capacity=%u "
+                   "split=%u work_items=%u list_bytes=%zu acc_bytes=%zu "
+                   "nodes=%u leaves=%u\n",
+                   used, kp.near_capacity, kp.near_split, work_items,
+                   near_bytes, node_bytes + leaf_bytes + exact_bytes,
+                   params.node_count, leaf_count);
+    }
+    CUDA_CHECK(cudaFreeAsync(kp.near_list, stream));
+    CUDA_CHECK(cudaFreeAsync(kp.near_heads, stream));
+    CUDA_CHECK(cudaFreeAsync(kp.near_counter, stream));
+  } else if (std::getenv("WINDER_TS_STATS") != nullptr) {
+    std::fprintf(stderr,
+                 "WINDER_TS_STATS scatter acc_bytes=%zu nodes=%u leaves=%u\n",
+                 node_bytes + leaf_bytes + exact_bytes, params.node_count,
+                 leaf_count);
+  }
+
+  const uint32_t t2 = 256;
+  winding_field_twostage_pushdown_kernel<<<(params.geometry_count + t2 - 1) /
+                                               t2,
+                                           t2, 0, stream>>>(
+      params.bvh8_nodes, params.leaf_aabbs, params.node_parents,
+      params.leaf_parents, params.sorted_geometry, params.sort_indirections,
+      node_acc, leaf_acc, exact_acc, params.geometry_count, params.norm,
+      params.gradients, params.epsilon_gradients);
+  CUDA_CHECK(cudaGetLastError());
+
+  CUDA_CHECK(cudaFreeAsync(node_acc, stream));
+  CUDA_CHECK(cudaFreeAsync(leaf_acc, stream));
+  CUDA_CHECK(cudaFreeAsync(exact_acc, stream));
+  CUDA_CHECK(cudaFreeAsync(counter, stream));
+}
+
+// ===========================================================================
+// Two-stage adjoint of the payload field w.r.t. the payload (point-normal)
+// ===========================================================================
+namespace {
+struct TwoStagePayloadKernelParams {
+  SoAView<Vec3> sorted_queries;
+  const float *sorted_grad_outputs;
+  const BVH8Node *bvh8_nodes;
+  const LeafPointers *bvh8_leaf_pointers;
+  const AABB *leaf_aabbs;
+  SoAView<PointNormal> sorted_geometry;
+  uint32_t query_count;
+  uint32_t geometry_count;
+  uint32_t bucket;
+  uint32_t dim;
+  float *node_acc;  // [node][channel][kTsStride]
+  float *leaf_acc;  // [leaf][channel][kTsStride]
+  float *exact_acc; // [primitive][channel]
+  uint32_t *global_device_counter;
+  float beta_2;
+  PointNormalContext ctx;
+  float q_scale;
+  Vec3 q_offset;
+};
+
+__device__ __forceinline__ void
+twostage_payload_accumulate(float *rows, const float *v, const float *g_row,
+                            const bool accept, const uint32_t dim,
+                            const uint32_t lane_id, const uint32_t mask) {
+  if (__popc(mask) <= 2) {
+    if (accept) {
+#pragma unroll
+      for (uint32_t c = 0; c < kTwoStagePayloadMaxDim; ++c) {
+        if (c < dim) {
+          const float gc = g_row[c];
+#pragma unroll
+          for (uint32_t k = 0; k < 19; ++k) {
+            atomicAdd(rows + c * kTsStride + k, v[k] * gc);
+          }
+        }
+      }
+    }
+    return;
+  }
+#pragma unroll
+  for (uint32_t c = 0; c < kTwoStagePayloadMaxDim; ++c) {
+    if (c < dim) {
+      const float gc = accept ? g_row[c] : 0.F;
+#pragma unroll
+      for (uint32_t k = 0; k < 19; ++k) {
+        const float s = warp_reduce_add_xor(v[k] * gc);
+        if (lane_id == k) {
+          atomicAdd(rows + c * kTsStride + k, s);
+        }
+      }
+    }
+  }
+}
+
+__global__ void __launch_bounds__(128)
+    payload_field_twostage_gather_kernel(
+        const TwoStagePayloadKernelParams params) {
+  const uint32_t warp_id = threadIdx.x / 32;
+  const uint32_t lane_id = threadIdx.x % 32;
+
+  __shared__ uint32_t shared_stack[4][64];
+  __shared__ BVH8Node current_node_cache[4];
+  __shared__ LeafPointers shared_leaf_ptrs[4];
+  uint32_t warp_tile_base;
+  const float two_eps = 4.F * params.ctx.eps_length;
+  const float beta_2 = params.beta_2;
+  const uint32_t dim = params.dim;
+
+  while (true) {
+    if (lane_id == 0) {
+      warp_tile_base = atomicAdd(params.global_device_counter, 32);
+    }
+    warp_tile_base = __shfl_sync(0xFFFFFFFF, warp_tile_base, 0);
+    if (warp_tile_base >= params.query_count) {
+      break;
+    }
+
+    int my_required_stack_depth = std::numeric_limits<int>::max();
+    const uint32_t my_query_idx = warp_tile_base + lane_id;
+    Vec3 my_query{0.F, 0.F, 0.F};
+    // adjoint row of this lane's query, kept in registers
+    float my_g_row[kTwoStagePayloadMaxDim];
+#pragma unroll
+    for (uint32_t c = 0; c < kTwoStagePayloadMaxDim; ++c) {
+      my_g_row[c] = 0.F;
+    }
+    if (my_query_idx >= params.query_count) {
+      my_required_stack_depth = -1;
+    } else {
+      const float *g_src = params.sorted_grad_outputs +
+                           static_cast<size_t>(my_query_idx) * params.bucket;
+#pragma unroll
+      for (uint32_t c = 0; c < kTwoStagePayloadMaxDim; ++c) {
+        if (c < dim) {
+          my_g_row[c] = g_src[c];
+        }
+      }
+      const size_t s = params.sorted_queries.stride;
+      my_query =
+          Vec3{params.sorted_queries.base_ptr[my_query_idx],
+               params.sorted_queries.base_ptr[s + my_query_idx],
+               params.sorted_queries.base_ptr[2 * s + my_query_idx]} *
+              params.q_scale +
+          params.q_offset;
+    }
+
+    int stack_ptr = 0;
+    if (lane_id == 0) {
+      shared_stack[warp_id][stack_ptr] = 0;
+    }
+    stack_ptr++;
+
+    while (true) {
+      uint32_t stack_not_empty_mask = __ballot_sync(0xFFFFFFFF, stack_ptr > 0);
+      if (stack_not_empty_mask == 0) {
+        break;
+      }
+      uint32_t current_node_idx = 0;
+      --stack_ptr;
+      if (lane_id == 0) {
+        current_node_idx = shared_stack[warp_id][stack_ptr];
+      }
+      current_node_idx = __shfl_sync(0xFFFFFFFF, current_node_idx, 0);
+      load_shared_cooperative<BVH8Node>(&current_node_cache[warp_id],
+                                        params.bvh8_nodes + current_node_idx,
+                                        lane_id);
+      __syncwarp();
+      const BVH8Node &current_node = current_node_cache[warp_id];
+
+      bool is_active = stack_ptr < my_required_stack_depth;
+      if (is_active) {
+        my_required_stack_depth = std::numeric_limits<int>::max();
+      }
+
+      const AABB node_aabb = current_node.getAABB();
+      const bool accept_node =
+          is_active &&
+          should_node_be_approximated(my_query, node_aabb, beta_2, two_eps);
+      const uint32_t accept_node_mask = __ballot_sync(0xFFFFFFFF, accept_node);
+      if (accept_node_mask != 0) {
+        float v[19];
+        twostage_basis(my_query, node_aabb.center_of_mass,
+                       accept_node ? 1.F : 0.F, v);
+        twostage_payload_accumulate(
+            params.node_acc +
+                static_cast<size_t>(current_node_idx) * dim * kTsStride,
+            v, my_g_row, accept_node, dim, lane_id, accept_node_mask);
+      }
+      if (accept_node) {
+        my_required_stack_depth = stack_ptr;
+      }
+      bool is_still_active = my_required_stack_depth > stack_ptr;
+      uint32_t interest_mask = __ballot_sync(0xFFFFFFFF, is_still_active);
+      if (interest_mask == 0) {
+        continue;
+      }
+      bool is_leaf = lane_id < 8
+                         ? current_node.getChildMeta(lane_id) == ChildType::LEAF
+                         : false;
+      uint32_t leaf_mask = __ballot_sync(0xFFFFFFFF, is_leaf);
+      if (leaf_mask > 0) {
+        load_shared_cooperative(&shared_leaf_ptrs[warp_id],
+                                &params.bvh8_leaf_pointers[current_node_idx],
+                                lane_id);
+        __syncwarp();
+      }
+
+      uint32_t added_inner_node_counter = 0;
+      for (uint32_t child_idx = 0; child_idx < 8; ++child_idx) {
+        ChildType child_type = current_node.getChildMeta(child_idx);
+        if (child_type == ChildType::EMPTY) {
+          continue;
+        }
+        if (child_type == ChildType::LEAF) {
+          const uint32_t leaf_idx = shared_leaf_ptrs[warp_id].indices[child_idx];
+          const AABB child_aabb = params.leaf_aabbs[leaf_idx];
+          const bool accept_leaf =
+              is_still_active &&
+              should_node_be_approximated(my_query, child_aabb, beta_2,
+                                          two_eps);
+          const uint32_t accept_leaf_mask =
+              __ballot_sync(0xFFFFFFFF, accept_leaf);
+          if (accept_leaf_mask != 0) {
+            float v[19];
+            twostage_basis(my_query, child_aabb.center_of_mass,
+                           accept_leaf ? 1.F : 0.F, v);
+            twostage_payload_accumulate(
+                params.leaf_acc +
+                    static_cast<size_t>(leaf_idx) * dim * kTsStride,
+                v, my_g_row, accept_leaf, dim, lane_id, accept_leaf_mask);
+          }
+          uint32_t detailed_mask =
+              __ballot_sync(0xFFFFFFFF, is_still_active && !accept_leaf);
+          if (detailed_mask == 0) {
+            continue;
+          }
+          const uint32_t my_geometry_idx = leaf_idx * 32 + lane_id;
+          const bool in_bounds = my_geometry_idx < params.geometry_count;
+          const PointNormal my_geometry = PointNormal::load(
+              params.sorted_geometry, my_geometry_idx, params.geometry_count);
+          float acc[kTwoStagePayloadMaxDim];
+#pragma unroll
+          for (uint32_t c = 0; c < kTwoStagePayloadMaxDim; ++c) {
+            acc[c] = 0.F;
+          }
+          while (detailed_mask > 0) {
+            const int leader = __ffs(detailed_mask) - 1;
+            detailed_mask &= ~(1U << leader);
+            const Vec3 q{__shfl_sync(0xFFFFFFFF, my_query.x, leader),
+                         __shfl_sync(0xFFFFFFFF, my_query.y, leader),
+                         __shfl_sync(0xFFFFFFFF, my_query.z, leader)};
+            const float w =
+                in_bounds ? my_geometry.contributionToQuery(q, params.ctx)
+                          : 0.F;
+#pragma unroll
+            for (uint32_t c = 0; c < kTwoStagePayloadMaxDim; ++c) {
+              if (c < dim) {
+                acc[c] += w * __shfl_sync(0xFFFFFFFF, my_g_row[c], leader);
+              }
+            }
+          }
+          if (in_bounds) {
+            float *row =
+                params.exact_acc + static_cast<size_t>(my_geometry_idx) * dim;
+#pragma unroll
+            for (uint32_t c = 0; c < kTwoStagePayloadMaxDim; ++c) {
+              if (c < dim) {
+                atomicAdd(row + c, acc[c]);
+              }
+            }
+          }
+        } else {
+          uint32_t child_node_idx =
+              current_node.child_base + added_inner_node_counter;
+          added_inner_node_counter++;
+          if (lane_id == 0) {
+            shared_stack[warp_id][stack_ptr] = child_node_idx;
+          }
+          stack_ptr++;
+        }
+      }
+    }
+  }
+}
+
+__global__ void payload_field_twostage_pushdown_kernel(
+    const BVH8Node *__restrict__ bvh8_nodes,
+    const AABB *__restrict__ leaf_aabbs,
+    const uint32_t *__restrict__ node_parents,
+    const uint32_t *__restrict__ leaf_parents,
+    const SoAView<PointNormal> sorted_geometry,
+    const uint32_t *__restrict__ sort_indirections,
+    const float *__restrict__ node_acc, const float *__restrict__ leaf_acc,
+    const float *__restrict__ exact_acc, const uint32_t geometry_count,
+    const uint32_t dim, float *__restrict__ payload_gradients) {
+  const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= geometry_count) {
+    return;
+  }
+  const PointNormal pn = PointNormal::load(sorted_geometry, i, geometry_count);
+  const uint32_t leaf = i / 32;
+  const uint32_t o = sort_indirections[i];
+  for (uint32_t c = 0; c < dim; ++c) {
+    Vec3 gp = Vec3::zero();
+    Vec3 gn = Vec3::zero();
+    twostage_apply(leaf_acc + (static_cast<size_t>(leaf) * dim + c) * kTsStride,
+                   pn.p - leaf_aabbs[leaf].center_of_mass, pn.n, gp, gn);
+    uint32_t node = leaf_parents[leaf];
+    for (int depth = 0; depth < 64; ++depth) {
+      twostage_apply(node_acc +
+                         (static_cast<size_t>(node) * dim + c) * kTsStride,
+                     pn.p - bvh8_nodes[node]._aabb_com, pn.n, gp, gn);
+      if (node == 0) {
+        break;
+      }
+      node = node_parents[node];
+    }
+    // w_node,i = n . (A1 + A2 d + 1/2 A3 d d)
+    payload_gradients[static_cast<size_t>(o) * dim + c] =
+        exact_acc[static_cast<size_t>(i) * dim + c] + pn.n.x * gn.x +
+        pn.n.y * gn.y + pn.n.z * gn.z;
+  }
+}
+} // namespace
+
+void payload_field_adjoint_twostage_point_normal(
+    const TwoStagePayloadParams &params, int device_id,
+    const cudaStream_t &stream) {
+  if (params.geometry_count == 0 || params.query_count == 0) {
+    return;
+  }
+  const uint32_t dim = params.payload_dim_user;
+  const uint32_t leaf_count = (params.geometry_count + 31) / 32;
+  const size_t node_bytes = static_cast<size_t>(params.node_count) * dim *
+                            kTsStride * sizeof(float);
+  const size_t leaf_bytes =
+      static_cast<size_t>(leaf_count) * dim * kTsStride * sizeof(float);
+  const size_t exact_bytes =
+      static_cast<size_t>(params.geometry_count) * dim * sizeof(float);
+  float *node_acc;
+  float *leaf_acc;
+  float *exact_acc;
+  uint32_t *counter;
+  CUDA_CHECK(cudaMallocAsync(&node_acc, node_bytes, stream));
+  CUDA_CHECK(cudaMallocAsync(&leaf_acc, leaf_bytes, stream));
+  CUDA_CHECK(cudaMallocAsync(&exact_acc, exact_bytes, stream));
+  CUDA_CHECK(cudaMallocAsync(&counter, sizeof(uint32_t), stream));
+  CUDA_CHECK(cudaMemsetAsync(node_acc, 0, node_bytes, stream));
+  CUDA_CHECK(cudaMemsetAsync(leaf_acc, 0, leaf_bytes, stream));
+  CUDA_CHECK(cudaMemsetAsync(exact_acc, 0, exact_bytes, stream));
+  CUDA_CHECK(cudaMemsetAsync(counter, 0, sizeof(uint32_t), stream));
+
+  TwoStagePayloadKernelParams kp{
+      .sorted_queries = params.sorted_queries,
+      .sorted_grad_outputs = params.sorted_grad_outputs,
+      .bvh8_nodes = params.bvh8_nodes,
+      .bvh8_leaf_pointers = params.bvh8_leaf_pointers,
+      .leaf_aabbs = params.leaf_aabbs,
+      .sorted_geometry = params.sorted_geometry,
+      .query_count = params.query_count,
+      .geometry_count = params.geometry_count,
+      .bucket = params.bucket,
+      .dim = dim,
+      .node_acc = node_acc,
+      .leaf_acc = leaf_acc,
+      .exact_acc = exact_acc,
+      .global_device_counter = counter,
+      .beta_2 = params.beta * params.beta,
+      .ctx = PointNormalContext::make(params.epsilon, 1.F),
+      .q_scale = params.norm.scale / params.query_norm.scale,
+      .q_offset =
+          (params.query_norm.min_p - params.norm.min_p) * params.norm.scale};
+
+  int threads = 128;
+  int blocks_per_sm = 0;
+  cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+      &blocks_per_sm, payload_field_twostage_gather_kernel, threads, 0);
+  int sm_count = 0;
+  CUDA_CHECK(cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount,
+                                    device_id));
+  int blocks = std::max(blocks_per_sm, 1) * sm_count;
+  payload_field_twostage_gather_kernel<<<blocks, threads, 0, stream>>>(kp);
+  CUDA_CHECK(cudaGetLastError());
+
+  const uint32_t t2 = 256;
+  payload_field_twostage_pushdown_kernel<<<(params.geometry_count + t2 - 1) /
+                                               t2,
+                                           t2, 0, stream>>>(
+      params.bvh8_nodes, params.leaf_aabbs, params.node_parents,
+      params.leaf_parents, params.sorted_geometry, params.sort_indirections,
+      node_acc, leaf_acc, exact_acc, params.geometry_count, dim,
+      params.payload_gradients);
+  CUDA_CHECK(cudaGetLastError());
+  if (std::getenv("WINDER_TS_STATS") != nullptr) {
+    std::fprintf(stderr, "WINDER_TS_STATS payload acc_bytes=%zu dim=%u\n",
+                 node_bytes + leaf_bytes + exact_bytes, dim);
+  }
+  CUDA_CHECK(cudaFreeAsync(node_acc, stream));
+  CUDA_CHECK(cudaFreeAsync(leaf_acc, stream));
+  CUDA_CHECK(cudaFreeAsync(exact_acc, stream));
+  CUDA_CHECK(cudaFreeAsync(counter, stream));
+}

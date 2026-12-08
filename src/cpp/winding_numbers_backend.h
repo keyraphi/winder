@@ -54,6 +54,35 @@ public:
 
   [[nodiscard]] auto dump() const -> std::string;
 
+  // Raw view of the forward tree for the two-stage adjoint (point-normal).
+  struct TwoStageView {
+    const BVH8Node *bvh8_nodes;
+    const LeafPointers *bvh8_leaf_pointers;
+    const AABB *leaf_aabbs;
+    const uint32_t *node_parents;
+    const uint32_t *leaf_parents;
+    const float *sorted_geometry;
+    const uint32_t *to_internal;
+    uint32_t node_count;
+    size_t count;
+    SceneNormalization norm;
+    cudaEvent_t built;
+  };
+  [[nodiscard]] auto twostage_view() const -> TwoStageView {
+    const uint32_t leaf_count = (m_count + LEAF_SIZE - 1) / LEAF_SIZE;
+    return TwoStageView{m_bvh8_nodes,
+                        m_bvh8_leaf_pointers,
+                        m_binary_aabbs + leaf_count - 1,
+                        m_node_parents,
+                        m_leaf_parents,
+                        m_sorted_geometry,
+                        m_to_internal,
+                        m_node_count_host,
+                        m_count,
+                        m_norm,
+                        m_tree_construction_finished_event};
+  }
+
   // Used in factories
   void initialize_triangle_data(const float *triangles);
   void initialize_point_data(const float *points, const float *normals);
@@ -73,6 +102,11 @@ private:
   SceneNormalization m_norm = SceneNormalization::identity();
 
   const size_t m_count;
+
+  // kept for the two-stage adjoint (point-normal only; null otherwise)
+  uint32_t *m_node_parents = nullptr;
+  uint32_t *m_leaf_parents = nullptr;
+  uint32_t m_node_count_host = 0;
 
   // --- Geometric Data & Permutation Maps ---
   uint32_t *m_to_internal;  // [N] Map: Original index -> Morton sorted index

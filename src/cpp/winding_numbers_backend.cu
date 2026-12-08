@@ -123,6 +123,14 @@ WindingFieldImpl<Geometry>::~WindingFieldImpl() {
     CUDA_CHECK(cudaFreeAsync(m_bvh8_leaf_pointers, m_build_stream));
     m_bvh8_leaf_pointers = nullptr;
   }
+  if (m_node_parents != nullptr) {
+    CUDA_CHECK(cudaFreeAsync(m_node_parents, m_build_stream));
+    m_node_parents = nullptr;
+  }
+  if (m_leaf_parents != nullptr) {
+    CUDA_CHECK(cudaFreeAsync(m_leaf_parents, m_build_stream));
+    m_leaf_parents = nullptr;
+  }
 }
 
 template <IsGeometry Geometry>
@@ -461,8 +469,9 @@ void WindingFieldImpl<PointNormal>::initialize_point_data(
 
   CUDA_CHECK(cudaFreeAsync(m2m_f32_coefficients, m_build_stream));
   CUDA_CHECK(cudaFreeAsync(atomic_counters, m_build_stream));
-  CUDA_CHECK(cudaFreeAsync(bvh8_internal_parent_map, m_build_stream));
-  CUDA_CHECK(cudaFreeAsync(bvh8_leaf_parents, m_build_stream));
+  m_node_parents = bvh8_internal_parent_map;
+  m_leaf_parents = bvh8_leaf_parents;
+  m_node_count_host = bvh8_node_count;
   CUDA_CHECK(cudaFreeAsync(bvh8_nodes_child_count, m_build_stream));
 
   CUDA_CHECK(

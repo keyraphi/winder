@@ -278,3 +278,72 @@ template <uint32_t D>
 void payload_field_grad_wrt_payload_triangle(
     const PayloadFieldGradWRTPayloadTriangleParams<D> &params, int device_id,
     const cudaStream_t &stream, bool use_kahan);
+
+// ===========================================================================
+// Two-stage (FDS-style) adjoint of the point-normal winding field.
+// Stage 1: query-parallel traversal of the GEOMETRY tree with the forward
+//          opening criterion; accumulates g * d(w)/d(moments) per accepted
+//          node / leaf and exact pair gradients per primitive.
+// Stage 2: every primitive gathers from its leaf and its ancestor nodes.
+// Selected with WINDER_ADJOINT=twostage.
+// ===========================================================================
+struct TwoStageAdjointParams {
+  // queries, Morton sorted, SoA, normalised with query_norm
+  SoAView<Vec3> sorted_queries;
+  const float *sorted_grad_outputs;
+  SceneNormalization query_norm;
+  uint32_t query_count;
+  // geometry tree (forward structures)
+  const BVH8Node *bvh8_nodes;
+  const LeafPointers *bvh8_leaf_pointers;
+  const AABB *leaf_aabbs;
+  const uint32_t *node_parents;
+  const uint32_t *leaf_parents;
+  SoAView<PointNormal> sorted_geometry;
+  const uint32_t *sort_indirections; // sorted -> original
+  uint32_t node_count;
+  uint32_t geometry_count;
+  SceneNormalization norm; // geometry normalisation
+  // outputs
+  float *gradients;         // (N, 2, 3), original order
+  float *epsilon_gradients; // (N,), original order
+  float beta;
+  float epsilon;
+  // near field: 0 = auto (by geometry count), 1 = scattered with atomics
+  // inside the traversal, 2 = recorded and evaluated leaf-parallel afterwards
+  int near_mode;
+};
+
+void winding_field_adjoint_twostage_point_normal(
+    const TwoStageAdjointParams &params, int device_id,
+    const cudaStream_t &stream);
+
+// Two-stage adjoint of the point-normal PAYLOAD field w.r.t. the payload:
+// dL/dv_i^c = sum_j w_i(q_j) g_j^c. Same stage 1 / stage 2 structure with one
+// accumulator row per node and payload channel. payload_dim_user <= 8.
+struct TwoStagePayloadParams {
+  SoAView<Vec3> sorted_queries;
+  const float *sorted_grad_outputs; // (M, bucket), sorted
+  uint32_t bucket;
+  uint32_t payload_dim_user;
+  SceneNormalization query_norm;
+  uint32_t query_count;
+  const BVH8Node *bvh8_nodes;
+  const LeafPointers *bvh8_leaf_pointers;
+  const AABB *leaf_aabbs;
+  const uint32_t *node_parents;
+  const uint32_t *leaf_parents;
+  SoAView<PointNormal> sorted_geometry;
+  const uint32_t *sort_indirections;
+  uint32_t node_count;
+  uint32_t geometry_count;
+  SceneNormalization norm;
+  float *payload_gradients; // (N, payload_dim_user), original order
+  float beta;
+  float epsilon;
+};
+constexpr uint32_t kTwoStagePayloadMaxDim = 8;
+
+void payload_field_adjoint_twostage_point_normal(
+    const TwoStagePayloadParams &params, int device_id,
+    const cudaStream_t &stream);
