@@ -101,10 +101,8 @@ void compute_brute_force_payload_field_grad_wrt_queries_triangle(
     uint32_t payload_size, float *query_gradients, float epsilon,
     float scene_scale, cudaStream_t compute_stream, bool use_kahan = true);
 
-
 // Accumulator for mesh
 void accumulate_vertice_gradients(const float *triangle_results,
                                   const uint32_t *triangle_indices,
                                   uint32_t triangle_count, float *vertice_grads,
-                                  cudaStream_t compute_stream
-                                  );
+                                  cudaStream_t compute_stream);
