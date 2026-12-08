@@ -1225,5 +1225,46 @@
    "pg_rms": 4.343979071563808e-06,
    "pg_rms_rel": 0.007267197926425175
   }
- ]
+ ],
+ "run_config": {
+  "betas": [
+   1.5,
+   2.0,
+   2.5,
+   3.0,
+   4.0,
+   5.0
+  ],
+  "broken": false,
+  "brute_grid": 16,
+  "d_payload": [
+   4
+  ],
+  "format": "winder-bench-v1",
+  "grid": 128,
+  "iters": 3,
+  "kinds": [
+   "mesh",
+   "pn",
+   "soup"
+  ],
+  "mesh_dir": "/graphics/scratch3/datasets/stanford_3d_scanning_repository/reconstructions/Armadillo.ply",
+  "meshes": [
+   "/graphics/scratch3/datasets/stanford_3d_scanning_repository/reconstructions/Armadillo.ply"
+  ],
+  "no_brute": false,
+  "ops": [
+   "wn",
+   "pf",
+   "qg",
+   "qgp",
+   "gg",
+   "pgg",
+   "pg"
+  ],
+  "seed": 42,
+  "setup": true,
+  "target_rel_rms": 0.01,
+  "warmup": 1
+ }
 }

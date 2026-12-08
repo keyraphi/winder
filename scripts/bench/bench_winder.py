@@ -1734,6 +1734,7 @@ def main() -> None:
         "betas": betas,
         "variants": variant_names,
         "target_rel_rms": args.target_rel_rms,
+        "run_config": run_config if versioned else None,
         "results": results,
     }
     json_text = json.dumps(json_blob, indent=1)

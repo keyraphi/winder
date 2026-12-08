@@ -1,5 +1,205 @@
 # winder benchmarks
 
+## Using `bench_winder.py`
+
+Run from the repository root. `MESH_DIR` can be one mesh file or a directory
+(meshes are discovered recursively; `--max-depth` controls directory depth).
+`CUDA_VISIBLE_DEVICES=1` selects GPU 1 on a multi-GPU machine; omit it to use
+the process's normal CUDA selection.
+
+### Minimal run
+
+```bash
+CUDA_VISIBLE_DEVICES=1 PYTHONPATH=src python scripts/bench/bench_winder.py \
+  MESH_DIR \
+  --geometry mesh soup pn \
+  --d-payload 4 \
+  --warmup 1 --iters 3 --seed 42 \
+  --charts \
+  -o results/my-benchmark.md
+```
+
+With `-o`, SVG charts are written beside the Markdown in `<stem>_assets/`;
+without `-o`, tables are printed to stdout. Charts require Matplotlib. Existing
+numeric tables never depend on it. Related options:
+
+```text
+--ops wn pf qg qgp gg pgg pg       subset of operations
+--d-payload 3 4 8                  payload dimensions
+--grid 128 --brute-grid 16         query-grid sizes
+--no-brute --no-setup              omit reference / one-time setup timings
+--beta 2.0                         one β value; β=-1 uses per-geometry defaults
+--beta-sweep 1.5 2.0 2.5 3.0      per-variant sweep (values are sorted, deduplicated)
+--target-rel-rms 0.01              stop each sweep at Rel. RMS <= target
+--broken                           remove 50% of triangles
+```
+
+### Adjoint-variant comparison
+
+```bash
+CUDA_VISIBLE_DEVICES=1 PYTHONPATH=src python scripts/bench/bench_winder.py \
+  MESH_DIR \
+  --geometry mesh soup pn --d-payload 4 \
+  --adjoint-variants reversed-split twostage-harmonic-5 twostage-cartesian-3 \
+  --beta-sweep 1.5 2.0 2.5 3.0 4.0 5.0 \
+  --target-rel-rms 0.01 \
+  --warmup 1 --iters 3 --seed 42 \
+  --results-root scripts/bench/results \
+  --run-name adjoint-comparison \
+  --checkpoint --charts \
+  -o scripts/bench/README.md
+```
+
+Choose any nonempty subset of the three variants, but list them **explicitly**.
+Only one run is performed per variant. They are not separate production APIs;
+they temporarily set/clear process environment variables for each call.
+
+| Variant | What is measured |
+|:--|:--|
+| `reversed-split` | Reversed adjoint; `WINDER_SPLIT` unset = automatic query splitting; two-stage settings cleared. |
+| `twostage-harmonic-5` | `WINDER_ADJOINT=twostage`; `WINDER_TS_RANK=5`; Cartesian overrides cleared. |
+| `twostage-cartesian-3` | `WINDER_ADJOINT=twostage`; `WINDER_TS_DP_ORDER=3`; `WINDER_TS_RANK` cleared. |
+
+Relevant inherited `WINDER_*` values are restored afterward. In explicit
+variant mode, unrelated algorithm/cache switches are cleared, including
+`WINDER_TS_DN_RANK`, `WINDER_TS_PROFILE`, `WINDER_TS_NEARSPLIT`,
+`WINDER_TS_LISTCAP`, `WINDER_TS_STATS`, `WINDER_TWOSTAGE_CACHE`, and
+`WINDER_SPLIT`. `reversed-split` does **not** mean `WINDER_SPLIT=1`; it means
+reversed adjoint + automatic split. Two-stage variants clear `WINDER_SPLIT`.
+Which paths honor a switch depends on geometry kind, operation, problem size,
+and payload dimension.
+
+### Checkpointing + versioned output
+
+Checkpointed runs require `--adjoint-variants`, a `--results-root`, or
+`--resume`; `--checkpoint` is the checkpointing alias. They create
+`results/<run-name>-v1`, `results/<run-name>-v2`, … under `--results-root`
+(default `scripts/bench/results`, root-level `results/` for checkpoint-only),
+never reuse an old version directory for a fresh run. With checkpointing but no
+`-o`, output goes to `<version>/README.md`. Both caller `-o` output and version
+output may be written.
+
+Each version contains:
+
+```text
+checkpoint.jsonl    append + fsync after every fully successful per-β record
+results.json        raw result records + configuration metadata emitted by run
+README.md           rendered tables + links to SVGs
+assets/*.svg        per-table + cross-variant charts, when --charts is used
+```
+
+`checkpoint.jsonl` has one header + one JSON record per completed result.
+Failed / non-finite results are not checkpointed; failed operations are retried
+on resume. Checkpoint keys include resolved mesh, kind, D, variant, β. Saved
+results replay cached β sweeps + early stops. To continue an interrupted run,
+repeat **all** original arguments, explicitly state the **same** variant list,
+and add `--resume <version-dir>`:
+
+```bash
+# Add `--resume scripts/bench/results/adjoint-comparison-v1`
+# to the same checkpointed command above; do not create a new version.
+```
+
+Resume verifies checkpoint format, exactly matching variants, and matching
+configuration: `format`; `mesh_dir` + resolved `meshes`; `kinds`; `d_payload`;
+`betas`; `ops`; `grid`; `brute_grid`; `no_brute`; `setup`; `warmup`;
+`iters`; `seed`; `broken`; `target_rel_rms`. Use a **new version** for a new
+variant or changed configuration; do not mix results. Other conditions such as
+hardware, `use_kahan`, epsilon, payload/query contents, and software versions
+are not encoded in checkpoint keys; keep them unchanged for fair resume.
+
+To re-render saved output without GPU benchmarking:
+
+```bash
+python scripts/bench/bench_winder.py --from-json \
+  scripts/bench/results/adjoint-comparison-v1/results.json \
+  --charts -o /tmp/bench-re-render.md
+```
+
+The raw checkpoint + results layout is intentionally ignored by ordinary
+`results/` gitignore rules for local runs; commit a selected version explicitly
+(`git add -f <version-dir>`) when its outputs should ship. The checkpointed run
+linked below was added and committed.
+
+## Reading the results
+
+### Latest checkpointed run
+
+**[Full generated report: `results/adjoint-comparison-v1/README.md`](results/adjoint-comparison-v1/README.md)**
+· [raw JSON](results/adjoint-comparison-v1/results.json)
+· [checkpoint](results/adjoint-comparison-v1/checkpoint.jsonl)
+· [SVG assets](results/adjoint-comparison-v1/assets/)
+
+Scope: one mesh (`Armadillo.ply`); `mesh`, `soup`, `pn`; D=4; all seven
+operations; three variants; per-variant β sweep `1.5 / 2.0 / 2.5 / 3.0 / 4.0 /
+5.0`; target `Rel. RMS ≤ 0.01`; seed 42; FP32; 2.1M fast queries; `seed`
+controls payload + query adjoints. Conditions and exact recorded stopping β are
+in each table; recorded β values stop once target is reached.
+
+### Per-operation tables
+
+Operations are `wn` winding forward, `pf` payload forward, `qg` query-gradient
+(scalar), `qgp` query-gradient (payload), `gg` geometry-gradient (scalar),
+`pgg` geometry-gradient (payload), `pg` payload-gradient. `D` is payload
+dimension; `mesh` shares vertices, `soup` explicit triangles, `pn` oriented
+point cloud.
+
+| Column | Meaning |
+|:--|:--|
+| **Fast** | Median end-to-end GPU time; one-time setup listed separately. |
+| **Brute (extrap.)** | Exact brute-force time on a smaller grid, extrapolated to fast query count. |
+| **Speedup** | Brute extrapolated / Fast at the **same β**, not equal accuracy. |
+| **RMS err** | `||fast − brute||₂ / √M`. |
+| **Rel. RMS** | `RMS err / RMS(brute)`, i.e. relative RMS error. |
+| **β** | Barnes–Hut opening criterion. Lower β = more approximation; higher β = closer to brute force. `-1` = per-geometry default. |
+| **One-time setup** | Field + adjoint construction / first-call + query-BVH build + query setup, when enabled. |
+
+Fast grid, brute grid, extrapolation, query count, scene scale, hardware,
+software, environment, and scope are stated in headers / `results.json`.
+Accuracy and brute references are measured on the smaller brute grid unless
+noted. Extrapolated timing is not full-grid accuracy.
+
+### Charts
+
+Generated image links are relative to the Markdown file; committing both keeps
+GitHub rendering. Every numeric table remains available if a chart has no
+renderable points.
+
+- **Fast vs brute time**, **Speedup**, **Relative accuracy** per table.
+- **Speed–accuracy** per operation + variant + recorded β; log axes omit only
+  non-positive / failed rendering points, which remain visible in tables.
+- **Cross-variant equal accuracy** per operation: which variant reaches target;
+  fastest recorded run meeting accuracy; or closest achieved accuracy if no
+  recorded β reaches it. Speed at equal accuracy is **not** speed at equal β.
+- `Reached`, reported β, accuracy at reported point, best/closest accuracy,
+  Fast / speedup at equal accuracy. `Fast at equal accuracy` appears only when
+  target was reached. If target was not reached, accuracy shown is closest, not
+  equal accuracy.
+- Failed / missing / zero / non-finite entries are not silently converted into
+  accuracy or speed; numeric tables retain status + em-dashes / failed.
+
+### Fair comparison + interpretation
+
+Compare variants only for identical mesh / kind / D / operation / β, scene,
+queries, `grad_output`, `payload`, seed, grids, `use_kahan`, hardware, software,
+and **equal accuracy**, not just equal β. This run reports per operation + kind,
+not one aggregate winner. `reversed-split`, `twostage-harmonic-5`, and
+`twostage-cartesian-3` can have different error at the same β; sweep β to equal
+accuracy. `Rel RMS ≤ 0.01` is a practical target, not a universal correctness
+bound. Brute-force references are independent of adjoint variant; repeated
+measurements across variants can differ from run-to-run noise. One-time setup
+is separate from per-call timing.
+
+Some operations are not implemented on a two-stage path; `mesh`, `soup`,
+point-normal, unaffected operations, and ineligible cases can remain unchanged
+across variants. Two-stage selection for point-normal uses reversed / two-stage
+point-normal paths; payload two-stage has production restrictions; verify which
+path actually reads a switch before inferring speed. Actual result interpretation
+and per-operation numbers follow below. Do not infer variant superiority from
+unaffected or noise-level rows. The production runtime defaults are unchanged;
+these are benchmark environment variants, not claims that production defaults
+were switched.
+
 - **GPU:** NVIDIA GeForce RTX 4090 (sm_89, 128 SMs, 24 GB)
 - **Software:** winder 0.1.0b6 · torch 2.13.0+cu132 (CUDA 13.2) · Python 3.12.6
 - **Date:** 2026-12-08
