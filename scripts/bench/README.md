@@ -133,18 +133,24 @@ linked below was added and committed.
    three variants; per-variant β sweep `1.5 / 2.0 / 2.5 / 3.0 / 4.0 / 5.0`;
    target `Rel. RMS ≤ 0.01`; seed 42; FP32; 2.1M fast queries. Exact recorded
    stopping β is in each table; recorded β stops once target is reached.
-2. **[Checkpointed all-mesh rendering: `results/adjoint-comparison-v2/README.md`](results/adjoint-comparison-v2/README.md)**
-   · [partial raw JSON](results/adjoint-comparison-v2/results.json)
+2. **[Complete checkpointed all-mesh rendering: `results/adjoint-comparison-v2/README.md`](results/adjoint-comparison-v2/README.md)**
+   · [raw JSON](results/adjoint-comparison-v2/results.json)
    · [checkpoint](results/adjoint-comparison-v2/checkpoint.jsonl)
    · [SVG assets](results/adjoint-comparison-v2/assets/)
    Scope: D=4; `mesh`, `soup`, `pn`; all operations; three variants; default
    β=-1; seed 42; `warmup=1`, `iters=3`; FP32; 128³ fast + 16³ brute grids.
-   **Output is checkpointed-partial**, not full completion. All discovered
-   meshes were attempted; skipped unreadable / no-triangle files and
-   not-yet-completed work are listed in generated `Scope`. `lucy.ply` is
-   partial; remaining operations + variants + `lucy.ply` + any other unfinished
-   work can be resumed. **The output rendered below corresponds to this
+   **All readable meshes complete.** Discovered **38** mesh files; **16** meshes
+   have results; **22** files rejected (unreadable / no triangles); no meshes
+   remain unfinished; **144** completed per-β records. Skipped files are listed
+   in checkpoint `config.meshes` vs result paths + run logs + `results.json`.
+   Rejected scene files are `bun000.ply`, `bun045.ply`, `bun090.ply`, `bun180.ply`, `bun270.ply`, `bun315.ply`, `chin.ply`, `drill_1.6mm_0_cyb.ply`, `drill_1.6mm_120_cyb.ply`, `drill_1.6mm_150_cyb.ply`, `drill_1.6mm_180_cyb.ply`, `drill_1.6mm_210_cyb.ply`, `drill_1.6mm_240_cyb.ply`, `drill_1.6mm_270_cyb.ply`, `drill_1.6mm_300_cyb.ply`, `drill_1.6mm_30_cyb.ply`, `drill_1.6mm_330_cyb.ply`, `drill_1.6mm_60_cyb.ply`, `drill_1.6mm_90_cyb.ply`, `ear_back.ply`, `top2.ply`, `top3.ply`.
+   Rejection reasons (no triangles / unreadable PLY) are in
+   `results.json:rejected_details`. Requested + actual scope match except
+   rejected scene files. **The output rendered below corresponds to this
    `adjoint-comparison-v2` checkpointed run.**
+   Rejected mesh scene files are not included in rendered statistics; no
+   per-mesh failed tables are invented for files that could not be loaded.
+   No per-mesh plots; joint outputs per D + kind; numeric per-mesh tables.
 
 ### Per-operation tables
 
@@ -265,13 +271,7 @@ were switched.
 - **GPU:** NVIDIA GeForce RTX 4090 (sm_89, 128 SMs, 24 GB)
 - **Software:** winder 0.1.0b6 · torch 2.13.0+cu132 (CUDA 13.2) · Python 3.12.6
 - **Date:** 2026-12-08
-- **Scope:** CHECKPOINTED PARTIAL OUTPUT (not full completion). Discovered 38 mesh files; 16 meshes have at least one completed result; 22 files were rejected (unreadable/no triangles); no meshes are without results; one mesh is partial; checkpointed records are included; **lucy.ply is partial**, not all kinds/variants for lucy.ply are present. Rendered 136 completed per-β records. Requested scope: D=4; kinds=mesh, pn, soup; variants=reversed-split, twostage-cartesian-3, twostage-harmonic-5; all operations; default β=-1; seed=42; 128³ fast + 16³ brute grids; FP32; `warmup=1`, `iters=3`. Results available in kinds=mesh, pn, soup. Skipped / unfinished details: skipped=drill_1.6mm_0_cyb.ply, drill_1.6mm_210_cyb.ply, chin.ply, bun045.ply, bun180.ply, top3.ply, bun270.ply, drill_1.6mm_150_cyb.ply, drill_1.6mm_270_cyb.ply, drill_1.6mm_90_cyb.ply, drill_1.6mm_180_cyb.ply, bun090.ply, drill_1.6mm_30_cyb.ply, bun000.ply, drill_1.6mm_60_cyb.ply, drill_1.6mm_120_cyb.ply, top2.ply, drill_1.6mm_300_cyb.ply, drill_1.6mm_240_cyb.ply, ear_back.ply, bun315.ply, drill_1.6mm_330_cyb.ply; unfinished=none; partial=lucy.ply.
-
-**Reproduce / resume.**
-
-```bash
-CUDA_VISIBLE_DEVICES=1 PYTHONPATH=src python scripts/bench/bench_winder.py ... --resume scripts/bench/results/adjoint-comparison-v2  # repeat original matching args + explicit variants
-```
+- **Scope:** D=4; `mesh`, `soup`, `pn`; all operations; three variants; default β=-1; seed 42; `warmup=1`, `iters=3`; FP32; 128³ fast + 16³ brute grids; 38 discovered meshes; 16 meshes with results; 22 rejected files; 144 completed per-β records. All readable meshes complete; rejected unreadable / no-triangle scene files omitted.
 
 ## Summary charts
 
@@ -1204,6 +1204,34 @@ Two-stage adjoint; harmonic far-field rows, rank 5; Cartesian overrides removed.
 | `PayloadFieldAdjoint` (query-BVH build + first call) | 20.94 ms |
 
 
+##### `lucy.ply`
+
+#### `lucy.ply`
+
+- **Triangles:** 28,055,742  ·  **Vertices:** 14,027,872
+- **Fast grid:** 128³ = 2,097,152 queries  ·  **Payload:** D = 4  ·  **β** = -1.0
+- **Adjoint variant:** `twostage-harmonic-5`
+- **Variant environment:** `WINDER_ADJOINT=twostage`, `WINDER_TS_RANK=5`
+- **Brute grid:** 16³ = 4,096 queries (timings extrapolated ×512)
+
+| Operation | Fast | Brute (extrap.) | Speedup | RMS err | Rel. RMS |
+|:--|--:|--:|--:|--:|--:|
+| Winding number forward | 32.65 ms | 3579.10 s | **109,630×** | 4.1e-04 | 3.6e-03 |
+| Payload forward (D=4) | 71.78 ms | 5181.42 s | **72,183×** | 1.9e-05 | 1.5e-02 |
+| Query grad (scalar) | 47.02 ms | 4341.73 s | **92,344×** | 2.8e-06 | 1.4e-03 |
+| Query grad (payload) | 113.30 ms | 7205.11 s | **63,594×** | 5.5e-07 | 3.9e-03 |
+| Geometry grad (scalar) | 5.31 s | 522.60 s | **98.5×** | 1.1e-09 | 7.6e-04 |
+| Geometry grad (payload) | 4.88 s | 668.69 s | **137×** | 5.4e-08 | 9.4e-04 |
+| Payload grad | 1.87 s | 297.62 s | **159×** | 3.1e-08 | 1.5e-03 |
+
+| One-time setup | Time |
+|:--|--:|
+| `WindingField` (BVH build) | 55.75 ms |
+| `PayloadField` (BVH build) | 68.49 ms |
+| `WindingFieldAdjoint` (query-BVH build + first call) | 5.28 s |
+| `PayloadFieldAdjoint` (query-BVH build + first call) | 4.87 s |
+
+
 ##### Summary
 
 | Mesh | Triangles | Vertices | WN speedup | Payload speedup | Geometry grad speedup | Payload grad speedup | Worst Rel. RMS | Total fast |
@@ -1223,6 +1251,7 @@ Two-stage adjoint; harmonic far-field rows, rank 5; Cartesian overrides removed.
 | `happy_vrip_res2.ply` | 293,232 | 144,647 | **5,313×** | **2,493×** | **86.2×** | **142×** | 1.0e-02 | 242.56 ms |
 | `happy_vrip_res3.ply` | 67,240 | 32,328 | **1,400×** | **652×** | **81.4×** | **141×** | 7.3e-03 | 134.94 ms |
 | `happy_vrip_res4.ply` | 15,536 | 7,108 | **413×** | **194×** | **49.2×** | **151×** | 4.6e-03 | 109.89 ms |
+| `lucy.ply` | 28,055,742 | 14,027,872 | **109,630×** | **72,183×** | **98.5×** | **159×** | 1.5e-02 | 12.33 s |
 
 ### Triangle mesh · D = 4
 
@@ -1650,6 +1679,34 @@ Two-stage adjoint; Cartesian order-3 rows; harmonic-rank overrides removed.
 | `PayloadFieldAdjoint` (query-BVH build + first call) | 21.29 ms |
 
 
+##### `lucy.ply`
+
+#### `lucy.ply`
+
+- **Triangles:** 28,055,742  ·  **Vertices:** 14,027,872
+- **Fast grid:** 128³ = 2,097,152 queries  ·  **Payload:** D = 4  ·  **β** = -1.0
+- **Adjoint variant:** `twostage-cartesian-3`
+- **Variant environment:** `WINDER_ADJOINT=twostage`, `WINDER_TS_DP_ORDER=3`
+- **Brute grid:** 16³ = 4,096 queries (timings extrapolated ×512)
+
+| Operation | Fast | Brute (extrap.) | Speedup | RMS err | Rel. RMS |
+|:--|--:|--:|--:|--:|--:|
+| Winding number forward | 32.25 ms | 3580.04 s | **110,997×** | 4.1e-04 | 3.6e-03 |
+| Payload forward (D=4) | 72.77 ms | 5181.46 s | **71,203×** | 1.9e-05 | 1.5e-02 |
+| Query grad (scalar) | 45.54 ms | 4341.29 s | **95,326×** | 2.8e-06 | 1.4e-03 |
+| Query grad (payload) | 113.51 ms | 7204.94 s | **63,473×** | 5.5e-07 | 3.9e-03 |
+| Geometry grad (scalar) | 5.31 s | 522.88 s | **98.4×** | 1.1e-09 | 7.6e-04 |
+| Geometry grad (payload) | 4.89 s | 668.86 s | **137×** | 5.4e-08 | 9.4e-04 |
+| Payload grad | 1.87 s | 297.33 s | **159×** | 3.1e-08 | 1.5e-03 |
+
+| One-time setup | Time |
+|:--|--:|
+| `WindingField` (BVH build) | 56.91 ms |
+| `PayloadField` (BVH build) | 68.17 ms |
+| `WindingFieldAdjoint` (query-BVH build + first call) | 5.32 s |
+| `PayloadFieldAdjoint` (query-BVH build + first call) | 4.90 s |
+
+
 ##### Summary
 
 | Mesh | Triangles | Vertices | WN speedup | Payload speedup | Geometry grad speedup | Payload grad speedup | Worst Rel. RMS | Total fast |
@@ -1669,6 +1726,7 @@ Two-stage adjoint; Cartesian order-3 rows; harmonic-rank overrides removed.
 | `happy_vrip_res2.ply` | 293,232 | 144,647 | **5,371×** | **2,483×** | **86.9×** | **141×** | 1.0e-02 | 241.17 ms |
 | `happy_vrip_res3.ply` | 67,240 | 32,328 | **1,403×** | **652×** | **86.7×** | **140×** | 7.3e-03 | 133.02 ms |
 | `happy_vrip_res4.ply` | 15,536 | 7,108 | **412×** | **193×** | **52.7×** | **150×** | 4.6e-03 | 105.94 ms |
+| `lucy.ply` | 28,055,742 | 14,027,872 | **110,997×** | **71,203×** | **98.4×** | **159×** | 1.5e-02 | 12.34 s |
 
 ### Triangle soup · D = 4
 
@@ -2096,6 +2154,34 @@ Reversed adjoint; query splitting unset = automatic; no two-stage variables.
 | `PayloadFieldAdjoint` (query-BVH build + first call) | 20.63 ms |
 
 
+##### `lucy.ply`
+
+#### `lucy.ply`
+
+- **Triangles:** 28,055,742  ·  **Vertices:** 14,027,872
+- **Fast grid:** 128³ = 2,097,152 queries  ·  **Payload:** D = 4  ·  **β** = -1.0
+- **Adjoint variant:** `reversed-split`
+- **Variant environment:** algorithm/cache `WINDER_*` variables unset; automatic split
+- **Brute grid:** 16³ = 4,096 queries (timings extrapolated ×512)
+
+| Operation | Fast | Brute (extrap.) | Speedup | RMS err | Rel. RMS |
+|:--|--:|--:|--:|--:|--:|
+| Winding number forward | 32.07 ms | 3566.50 s | **111,223×** | 4.1e-04 | 3.6e-03 |
+| Payload forward (D=4) | 75.16 ms | 5168.87 s | **68,769×** | 1.9e-05 | 1.5e-02 |
+| Query grad (scalar) | 43.04 ms | 4328.42 s | **100,561×** | 2.8e-06 | 1.4e-03 |
+| Query grad (payload) | 113.24 ms | 7192.63 s | **63,516×** | 5.5e-07 | 3.9e-03 |
+| Geometry grad (scalar) | 5.26 s | 498.24 s | **94.7×** | 6.1e-09 | 6.5e-04 |
+| Geometry grad (payload) | 4.84 s | 644.18 s | **133×** | 2.2e-08 | 9.4e-04 |
+| Payload grad | 1.84 s | 286.54 s | **155×** | 3.1e-08 | 1.5e-03 |
+
+| One-time setup | Time |
+|:--|--:|
+| `WindingField` (BVH build) | 31.88 ms |
+| `PayloadField` (BVH build) | 45.28 ms |
+| `WindingFieldAdjoint` (query-BVH build + first call) | 5.28 s |
+| `PayloadFieldAdjoint` (query-BVH build + first call) | 4.84 s |
+
+
 ##### Summary
 
 | Mesh | Triangles | Vertices | WN speedup | Payload speedup | Geometry grad speedup | Payload grad speedup | Worst Rel. RMS | Total fast |
@@ -2115,6 +2201,7 @@ Reversed adjoint; query splitting unset = automatic; no two-stage variables.
 | `happy_vrip_res2.ply` | 293,232 | 144,647 | **5,255×** | **2,467×** | **81.2×** | **127×** | 1.0e-02 | 239.48 ms |
 | `happy_vrip_res3.ply` | 67,240 | 32,328 | **1,380×** | **645×** | **80.9×** | **132×** | 7.3e-03 | 134.45 ms |
 | `happy_vrip_res4.ply` | 15,536 | 7,108 | **393×** | **185×** | **42.5×** | **133×** | 4.6e-03 | 106.64 ms |
+| `lucy.ply` | 28,055,742 | 14,027,872 | **111,223×** | **68,769×** | **94.7×** | **155×** | 1.5e-02 | 12.21 s |
 
 ### Triangle soup · D = 4
 
@@ -2542,6 +2629,34 @@ Two-stage adjoint; harmonic far-field rows, rank 5; Cartesian overrides removed.
 | `PayloadFieldAdjoint` (query-BVH build + first call) | 20.17 ms |
 
 
+##### `lucy.ply`
+
+#### `lucy.ply`
+
+- **Triangles:** 28,055,742  ·  **Vertices:** 14,027,872
+- **Fast grid:** 128³ = 2,097,152 queries  ·  **Payload:** D = 4  ·  **β** = -1.0
+- **Adjoint variant:** `twostage-harmonic-5`
+- **Variant environment:** `WINDER_ADJOINT=twostage`, `WINDER_TS_RANK=5`
+- **Brute grid:** 16³ = 4,096 queries (timings extrapolated ×512)
+
+| Operation | Fast | Brute (extrap.) | Speedup | RMS err | Rel. RMS |
+|:--|--:|--:|--:|--:|--:|
+| Winding number forward | 32.53 ms | 3566.52 s | **109,640×** | 4.1e-04 | 3.6e-03 |
+| Payload forward (D=4) | 73.19 ms | 5168.87 s | **70,623×** | 1.9e-05 | 1.5e-02 |
+| Query grad (scalar) | 44.36 ms | 4328.76 s | **97,587×** | 2.8e-06 | 1.4e-03 |
+| Query grad (payload) | 114.66 ms | 7191.89 s | **62,724×** | 5.5e-07 | 3.9e-03 |
+| Geometry grad (scalar) | 5.27 s | 498.27 s | **94.6×** | 6.1e-09 | 6.5e-04 |
+| Geometry grad (payload) | 4.84 s | 644.29 s | **133×** | 2.2e-08 | 9.4e-04 |
+| Payload grad | 1.85 s | 286.32 s | **155×** | 3.1e-08 | 1.5e-03 |
+
+| One-time setup | Time |
+|:--|--:|
+| `WindingField` (BVH build) | 31.63 ms |
+| `PayloadField` (BVH build) | 44.47 ms |
+| `WindingFieldAdjoint` (query-BVH build + first call) | 5.27 s |
+| `PayloadFieldAdjoint` (query-BVH build + first call) | 4.84 s |
+
+
 ##### Summary
 
 | Mesh | Triangles | Vertices | WN speedup | Payload speedup | Geometry grad speedup | Payload grad speedup | Worst Rel. RMS | Total fast |
@@ -2561,6 +2676,7 @@ Two-stage adjoint; harmonic far-field rows, rank 5; Cartesian overrides removed.
 | `happy_vrip_res2.ply` | 293,232 | 144,647 | **5,274×** | **2,458×** | **80.7×** | **125×** | 1.0e-02 | 242.00 ms |
 | `happy_vrip_res3.ply` | 67,240 | 32,328 | **1,388×** | **643×** | **80.1×** | **129×** | 7.3e-03 | 133.70 ms |
 | `happy_vrip_res4.ply` | 15,536 | 7,108 | **389×** | **186×** | **42.9×** | **133×** | 4.6e-03 | 107.58 ms |
+| `lucy.ply` | 28,055,742 | 14,027,872 | **109,640×** | **70,623×** | **94.6×** | **155×** | 1.5e-02 | 12.22 s |
 
 ### Triangle soup · D = 4
 
@@ -2988,6 +3104,34 @@ Two-stage adjoint; Cartesian order-3 rows; harmonic-rank overrides removed.
 | `PayloadFieldAdjoint` (query-BVH build + first call) | 21.36 ms |
 
 
+##### `lucy.ply`
+
+#### `lucy.ply`
+
+- **Triangles:** 28,055,742  ·  **Vertices:** 14,027,872
+- **Fast grid:** 128³ = 2,097,152 queries  ·  **Payload:** D = 4  ·  **β** = -1.0
+- **Adjoint variant:** `twostage-cartesian-3`
+- **Variant environment:** `WINDER_ADJOINT=twostage`, `WINDER_TS_DP_ORDER=3`
+- **Brute grid:** 16³ = 4,096 queries (timings extrapolated ×512)
+
+| Operation | Fast | Brute (extrap.) | Speedup | RMS err | Rel. RMS |
+|:--|--:|--:|--:|--:|--:|
+| Winding number forward | 31.62 ms | 3571.33 s | **112,938×** | 4.1e-04 | 3.6e-03 |
+| Payload forward (D=4) | 73.23 ms | 5168.49 s | **70,575×** | 1.9e-05 | 1.5e-02 |
+| Query grad (scalar) | 44.72 ms | 4328.57 s | **96,791×** | 2.8e-06 | 1.4e-03 |
+| Query grad (payload) | 113.61 ms | 7192.11 s | **63,304×** | 5.5e-07 | 3.9e-03 |
+| Geometry grad (scalar) | 5.27 s | 498.51 s | **94.7×** | 6.1e-09 | 6.5e-04 |
+| Geometry grad (payload) | 4.84 s | 644.45 s | **133×** | 2.2e-08 | 9.4e-04 |
+| Payload grad | 1.85 s | 286.42 s | **155×** | 3.1e-08 | 1.5e-03 |
+
+| One-time setup | Time |
+|:--|--:|
+| `WindingField` (BVH build) | 32.03 ms |
+| `PayloadField` (BVH build) | 44.50 ms |
+| `WindingFieldAdjoint` (query-BVH build + first call) | 5.28 s |
+| `PayloadFieldAdjoint` (query-BVH build + first call) | 4.85 s |
+
+
 ##### Summary
 
 | Mesh | Triangles | Vertices | WN speedup | Payload speedup | Geometry grad speedup | Payload grad speedup | Worst Rel. RMS | Total fast |
@@ -3007,6 +3151,7 @@ Two-stage adjoint; Cartesian order-3 rows; harmonic-rank overrides removed.
 | `happy_vrip_res2.ply` | 293,232 | 144,647 | **5,210×** | **2,472×** | **80.5×** | **126×** | 1.0e-02 | 242.35 ms |
 | `happy_vrip_res3.ply` | 67,240 | 32,328 | **1,381×** | **649×** | **84.7×** | **133×** | 7.3e-03 | 131.72 ms |
 | `happy_vrip_res4.ply` | 15,536 | 7,108 | **390×** | **186×** | **39.9×** | **135×** | 4.6e-03 | 108.51 ms |
+| `lucy.ply` | 28,055,742 | 14,027,872 | **112,938×** | **70,575×** | **94.7×** | **155×** | 1.5e-02 | 12.21 s |
 
 ### Point cloud · D = 4
 
@@ -3434,6 +3579,34 @@ Reversed adjoint; query splitting unset = automatic; no two-stage variables.
 | `PayloadFieldAdjoint` (query-BVH build + first call) | 9.44 ms |
 
 
+##### `lucy.ply`
+
+#### `lucy.ply`
+
+- **Triangles:** 28,055,742  ·  **Vertices:** 14,027,872
+- **Fast grid:** 128³ = 2,097,152 queries  ·  **Payload:** D = 4  ·  **β** = -1.0
+- **Adjoint variant:** `reversed-split`
+- **Variant environment:** algorithm/cache `WINDER_*` variables unset; automatic split
+- **Brute grid:** 16³ = 4,096 queries (timings extrapolated ×512)
+
+| Operation | Fast | Brute (extrap.) | Speedup | RMS err | Rel. RMS |
+|:--|--:|--:|--:|--:|--:|
+| Winding number forward | 22.97 ms | 686.20 s | **29,870×** | 2.4e-04 | 2.2e-03 |
+| Payload forward (D=4) | 75.15 ms | 2486.96 s | **33,094×** | 2.2e-05 | 1.8e-02 |
+| Query grad (scalar) | 38.98 ms | 1009.87 s | **25,907×** | 1.0e-06 | 5.7e-04 |
+| Query grad (payload) | 136.13 ms | 4049.96 s | **29,750×** | 4.2e-07 | 4.4e-03 |
+| Geometry grad (scalar) | 1.22 s | 108.92 s | **89.1×** | 3.0e-09 | 1.1e-04 |
+| Geometry grad (payload) | 1.11 s | 247.06 s | **222×** | 1.3e-08 | 1.8e-04 |
+| Payload grad | 1.03 s | 96.08 s | **93.3×** | 7.7e-09 | 3.7e-04 |
+
+| One-time setup | Time |
+|:--|--:|
+| `WindingField` (BVH build) | 29.35 ms |
+| `PayloadField` (BVH build) | 42.03 ms |
+| `WindingFieldAdjoint` (query-BVH build + first call) | 1.22 s |
+| `PayloadFieldAdjoint` (query-BVH build + first call) | 1.11 s |
+
+
 ##### Summary
 
 | Mesh | Triangles | Vertices | WN speedup | Payload speedup | Geometry grad speedup | Payload grad speedup | Worst Rel. RMS | Total fast |
@@ -3453,6 +3626,7 @@ Reversed adjoint; query splitting unset = automatic; no two-stage variables.
 | `happy_vrip_res2.ply` | 293,232 | 144,647 | **1,226×** | **689×** | **75.9×** | **82.1×** | 1.0e-02 | 166.06 ms |
 | `happy_vrip_res3.ply` | 67,240 | 32,328 | **366×** | **189×** | **81.5×** | **85.0×** | 7.1e-03 | 119.56 ms |
 | `happy_vrip_res4.ply` | 15,536 | 7,108 | **139×** | **62.3×** | **79.4×** | **96.5×** | 5.1e-03 | 92.98 ms |
+| `lucy.ply` | 28,055,742 | 14,027,872 | **29,870×** | **33,094×** | **89.1×** | **93.3×** | 1.8e-02 | 3.64 s |
 
 ### Point cloud · D = 4
 
@@ -3880,6 +4054,34 @@ Two-stage adjoint; harmonic far-field rows, rank 5; Cartesian overrides removed.
 | `PayloadFieldAdjoint` (query-BVH build + first call) | 9.82 ms |
 
 
+##### `lucy.ply`
+
+#### `lucy.ply`
+
+- **Triangles:** 28,055,742  ·  **Vertices:** 14,027,872
+- **Fast grid:** 128³ = 2,097,152 queries  ·  **Payload:** D = 4  ·  **β** = -1.0
+- **Adjoint variant:** `twostage-harmonic-5`
+- **Variant environment:** `WINDER_ADJOINT=twostage`, `WINDER_TS_RANK=5`
+- **Brute grid:** 16³ = 4,096 queries (timings extrapolated ×512)
+
+| Operation | Fast | Brute (extrap.) | Speedup | RMS err | Rel. RMS |
+|:--|--:|--:|--:|--:|--:|
+| Winding number forward | 22.85 ms | 682.89 s | **29,885×** | 2.4e-04 | 2.2e-03 |
+| Payload forward (D=4) | 75.84 ms | 2486.99 s | **32,793×** | 2.2e-05 | 1.8e-02 |
+| Query grad (scalar) | 37.81 ms | 1009.85 s | **26,709×** | 1.0e-06 | 5.7e-04 |
+| Query grad (payload) | 137.64 ms | 4049.85 s | **29,424×** | 4.2e-07 | 4.4e-03 |
+| Geometry grad (scalar) | 137.18 ms | 109.10 s | **795×** | 2.5e-07 | 8.8e-03 |
+| Geometry grad (payload) | 1.11 s | 246.85 s | **222×** | 1.3e-08 | 1.8e-04 |
+| Payload grad | 151.16 ms | 96.15 s | **636×** | 2.7e-07 | 1.3e-02 |
+
+| One-time setup | Time |
+|:--|--:|
+| `WindingField` (BVH build) | 29.86 ms |
+| `PayloadField` (BVH build) | 42.98 ms |
+| `WindingFieldAdjoint` (query-BVH build + first call) | 142.85 ms |
+| `PayloadFieldAdjoint` (query-BVH build + first call) | 1.11 s |
+
+
 ##### Summary
 
 | Mesh | Triangles | Vertices | WN speedup | Payload speedup | Geometry grad speedup | Payload grad speedup | Worst Rel. RMS | Total fast |
@@ -3899,6 +4101,7 @@ Two-stage adjoint; harmonic far-field rows, rank 5; Cartesian overrides removed.
 | `happy_vrip_res2.ply` | 293,232 | 144,647 | **1,202×** | **686×** | **62.7×** | **33.6×** | 1.0e-02 | 189.50 ms |
 | `happy_vrip_res3.ply` | 67,240 | 32,328 | **365×** | **189×** | **17.6×** | **19.8×** | 7.2e-03 | 162.03 ms |
 | `happy_vrip_res4.ply` | 15,536 | 7,108 | **140×** | **62.3×** | **16.6×** | **24.8×** | 5.7e-03 | 120.54 ms |
+| `lucy.ply` | 28,055,742 | 14,027,872 | **29,885×** | **32,793×** | **795×** | **636×** | 1.8e-02 | 1.67 s |
 
 ### Point cloud · D = 4
 
@@ -4326,6 +4529,34 @@ Two-stage adjoint; Cartesian order-3 rows; harmonic-rank overrides removed.
 | `PayloadFieldAdjoint` (query-BVH build + first call) | 9.88 ms |
 
 
+##### `lucy.ply`
+
+#### `lucy.ply`
+
+- **Triangles:** 28,055,742  ·  **Vertices:** 14,027,872
+- **Fast grid:** 128³ = 2,097,152 queries  ·  **Payload:** D = 4  ·  **β** = -1.0
+- **Adjoint variant:** `twostage-cartesian-3`
+- **Variant environment:** `WINDER_ADJOINT=twostage`, `WINDER_TS_DP_ORDER=3`
+- **Brute grid:** 16³ = 4,096 queries (timings extrapolated ×512)
+
+| Operation | Fast | Brute (extrap.) | Speedup | RMS err | Rel. RMS |
+|:--|--:|--:|--:|--:|--:|
+| Winding number forward | 23.34 ms | 686.11 s | **29,402×** | 2.4e-04 | 2.2e-03 |
+| Payload forward (D=4) | 74.48 ms | 2486.99 s | **33,392×** | 2.2e-05 | 1.8e-02 |
+| Query grad (scalar) | 38.38 ms | 1009.82 s | **26,314×** | 1.0e-06 | 5.7e-04 |
+| Query grad (payload) | 135.47 ms | 4050.13 s | **29,897×** | 4.2e-07 | 4.4e-03 |
+| Geometry grad (scalar) | 139.44 ms | 108.96 s | **781×** | 2.5e-07 | 8.8e-03 |
+| Geometry grad (payload) | 1.11 s | 246.59 s | **222×** | 1.3e-08 | 1.8e-04 |
+| Payload grad | 152.92 ms | 95.86 s | **627×** | 2.7e-07 | 1.3e-02 |
+
+| One-time setup | Time |
+|:--|--:|
+| `WindingField` (BVH build) | 29.21 ms |
+| `PayloadField` (BVH build) | 42.12 ms |
+| `WindingFieldAdjoint` (query-BVH build + first call) | 143.74 ms |
+| `PayloadFieldAdjoint` (query-BVH build + first call) | 1.11 s |
+
+
 ##### Summary
 
 | Mesh | Triangles | Vertices | WN speedup | Payload speedup | Geometry grad speedup | Payload grad speedup | Worst Rel. RMS | Total fast |
@@ -4345,6 +4576,7 @@ Two-stage adjoint; Cartesian order-3 rows; harmonic-rank overrides removed.
 | `happy_vrip_res2.ply` | 293,232 | 144,647 | **1,203×** | **688×** | **63.2×** | **33.1×** | 1.0e-02 | 189.98 ms |
 | `happy_vrip_res3.ply` | 67,240 | 32,328 | **367×** | **190×** | **17.5×** | **20.1×** | 7.2e-03 | 161.35 ms |
 | `happy_vrip_res4.ply` | 15,536 | 7,108 | **139×** | **63.1×** | **17.6×** | **27.0×** | 5.7e-03 | 120.65 ms |
+| `lucy.ply` | 28,055,742 | 14,027,872 | **29,402×** | **33,392×** | **781×** | **627×** | 1.8e-02 | 1.67 s |
 
 # Cross-variant comparisons at equal accuracy
 
@@ -6879,36 +7111,162 @@ Speed comparison uses the recorded run with **lowest Fast time among runs meetin
 | Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
 |:--|:-:|--:|--:|--:|--:|--:|
 | `reversed-split` | yes | -1.0 | 3.6e-03 | 3.6e-03 | 33.30 ms | **107,509×** |
+| `twostage-cartesian-3` | yes | -1.0 | 3.6e-03 | 3.6e-03 | 32.25 ms | **110,997×** |
+| `twostage-harmonic-5` | yes | -1.0 | 3.6e-03 | 3.6e-03 | 32.65 ms | **109,630×** |
 #### Payload forward (D=4)
 
 | Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
 |:--|:-:|--:|--:|--:|--:|--:|
 | `reversed-split` | no | -1.0 | 1.5e-02 | 1.5e-02 | — | — |
+| `twostage-cartesian-3` | no | -1.0 | 1.5e-02 | 1.5e-02 | — | — |
+| `twostage-harmonic-5` | no | -1.0 | 1.5e-02 | 1.5e-02 | — | — |
 #### Query grad (scalar)
 
 | Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
 |:--|:-:|--:|--:|--:|--:|--:|
 | `reversed-split` | yes | -1.0 | 1.4e-03 | 1.4e-03 | 44.69 ms | **97,154×** |
+| `twostage-cartesian-3` | yes | -1.0 | 1.4e-03 | 1.4e-03 | 45.54 ms | **95,326×** |
+| `twostage-harmonic-5` | yes | -1.0 | 1.4e-03 | 1.4e-03 | 47.02 ms | **92,344×** |
 #### Query grad (payload)
 
 | Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
 |:--|:-:|--:|--:|--:|--:|--:|
 | `reversed-split` | yes | -1.0 | 3.9e-03 | 3.9e-03 | 114.67 ms | **62,816×** |
+| `twostage-cartesian-3` | yes | -1.0 | 3.9e-03 | 3.9e-03 | 113.51 ms | **63,473×** |
+| `twostage-harmonic-5` | yes | -1.0 | 3.9e-03 | 3.9e-03 | 113.30 ms | **63,594×** |
 #### Geometry grad (scalar)
 
 | Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
 |:--|:-:|--:|--:|--:|--:|--:|
 | `reversed-split` | yes | -1.0 | 7.6e-04 | 7.6e-04 | 5.31 s | **98.7×** |
+| `twostage-cartesian-3` | yes | -1.0 | 7.6e-04 | 7.6e-04 | 5.31 s | **98.4×** |
+| `twostage-harmonic-5` | yes | -1.0 | 7.6e-04 | 7.6e-04 | 5.31 s | **98.5×** |
 #### Geometry grad (payload)
 
 | Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
 |:--|:-:|--:|--:|--:|--:|--:|
 | `reversed-split` | yes | -1.0 | 9.4e-04 | 9.4e-04 | 4.88 s | **137×** |
+| `twostage-cartesian-3` | yes | -1.0 | 9.4e-04 | 9.4e-04 | 4.89 s | **137×** |
+| `twostage-harmonic-5` | yes | -1.0 | 9.4e-04 | 9.4e-04 | 4.88 s | **137×** |
 #### Payload grad
 
 | Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
 |:--|:-:|--:|--:|--:|--:|--:|
 | `reversed-split` | yes | -1.0 | 1.5e-03 | 1.5e-03 | 1.87 s | **159×** |
+| `twostage-cartesian-3` | yes | -1.0 | 1.5e-03 | 1.5e-03 | 1.87 s | **159×** |
+| `twostage-harmonic-5` | yes | -1.0 | 1.5e-03 | 1.5e-03 | 1.87 s | **159×** |
+
+### lucy.ply · Triangle soup · D = 4
+
+### Equal accuracy (Rel. RMS ≤ 0.01); closest achieved otherwise
+
+Speed comparison uses the recorded run with **lowest Fast time among runs meeting the accuracy target**, or separately reports the run with **closest accuracy** when no recorded β reaches it. `Fast` at equal accuracy is shown only when target was reached.
+
+#### Winding number forward
+
+| Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
+|:--|:-:|--:|--:|--:|--:|--:|
+| `reversed-split` | yes | -1.0 | 3.6e-03 | 3.6e-03 | 32.07 ms | **111,223×** |
+| `twostage-cartesian-3` | yes | -1.0 | 3.6e-03 | 3.6e-03 | 31.62 ms | **112,938×** |
+| `twostage-harmonic-5` | yes | -1.0 | 3.6e-03 | 3.6e-03 | 32.53 ms | **109,640×** |
+#### Payload forward (D=4)
+
+| Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
+|:--|:-:|--:|--:|--:|--:|--:|
+| `reversed-split` | no | -1.0 | 1.5e-02 | 1.5e-02 | — | — |
+| `twostage-cartesian-3` | no | -1.0 | 1.5e-02 | 1.5e-02 | — | — |
+| `twostage-harmonic-5` | no | -1.0 | 1.5e-02 | 1.5e-02 | — | — |
+#### Query grad (scalar)
+
+| Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
+|:--|:-:|--:|--:|--:|--:|--:|
+| `reversed-split` | yes | -1.0 | 1.4e-03 | 1.4e-03 | 43.04 ms | **100,561×** |
+| `twostage-cartesian-3` | yes | -1.0 | 1.4e-03 | 1.4e-03 | 44.72 ms | **96,791×** |
+| `twostage-harmonic-5` | yes | -1.0 | 1.4e-03 | 1.4e-03 | 44.36 ms | **97,587×** |
+#### Query grad (payload)
+
+| Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
+|:--|:-:|--:|--:|--:|--:|--:|
+| `reversed-split` | yes | -1.0 | 3.9e-03 | 3.9e-03 | 113.24 ms | **63,516×** |
+| `twostage-cartesian-3` | yes | -1.0 | 3.9e-03 | 3.9e-03 | 113.61 ms | **63,304×** |
+| `twostage-harmonic-5` | yes | -1.0 | 3.9e-03 | 3.9e-03 | 114.66 ms | **62,724×** |
+#### Geometry grad (scalar)
+
+| Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
+|:--|:-:|--:|--:|--:|--:|--:|
+| `reversed-split` | yes | -1.0 | 6.5e-04 | 6.5e-04 | 5.26 s | **94.7×** |
+| `twostage-cartesian-3` | yes | -1.0 | 6.5e-04 | 6.5e-04 | 5.27 s | **94.7×** |
+| `twostage-harmonic-5` | yes | -1.0 | 6.5e-04 | 6.5e-04 | 5.27 s | **94.6×** |
+#### Geometry grad (payload)
+
+| Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
+|:--|:-:|--:|--:|--:|--:|--:|
+| `reversed-split` | yes | -1.0 | 9.4e-04 | 9.4e-04 | 4.84 s | **133×** |
+| `twostage-cartesian-3` | yes | -1.0 | 9.4e-04 | 9.4e-04 | 4.84 s | **133×** |
+| `twostage-harmonic-5` | yes | -1.0 | 9.4e-04 | 9.4e-04 | 4.84 s | **133×** |
+#### Payload grad
+
+| Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
+|:--|:-:|--:|--:|--:|--:|--:|
+| `reversed-split` | yes | -1.0 | 1.5e-03 | 1.5e-03 | 1.84 s | **155×** |
+| `twostage-cartesian-3` | yes | -1.0 | 1.5e-03 | 1.5e-03 | 1.85 s | **155×** |
+| `twostage-harmonic-5` | yes | -1.0 | 1.5e-03 | 1.5e-03 | 1.85 s | **155×** |
+
+### lucy.ply · Point cloud · D = 4
+
+### Equal accuracy (Rel. RMS ≤ 0.01); closest achieved otherwise
+
+Speed comparison uses the recorded run with **lowest Fast time among runs meeting the accuracy target**, or separately reports the run with **closest accuracy** when no recorded β reaches it. `Fast` at equal accuracy is shown only when target was reached.
+
+#### Winding number forward
+
+| Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
+|:--|:-:|--:|--:|--:|--:|--:|
+| `reversed-split` | yes | -1.0 | 2.2e-03 | 2.2e-03 | 22.97 ms | **29,870×** |
+| `twostage-cartesian-3` | yes | -1.0 | 2.2e-03 | 2.2e-03 | 23.34 ms | **29,402×** |
+| `twostage-harmonic-5` | yes | -1.0 | 2.2e-03 | 2.2e-03 | 22.85 ms | **29,885×** |
+#### Payload forward (D=4)
+
+| Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
+|:--|:-:|--:|--:|--:|--:|--:|
+| `reversed-split` | no | -1.0 | 1.8e-02 | 1.8e-02 | — | — |
+| `twostage-cartesian-3` | no | -1.0 | 1.8e-02 | 1.8e-02 | — | — |
+| `twostage-harmonic-5` | no | -1.0 | 1.8e-02 | 1.8e-02 | — | — |
+#### Query grad (scalar)
+
+| Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
+|:--|:-:|--:|--:|--:|--:|--:|
+| `reversed-split` | yes | -1.0 | 5.7e-04 | 5.7e-04 | 38.98 ms | **25,907×** |
+| `twostage-cartesian-3` | yes | -1.0 | 5.7e-04 | 5.7e-04 | 38.38 ms | **26,314×** |
+| `twostage-harmonic-5` | yes | -1.0 | 5.7e-04 | 5.7e-04 | 37.81 ms | **26,709×** |
+#### Query grad (payload)
+
+| Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
+|:--|:-:|--:|--:|--:|--:|--:|
+| `reversed-split` | yes | -1.0 | 4.4e-03 | 4.4e-03 | 136.13 ms | **29,750×** |
+| `twostage-cartesian-3` | yes | -1.0 | 4.4e-03 | 4.4e-03 | 135.47 ms | **29,897×** |
+| `twostage-harmonic-5` | yes | -1.0 | 4.4e-03 | 4.4e-03 | 137.64 ms | **29,424×** |
+#### Geometry grad (scalar)
+
+| Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
+|:--|:-:|--:|--:|--:|--:|--:|
+| `reversed-split` | yes | -1.0 | 1.1e-04 | 1.1e-04 | 1.22 s | **89.1×** |
+| `twostage-cartesian-3` | yes | -1.0 | 8.8e-03 | 8.8e-03 | 139.44 ms | **781×** |
+| `twostage-harmonic-5` | yes | -1.0 | 8.8e-03 | 8.8e-03 | 137.18 ms | **795×** |
+#### Geometry grad (payload)
+
+| Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
+|:--|:-:|--:|--:|--:|--:|--:|
+| `reversed-split` | yes | -1.0 | 1.8e-04 | 1.8e-04 | 1.11 s | **222×** |
+| `twostage-cartesian-3` | yes | -1.0 | 1.8e-04 | 1.8e-04 | 1.11 s | **222×** |
+| `twostage-harmonic-5` | yes | -1.0 | 1.8e-04 | 1.8e-04 | 1.11 s | **222×** |
+#### Payload grad
+
+| Variant | Reached | β at reported point | Rel. RMS | Best / closest Rel. RMS | Fast at equal accuracy | Speedup at equal accuracy |
+|:--|:-:|--:|--:|--:|--:|--:|
+| `reversed-split` | yes | -1.0 | 3.7e-04 | 3.7e-04 | 1.03 s | **93.3×** |
+| `twostage-cartesian-3` | no | -1.0 | 1.3e-02 | 1.3e-02 | — | — |
+| `twostage-harmonic-5` | no | -1.0 | 1.3e-02 | 1.3e-02 | — | — |
 
 
 ---
