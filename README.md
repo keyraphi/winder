@@ -214,7 +214,7 @@ The brute-force adjoints (`brute_force_*_grad_wrt_geometry_*`, `brute_force_*_gr
 
 
 ## Performance
-See [`scripts/bench/README.md`] for numbers.
+See ['scripts/bench/README.md'] for numbers.
 
 ## Documentation
 
