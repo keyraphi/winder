@@ -1796,7 +1796,7 @@ def format_pn_api_summary(results: list[dict], ops: list[OpSpec]) -> str:
     if not pn_recs:
         return ""
     variants = sorted({str(r.get("variant", "auto")) for r in pn_recs})
-    if len(variants) < 2:
+    if len(variants) < 2 or "auto" not in variants:
         return ""
     op_keys = {o.key for o in ops}
     if not (op_keys & {"gg", "pg"}):
