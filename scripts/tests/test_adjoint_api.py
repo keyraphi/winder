@@ -15,7 +15,9 @@ CUDA_AVAILABLE = torch.cuda.is_available()
 requires_cuda = pytest.mark.skipif(not CUDA_AVAILABLE, reason="CUDA device required")
 
 
-def _sphere_point_cloud(n_points: int, seed: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
+def _sphere_point_cloud(
+    n_points: int, seed: int = 0
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Generate an oriented unit-sphere point cloud with area-scaled normals."""
     rng = np.random.default_rng(seed)
     pts = rng.standard_normal((n_points, 3)).astype(np.float32)
@@ -69,7 +71,11 @@ def test_auto_crossover_heuristics():
 def test_winding_field_geometry_gradients_matches_brute(n_points: int):
     pts, nrms = _sphere_point_cloud(n_points, seed=10 + n_points)
     q = _queries(512, seed=20 + n_points)
-    g_out = torch.randn(q.shape[0], device="cuda", generator=torch.Generator(device="cuda").manual_seed(3))
+    g_out = torch.randn(
+        q.shape[0],
+        device="cuda",
+        generator=torch.Generator(device="cuda").manual_seed(3),
+    )
     stream = _stream()
 
     brute_grad = torch.empty((n_points, 2, 3), device="cuda")
@@ -101,7 +107,11 @@ def test_winding_adjoint_methods_and_field_reuse(method: str, pass_field: bool):
     n_points, m_queries = 2000, 512
     pts, nrms = _sphere_point_cloud(n_points, seed=100)
     q = _queries(m_queries, seed=101)
-    g_out = torch.randn(m_queries, device="cuda", generator=torch.Generator(device="cuda").manual_seed(102))
+    g_out = torch.randn(
+        m_queries,
+        device="cuda",
+        generator=torch.Generator(device="cuda").manual_seed(102),
+    )
     stream = _stream()
 
     brute_grad = torch.empty((n_points, 2, 3), device="cuda")
@@ -128,7 +138,11 @@ def test_exact_transpose_option_improves_dn_at_default_mode():
     n_points, m_queries = 4096, 1024
     pts, nrms = _sphere_point_cloud(n_points, seed=200)
     q = _queries(m_queries, seed=201)
-    g_out = torch.randn(m_queries, device="cuda", generator=torch.Generator(device="cuda").manual_seed(202))
+    g_out = torch.randn(
+        m_queries,
+        device="cuda",
+        generator=torch.Generator(device="cuda").manual_seed(202),
+    )
     stream = _stream()
 
     brute_grad = torch.empty((n_points, 2, 3), device="cuda")
@@ -144,13 +158,19 @@ def test_exact_transpose_option_improves_dn_at_default_mode():
     eps_et = torch.empty_like(brute_eps)
 
     # At moderate beta=2.5, rank-5 dL/dn should be substantially more accurate than exact_transpose (rank-3)
-    wf.geometry_gradients(g_out, q, grad_r5, eps_r5, beta=2.5, stream=stream, exact_transpose=False)
-    wf.geometry_gradients(g_out, q, grad_et, eps_et, beta=2.5, stream=stream, exact_transpose=True)
+    wf.geometry_gradients(
+        g_out, q, grad_r5, eps_r5, beta=2.5, stream=stream, exact_transpose=False
+    )
+    wf.geometry_gradients(
+        g_out, q, grad_et, eps_et, beta=2.5, stream=stream, exact_transpose=True
+    )
     torch.cuda.synchronize()
 
     err_r5 = _rel_rms(grad_r5[:, 0, :], brute_grad[:, 0, :])
     err_et = _rel_rms(grad_et[:, 0, :], brute_grad[:, 0, :])
-    assert err_r5 < err_et, f"Expected rank-5 ({err_r5:.3e}) < exact_transpose ({err_et:.3e})"
+    assert (
+        err_r5 < err_et
+    ), f"Expected rank-5 ({err_r5:.3e}) < exact_transpose ({err_et:.3e})"
 
 
 @requires_cuda
@@ -177,13 +197,19 @@ def test_payload_gradients_twostage_and_field_reuse(n_points: int, dim: int):
     pf.payload_gradients(g_out, q, out_direct, stream=stream)
 
     out_adj_pf = torch.empty_like(brute_pg)
-    adj.payload_gradients_point_normal(pts, nrms, out_adj_pf, stream=stream, method="twostage", field=pf)
+    adj.payload_gradients_point_normal(
+        pts, nrms, out_adj_pf, stream=stream, method="twostage", field=pf
+    )
 
     out_adj_wf = torch.empty_like(brute_pg)
-    adj.payload_gradients_point_normal(pts, nrms, out_adj_wf, stream=stream, method="twostage", field=wf)
+    adj.payload_gradients_point_normal(
+        pts, nrms, out_adj_wf, stream=stream, method="twostage", field=wf
+    )
 
     out_auto = torch.empty_like(brute_pg)
-    adj.payload_gradients_point_normal(pts, nrms, out_auto, stream=stream, method="auto", field=pf)
+    adj.payload_gradients_point_normal(
+        pts, nrms, out_auto, stream=stream, method="auto", field=pf
+    )
     torch.cuda.synchronize()
 
     tol = 1e-4 if n_points <= 32 else 2e-3
@@ -210,22 +236,32 @@ def test_error_handling_for_invalid_method_and_unsupported_types():
     out_g = torch.empty((64, 2, 3), device="cuda")
     out_e = torch.empty(1, device="cuda")
     with pytest.raises(ValueError, match="Unknown adjoint method"):
-        wadj.point_normal_gradients(pts, nrms, out_g, out_e, stream=stream, method="bogus")
+        wadj.point_normal_gradients(
+            pts, nrms, out_g, out_e, stream=stream, method="bogus"
+        )
 
     # D=16 two-stage raises ValueError, while auto falls back cleanly to reversed
     padj = winder.PayloadFieldAdjoint(q, g_p16, stream)
     pf16 = winder.PayloadField(pts, nrms, payload16, stream)
     out_pg16 = torch.empty((64, 16), device="cuda")
     with pytest.raises(ValueError, match="D <= 8"):
-        padj.payload_gradients_point_normal(pts, nrms, out_pg16, stream=stream, method="twostage")
+        padj.payload_gradients_point_normal(
+            pts, nrms, out_pg16, stream=stream, method="twostage"
+        )
     with pytest.raises((ValueError, RuntimeError)):
         pf16.payload_gradients(g_p16, q, out_pg16, stream=stream)
     # Auto succeeds for D=16
-    padj.payload_gradients_point_normal(pts, nrms, out_pg16, stream=stream, method="auto", field=pf16)
+    padj.payload_gradients_point_normal(
+        pts, nrms, out_pg16, stream=stream, method="auto", field=pf16
+    )
 
     # Triangle-mesh WindingField cannot run point-normal geometry_gradients
-    verts = torch.tensor([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=torch.float32, device="cuda")
-    faces = torch.tensor([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]], dtype=torch.uint32, device="cuda")
+    verts = torch.tensor(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=torch.float32, device="cuda"
+    )
+    faces = torch.tensor(
+        [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]], dtype=torch.uint32, device="cuda"
+    )
     mesh_wf = winder.WindingField(verts, faces, stream)
     with pytest.raises((ValueError, RuntimeError)):
         mesh_wf.geometry_gradients(g_s, q, out_g, out_e, stream=stream)

@@ -215,7 +215,9 @@ def make_grid(verts: np.ndarray, n: int, padding: float = 0.05) -> torch.Tensor:
     extent = max(float((vmax - vmin).max()), 1e-3) * (1.0 + 2.0 * padding)
     half = extent / 2.0
     axes = [
-        torch.linspace(float(center[i] - half), float(center[i] + half), n, dtype=torch.float32)
+        torch.linspace(
+            float(center[i] - half), float(center[i] + half), n, dtype=torch.float32
+        )
         for i in range(3)
     ]
     grid = torch.stack(torch.meshgrid(*axes, indexing="ij"), dim=-1)
@@ -240,7 +242,9 @@ def make_near_surface_queries(
     return torch.from_numpy(pts).cuda()
 
 
-def checkerboard_payload(verts: np.ndarray, faces: np.ndarray, cells: int = 8) -> np.ndarray:
+def checkerboard_payload(
+    verts: np.ndarray, faces: np.ndarray, cells: int = 8
+) -> np.ndarray:
     """D=3 RGB checkerboard, matches the demo video."""
     v0, v1, v2 = verts[faces[:, 0]], verts[faces[:, 1]], verts[faces[:, 2]]
     cents = (v0 + v1 + v2) / 3.0
@@ -254,7 +258,9 @@ def checkerboard_payload(verts: np.ndarray, faces: np.ndarray, cells: int = 8) -
     return payload
 
 
-def mesh_to_point_normal(verts: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def mesh_to_point_normal(
+    verts: np.ndarray, faces: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
     """One surfel per triangle: centroid + area-scaled normal."""
     v0, v1, v2 = verts[faces[:, 0]], verts[faces[:, 1]], verts[faces[:, 2]]
     cents = ((v0 + v1 + v2) / 3.0).astype(np.float32)
@@ -262,11 +268,17 @@ def mesh_to_point_normal(verts: np.ndarray, faces: np.ndarray) -> tuple[np.ndarr
     return np.ascontiguousarray(cents), np.ascontiguousarray(normals)
 
 
-def make_payload(verts: np.ndarray, faces: np.ndarray, d: int, seed: int) -> torch.Tensor:
+def make_payload(
+    verts: np.ndarray, faces: np.ndarray, d: int, seed: int
+) -> torch.Tensor:
     if d == 3:
         arr = checkerboard_payload(verts, faces)
     else:
-        arr = np.random.default_rng(seed).standard_normal((len(faces), d)).astype(np.float32)
+        arr = (
+            np.random.default_rng(seed)
+            .standard_normal((len(faces), d))
+            .astype(np.float32)
+        )
     return torch.from_numpy(arr).cuda()
 
 
@@ -291,7 +303,11 @@ def timed(fn: Callable[[], None], warmup: int, iters: int) -> float:
     return samples[len(samples) // 2]
 
 
-def timed_cold(make: Callable[[], Any], first_call: Optional[Callable[[Any], None]], repeats: int = 3) -> float:
+def timed_cold(
+    make: Callable[[], Any],
+    first_call: Optional[Callable[[Any], None]],
+    repeats: int = 3,
+) -> float:
     """Median ms of constructing a fresh object (+ its first call).
 
     The first iteration is discarded: it pays for lazy CUDA module loading.
@@ -401,7 +417,9 @@ class Ctx:
     pg_backend: str = "reversed"
 
 
-def resolve_winding_backend(variant: AdjointVariant, kind: str, n_prim: int, m_queries: int) -> str:
+def resolve_winding_backend(
+    variant: AdjointVariant, kind: str, n_prim: int, m_queries: int
+) -> str:
     if kind != "pn":
         return "reversed"
     if variant.method == "reversed":
@@ -426,7 +444,9 @@ def resolve_payload_backend(
         return "twostage"
     return (
         "twostage"
-        if winder._should_use_twostage_payload(n_prim, m_queries, d, variant.reuse_field)
+        if winder._should_use_twostage_payload(
+            n_prim, m_queries, d, variant.reuse_field
+        )
         else "reversed"
     )
 
@@ -464,7 +484,9 @@ def op_wn(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
     if with_brute:
         bout = _empty(M)
         b.brute_out = bout
-        b.brute = lambda: brute("winding_numbers", geo)(*geo.args, qs.q, bout, stream=ctx.stream)
+        b.brute = lambda: brute("winding_numbers", geo)(
+            *geo.args, qs.q, bout, stream=ctx.stream
+        )
     return b
 
 
@@ -485,7 +507,8 @@ def op_qg(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
     M, geo = qs.q.shape[0], ctx.geo
     out = _empty(M, 3)
     b = Bound(
-        lambda: ctx.wn.query_gradients(qs.g_s, qs.q, out, ctx.beta, stream=ctx.stream), out
+        lambda: ctx.wn.query_gradients(qs.g_s, qs.q, out, ctx.beta, stream=ctx.stream),
+        out,
     )
     if with_brute:
         bout = _empty(M, 3)
@@ -500,7 +523,8 @@ def op_qgp(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
     M, geo = qs.q.shape[0], ctx.geo
     out = _empty(M, 3)
     b = Bound(
-        lambda: ctx.pf.query_gradients(qs.g_p, qs.q, out, ctx.beta, stream=ctx.stream), out
+        lambda: ctx.pf.query_gradients(qs.g_p, qs.q, out, ctx.beta, stream=ctx.stream),
+        out,
     )
     if with_brute:
         bout = _empty(M, 3)
@@ -703,7 +727,10 @@ class CheckpointStore:
                     item = json.loads(line)
                 except json.JSONDecodeError:
                     # A process killed during append may leave one partial last line.
-                    print(f"WARNING: ignoring partial checkpoint line in {path}", file=sys.stderr)
+                    print(
+                        f"WARNING: ignoring partial checkpoint line in {path}",
+                        file=sys.stderr,
+                    )
                     break
                 if item.get("type") == "record":
                     completed[str(item["key"])] = item["record"]
@@ -719,9 +746,7 @@ class CheckpointStore:
         # Only fully successful records are checkpointed. Failed operations are retried.
         if any(k.endswith("_error") for k in record):
             return
-        if any(
-            isinstance(v, float) and not math.isfinite(v) for v in record.values()
-        ):
+        if any(isinstance(v, float) and not math.isfinite(v) for v in record.values()):
             print("WARNING: not checkpointing non-finite record", file=sys.stderr)
             return
         item = {"type": "record", "key": key, "record": record}
@@ -793,17 +818,29 @@ def measure_setup(ctx: Ctx, qs: QuerySet, ops: list[OpSpec]) -> dict[str, float]
     keys = {o.key for o in ops}
 
     if keys & {"wn", "qg"} or (
-        geo.kind == "pn" and "gg" in keys and ctx.gg_backend == "twostage" and ctx.variant.reuse_field
+        geo.kind == "pn"
+        and "gg" in keys
+        and ctx.gg_backend == "twostage"
+        and ctx.variant.reuse_field
     ):
-        out["setup_wn_ms"] = timed_cold(lambda: winder.WindingField(*geo.args, stream), None)
+        out["setup_wn_ms"] = timed_cold(
+            lambda: winder.WindingField(*geo.args, stream), None
+        )
     if keys & {"pf", "qgp"} or (
-        geo.kind == "pn" and "pg" in keys and ctx.pg_backend == "twostage" and ctx.variant.reuse_field
+        geo.kind == "pn"
+        and "pg" in keys
+        and ctx.pg_backend == "twostage"
+        and ctx.variant.reuse_field
     ):
         out["setup_pf_ms"] = timed_cold(
             lambda: winder.PayloadField(*geo.args, ctx.payload, stream), None
         )
     if "gg" in keys:
-        if geo.kind == "pn" and ctx.gg_backend == "twostage" and ctx.variant.reuse_field:
+        if (
+            geo.kind == "pn"
+            and ctx.gg_backend == "twostage"
+            and ctx.variant.reuse_field
+        ):
             # Reuses the forward WindingField geometry BVH; no query BVH is built.
             out["setup_gg_ms"] = 0.0
         elif geo.kind == "pn":
@@ -840,7 +877,9 @@ def measure_setup(ctx: Ctx, qs: QuerySet, ops: list[OpSpec]) -> dict[str, float]
             meth = KINDS[geo.kind]["adj"]
             out["setup_pgg_ms"] = timed_cold(
                 lambda: winder.PayloadFieldAdjoint(qs.q, qs.g_p, stream),
-                lambda a: getattr(a, meth)(*geo.args, ctx.payload, o, eg, ctx.beta, stream=stream),
+                lambda a: getattr(a, meth)(
+                    *geo.args, ctx.payload, o, eg, ctx.beta, stream=stream
+                ),
             )
     return out
 
@@ -921,7 +960,9 @@ def benchmark_config(
 
     # Fast path: every requested beta (or an earlier early-stop point) is not
     # knowable until cached betas are replayed; full caches avoid all CUDA work.
-    if checkpoint_store is not None and all(checkpointed(float(beta)) for beta in betas):
+    if checkpoint_store is not None and all(
+        checkpointed(float(beta)) for beta in betas
+    ):
         restored: list[dict] = []
         for bi, beta in enumerate(betas):
             r = checkpointed(float(beta))
@@ -983,7 +1024,9 @@ def benchmark_config(
                     small.fast()
                     torch.cuda.synchronize()
                     r[f"{op.key}_brute_ms"] = brute_ms[op.key]
-                    r[f"{op.key}_speedup"] = brute_ms[op.key] * upscale / r[f"{op.key}_fast_ms"]
+                    r[f"{op.key}_speedup"] = (
+                        brute_ms[op.key] * upscale / r[f"{op.key}_fast_ms"]
+                    )
                     r[f"{op.key}_rms"], r[f"{op.key}_rms_rel"] = rms_error(
                         small.fast_out, small.brute_out
                     )
@@ -1000,7 +1043,9 @@ def benchmark_config(
                             small.fast_out[:, 1, :], small.brute_out[:, 1, :]
                         )
                     if small.fast_eps is not None:
-                        r[f"{op.key}_egrad_abs"] = absdiff_scalar(small.fast_eps, small.brute_eps)
+                        r[f"{op.key}_egrad_abs"] = absdiff_scalar(
+                            small.fast_eps, small.brute_eps
+                        )
             except Exception as e:
                 r[f"{op.key}_error"] = f"{type(e).__name__}: {e}"
                 print(f"    {op.key}: FAILED ({r[f'{op.key}_error']})", file=sys.stderr)
@@ -1033,7 +1078,11 @@ def _op_accuracy_value(r: dict, op_key: str) -> Optional[float]:
         r.get(f"{op_key}_dn_rms_rel"),
         r.get(f"{op_key}_dp_rms_rel"),
     ]
-    vals = [float(v) for v in candidates if isinstance(v, (int, float)) and math.isfinite(float(v))]
+    vals = [
+        float(v)
+        for v in candidates
+        if isinstance(v, (int, float)) and math.isfinite(float(v))
+    ]
     return max(vals) if vals else None
 
 
@@ -1102,7 +1151,9 @@ def _chart_save(fig: Any, output: Path) -> None:
     plt.close(fig)
     # Matplotlib emits trailing spaces on continued path commands; keep
     # generated committed output compatible with `git diff --check`.
-    output.write_text("\n".join(line.rstrip() for line in output.read_text().splitlines()) + "\n")
+    output.write_text(
+        "\n".join(line.rstrip() for line in output.read_text().splitlines()) + "\n"
+    )
 
 
 def render_bar_chart(
@@ -1119,7 +1170,11 @@ def render_bar_chart(
     finite_series: list[tuple[str, list[float], str]] = []
     for name, values, color in series:
         cleaned = [
-            float(v) if isinstance(v, (int, float)) and math.isfinite(v) else float("nan")
+            (
+                float(v)
+                if isinstance(v, (int, float)) and math.isfinite(v)
+                else float("nan")
+            )
             for v in values
         ]
         finite_series.append((name, cleaned, color))
@@ -1143,7 +1198,9 @@ def render_bar_chart(
         offset = (si - (n_series - 1) / 2) * bar_h
         # Keep zero/failed values visible in the table; log-scaled charts cannot
         # render zero on a log axis, so only those rendering points are omitted.
-        render_values = [v if v > 0 else float("nan") for v in values] if log_scale else values
+        render_values = (
+            [v if v > 0 else float("nan") for v in values] if log_scale else values
+        )
         if horizontal:
             ax.barh(pos + offset, render_values, height=bar_h, label=name, color=color)
         else:
@@ -1226,7 +1283,11 @@ def chart_url(prefix: str, filename: str) -> str:
 def _extrap_scale(r: dict) -> float:
     m_fast = r.get("M_fast")
     m_brute = r.get("M_brute")
-    if isinstance(m_fast, (int, float)) and isinstance(m_brute, (int, float)) and m_brute > 0:
+    if (
+        isinstance(m_fast, (int, float))
+        and isinstance(m_brute, (int, float))
+        and m_brute > 0
+    ):
         return float(m_fast) / float(m_brute)
     if r.get("brute_grid_n"):
         return float((r["grid_n"] / r["brute_grid_n"]) ** 3)
@@ -1244,27 +1305,63 @@ def render_operation_charts(
     d = r["d_payload"]
     scale = _extrap_scale(r)
     labels = [o.label.format(d=d) for o in ops]
-    fast = [float(r[f"{o.key}_fast_ms"]) if f"{o.key}_fast_ms" in r else float("nan") for o in ops]
-    speedup = [float(r[f"{o.key}_speedup"]) if f"{o.key}_speedup" in r else float("nan") for o in ops]
-    rel = [float(r[f"{o.key}_rms_rel"]) if f"{o.key}_rms_rel" in r else float("nan") for o in ops]
+    fast = [
+        float(r[f"{o.key}_fast_ms"]) if f"{o.key}_fast_ms" in r else float("nan")
+        for o in ops
+    ]
+    speedup = [
+        float(r[f"{o.key}_speedup"]) if f"{o.key}_speedup" in r else float("nan")
+        for o in ops
+    ]
+    rel = [
+        float(r[f"{o.key}_rms_rel"]) if f"{o.key}_rms_rel" in r else float("nan")
+        for o in ops
+    ]
     brute = [
-        float(r[f"{o.key}_brute_ms"]) * scale
-        if f"{o.key}_brute_ms" in r
-        else float("nan")
+        (
+            float(r[f"{o.key}_brute_ms"]) * scale
+            if f"{o.key}_brute_ms" in r
+            else float("nan")
+        )
         for o in ops
     ]
     base_title = f"{Path(r['path']).name} · {r['kind']} · D={d} · {r.get('variant', 'auto')} · β={r['beta']}"
     outputs: list[tuple[str, str]] = []
 
     chart_specs = [
-        ("Fast vs brute time", "time", [("Fast", fast, "#4C78A8"), ("Brute (extrap.)", brute, "#F58518")], "Time (ms)", True),
-        ("Speedup vs brute force", "speedup", [("Speedup", speedup, "#54A24B")], "Speedup ×", True),
-        ("Relative accuracy", "accuracy", [("Rel. RMS", rel, "#E45756")], "Rel. RMS", False),
+        (
+            "Fast vs brute time",
+            "time",
+            [("Fast", fast, "#4C78A8"), ("Brute (extrap.)", brute, "#F58518")],
+            "Time (ms)",
+            True,
+        ),
+        (
+            "Speedup vs brute force",
+            "speedup",
+            [("Speedup", speedup, "#54A24B")],
+            "Speedup ×",
+            True,
+        ),
+        (
+            "Relative accuracy",
+            "accuracy",
+            [("Rel. RMS", rel, "#E45756")],
+            "Rel. RMS",
+            False,
+        ),
     ]
     for title, suffix, series, x_label, log in chart_specs:
         filename = f"{slug(stem)}-{suffix}.svg"
         output = charts_dir / filename
-        if render_bar_chart(f"{base_title}\n{title}", labels, series, output, x_label=x_label, log_scale=log):
+        if render_bar_chart(
+            f"{base_title}\n{title}",
+            labels,
+            series,
+            output,
+            x_label=x_label,
+            log_scale=log,
+        ):
             outputs.append((f"{base_title} — {title}", chart_url(url_prefix, filename)))
     return outputs
 
@@ -1316,7 +1413,9 @@ def format_record(
             brute_desc = f"near-surface ({r['M_brute']:,} queries)"
         else:
             brute_desc = f"{r['brute_grid_n']}³ = {r['M_brute']:,} queries"
-        header += f"- **Brute queries:** {brute_desc} (timings extrapolated ×{scale:.1f})\n"
+        header += (
+            f"- **Brute queries:** {brute_desc} (timings extrapolated ×{scale:.1f})\n"
+        )
     header += "\n"
 
     if has_brute:
@@ -1353,7 +1452,9 @@ def format_record(
         rows = ["| Operation | Fast |", "|:--|--:|"]
         for o in ops:
             fast = r.get(f"{o.key}_fast_ms")
-            rows.append(f"| {o.label.format(d=d)} | {_fmt_time(fast) if fast else 'failed'} |")
+            rows.append(
+                f"| {o.label.format(d=d)} | {_fmt_time(fast) if fast else 'failed'} |"
+            )
         body = "\n".join(rows) + "\n"
 
     setup_rows: list[tuple[str, float]] = []
@@ -1421,8 +1522,16 @@ def _select_at_accuracy(
         return {}
     reaching = [r for r in accuracy_records if float(r[key]) <= target]
     if reaching:
-        return {"record": min(reaching, key=lambda r: r.get(f"{op_key}_fast_ms", float("inf"))), "reached": True}
-    return {"record": min(accuracy_records, key=lambda r: float(r[key])), "reached": False}
+        return {
+            "record": min(
+                reaching, key=lambda r: r.get(f"{op_key}_fast_ms", float("inf"))
+            ),
+            "reached": True,
+        }
+    return {
+        "record": min(accuracy_records, key=lambda r: float(r[key])),
+        "reached": False,
+    }
 
 
 def format_equal_accuracy_cross_variant(
@@ -1461,7 +1570,9 @@ def format_equal_accuracy_cross_variant(
         )
         scatter_points: list[dict] = []
         for r in recs:
-            if isinstance(r.get(acc_key), (int, float)) and isinstance(r.get(speed_key), (int, float)):
+            if isinstance(r.get(acc_key), (int, float)) and isinstance(
+                r.get(speed_key), (int, float)
+            ):
                 scatter_points.append(
                     {
                         "label": f"{r.get('variant', 'default')} β={r['beta']}",
@@ -1479,11 +1590,17 @@ def format_equal_accuracy_cross_variant(
             r = sel["record"]
             reached = bool(sel["reached"])
             acc_value = float(r[acc_key])
-            acc_values = [float(x[acc_key]) for x in vrecs if isinstance(x.get(acc_key), (int, float))]
+            acc_values = [
+                float(x[acc_key])
+                for x in vrecs
+                if isinstance(x.get(acc_key), (int, float))
+            ]
             best_accuracy = min(acc_values) if acc_values else acc_value
             if reached:
                 fast = _fmt_time(float(r[speed_key]))
-                speedup = _fmt_speedup(float(r[speedup_key])) if speedup_key in r else "—"
+                speedup = (
+                    _fmt_speedup(float(r[speedup_key])) if speedup_key in r else "—"
+                )
                 reached_text = "yes"
             else:
                 fast = "—"
@@ -1505,7 +1622,9 @@ def format_equal_accuracy_cross_variant(
                 x_log=True,
                 y_log=True,
             ):
-                lines.append(f"\n![{mesh_name} {op_label} speed-accuracy]({chart_url(url_prefix, filename)})\n")
+                lines.append(
+                    f"\n![{mesh_name} {op_label} speed-accuracy]({chart_url(url_prefix, filename)})\n"
+                )
 
     return "\n".join(lines) + "\n"
 
@@ -1513,7 +1632,9 @@ def format_equal_accuracy_cross_variant(
 def environment_block(env: dict) -> str:
     lines = ["- **GPU:** " + env.get("gpu", "?")]
     if "sm" in env:
-        lines[0] += f" (sm_{env['sm']}, {env.get('sm_count', '?')} SMs, {env.get('mem_gb', '?')} GB)"
+        lines[
+            0
+        ] += f" (sm_{env['sm']}, {env.get('sm_count', '?')} SMs, {env.get('mem_gb', '?')} GB)"
     lines.append(
         f"- **Software:** winder {env.get('winder', '?')} · torch {env.get('torch', '?')} "
         f"(CUDA {env.get('cuda', '?')}) · Python {env.get('python', '?')}"
@@ -1523,7 +1644,9 @@ def environment_block(env: dict) -> str:
     if env.get("scope"):
         lines.append(f"- **Scope:** {env['scope']}")
     if env.get("command"):
-        lines.append("\n**Reproduce / resume.**\n\n```bash\n" + str(env["command"]) + "\n```")
+        lines.append(
+            "\n**Reproduce / resume.**\n\n```bash\n" + str(env["command"]) + "\n```"
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -1579,9 +1702,13 @@ def _aggregate_metric(
             if selected:
                 representative = selected["record"]
         else:
-            representative = next((r for r in mesh_recs if _is_finite_number(r.get(metric_key))), None)
+            representative = next(
+                (r for r in mesh_recs if _is_finite_number(r.get(metric_key))), None
+            )
             if representative is None:
-                representative = next((r for r in mesh_recs if _is_finite_number(r.get(acc_key))), None)
+                representative = next(
+                    (r for r in mesh_recs if _is_finite_number(r.get(acc_key))), None
+                )
         if representative is None:
             continue
         value = representative.get(metric_key)
@@ -1610,7 +1737,9 @@ def _aggregate_matrix(
             (
                 variant,
                 [
-                    _aggregate_metric(recs, kind, d, variant, op.key, metric_suffix, target_rel_rms)
+                    _aggregate_metric(
+                        recs, kind, d, variant, op.key, metric_suffix, target_rel_rms
+                    )
                     for op in ops
                 ],
                 colors[vi % len(colors)],
@@ -1634,26 +1763,61 @@ def render_aggregate_charts(
     that rendered statistic, not silently counted as zero; tables retain them.
     """
     variants = sorted({str(r.get("variant", "default")) for r in results})
-    keys = sorted({(int(r["d_payload"]), str(r["kind"])) for r in results}, key=lambda x: (x[0], x[1]))
+    keys = sorted(
+        {(int(r["d_payload"]), str(r["kind"])) for r in results},
+        key=lambda x: (x[0], x[1]),
+    )
     outputs: list[tuple[str, str, str, int]] = []
     charts_dir.mkdir(parents=True, exist_ok=True)
 
     for d, kind in keys:
-        kind_recs = [r for r in results if int(r["d_payload"]) == d and r.get("kind") == kind]
+        kind_recs = [
+            r for r in results if int(r["d_payload"]) == d and r.get("kind") == kind
+        ]
         kind_name = KINDS[kind]["label"]
         scope = f"D={d} · {kind_name}"
         labels = [o.label.format(d=d) for o in ops]
         group_stem = f"{slug(stem_prefix)}-d{d}-{slug(kind)}"
 
         chart_specs = [
-            ("Fast time per call", "fast", "fast_ms", "Time (ms)", True, "median Fast time"),
-            ("Speedup vs brute force", "speedup", "speedup", "Speedup ×", True, "median speedup"),
-            ("Relative accuracy", "accuracy", "rms_rel", "Rel. RMS", False, "median Rel. RMS"),
+            (
+                "Fast time per call",
+                "fast",
+                "fast_ms",
+                "Time (ms)",
+                True,
+                "median Fast time",
+            ),
+            (
+                "Speedup vs brute force",
+                "speedup",
+                "speedup",
+                "Speedup ×",
+                True,
+                "median speedup",
+            ),
+            (
+                "Relative accuracy",
+                "accuracy",
+                "rms_rel",
+                "Rel. RMS",
+                False,
+                "median Rel. RMS",
+            ),
         ]
-        for title, suffix, metric, axis_label, log_scale, aggregate_label in chart_specs:
+        for (
+            title,
+            suffix,
+            metric,
+            axis_label,
+            log_scale,
+            aggregate_label,
+        ) in chart_specs:
             filename = f"{group_stem}-{suffix}.svg"
             output = charts_dir / filename
-            series = _aggregate_matrix(kind_recs, kind, d, variants, ops, metric, target_rel_rms)
+            series = _aggregate_matrix(
+                kind_recs, kind, d, variants, ops, metric, target_rel_rms
+            )
             chart_title = f"{scope}\n{title} · {aggregate_label} across meshes"
             if target_rel_rms is not None:
                 chart_title += f"\nper-op equal accuracy target Rel. RMS ≤ {target_rel_rms:g}; closest if unreached"
@@ -1666,7 +1830,9 @@ def render_aggregate_charts(
                 log_scale=log_scale,
                 horizontal=False,
             ):
-                outputs.append((f"{scope} — {title}", chart_url(url_prefix, filename), kind, d))
+                outputs.append(
+                    (f"{scope} — {title}", chart_url(url_prefix, filename), kind, d)
+                )
 
     return outputs
 
@@ -1697,7 +1863,9 @@ def render_focused_dlp_charts(
     if not any(_is_finite_number(r.get(f"{op_key}_fast_ms")) for r in kind_recs):
         return outputs
     # Prefer true dL/dp relative RMS when recorded; fall back to pooled gg_rms_rel for legacy JSONs.
-    has_split_dp = any(_is_finite_number(r.get(f"{op_key}_dp_rms_rel")) for r in kind_recs)
+    has_split_dp = any(
+        _is_finite_number(r.get(f"{op_key}_dp_rms_rel")) for r in kind_recs
+    )
     acc_key = f"{op_key}_dp_rms_rel" if has_split_dp else f"{op_key}_rms_rel"
     acc_label = "dL/dp Rel. RMS" if has_split_dp else "Rel. RMS"
 
@@ -1706,7 +1874,9 @@ def render_focused_dlp_charts(
         equal_variants = variants
         mesh_keys = sorted({_mesh_key(r) for r in kind_recs})
         mesh_labels = {
-            mesh_key: _mesh_label(next(r for r in kind_recs if _mesh_key(r) == mesh_key))
+            mesh_key: _mesh_label(
+                next(r for r in kind_recs if _mesh_key(r) == mesh_key)
+            )
             for mesh_key in mesh_keys
         }
         labels = [mesh_labels[m] for m in mesh_keys]
@@ -1723,10 +1893,16 @@ def render_focused_dlp_charts(
                     and _is_finite_number(r.get(acc_key))
                 ]
                 recs.sort(key=lambda r: float(r.get("beta", 0.0)))
-                selected = _select_at_accuracy(recs, op_key, target_rel_rms, acc_key=acc_key)
+                selected = _select_at_accuracy(
+                    recs, op_key, target_rel_rms, acc_key=acc_key
+                )
                 if selected and selected["reached"]:
                     value = selected["record"].get(f"{op_key}_fast_ms")
-                    values.append(float(value) if _is_finite_number(value) and float(value) >= 0.0 else float("nan"))
+                    values.append(
+                        float(value)
+                        if _is_finite_number(value) and float(value) >= 0.0
+                        else float("nan")
+                    )
                 else:
                     values.append(float("nan"))
             series.append((variant, values, colors[vi % len(colors)]))
@@ -1744,7 +1920,14 @@ def render_focused_dlp_charts(
             log_scale=False,
             horizontal=False,
         ):
-            outputs.append((f"{scope} — `dL/dp` equal-error runtime per mesh + method", chart_url(url_prefix, filename), kind, d))
+            outputs.append(
+                (
+                    f"{scope} — `dL/dp` equal-error runtime per mesh + method",
+                    chart_url(url_prefix, filename),
+                    kind,
+                    d,
+                )
+            )
 
     # 2) Beta sweep per method: one joint chart per method + (D, kind),
     # across all meshes; dL/dp Rel. RMS y, per-call Fast x.
@@ -1755,10 +1938,13 @@ def render_focused_dlp_charts(
                 mesh_recs = [
                     r
                     for r in kind_recs
-                    if _mesh_key(r) == mesh_key and str(r.get("variant", "default")) == variant
+                    if _mesh_key(r) == mesh_key
+                    and str(r.get("variant", "default")) == variant
                 ]
                 mesh_recs.sort(key=lambda r: float(r.get("beta", 0.0)))
-                mesh_name = _mesh_label(mesh_recs[0]) if mesh_recs else Path(mesh_key).name
+                mesh_name = (
+                    _mesh_label(mesh_recs[0]) if mesh_recs else Path(mesh_key).name
+                )
                 for r in mesh_recs:
                     x = r.get(f"{op_key}_fast_ms")
                     y = r.get(acc_key)
@@ -1786,7 +1972,14 @@ def render_focused_dlp_charts(
                 x_log=True,
                 y_log=True,
             ):
-                outputs.append((f"{scope} `{variant}` — `dL/dp` β sweep", chart_url(url_prefix, filename), kind, d))
+                outputs.append(
+                    (
+                        f"{scope} `{variant}` — `dL/dp` β sweep",
+                        chart_url(url_prefix, filename),
+                        kind,
+                        d,
+                    )
+                )
     return outputs
 
 
@@ -1812,15 +2005,24 @@ def format_pn_api_summary(results: list[dict], ops: list[OpSpec]) -> str:
     lines: list[str] = [f"## Point-cloud adjoint API summary (β = {ref_beta:g})\n"]
     for d in sorted({int(r["d_payload"]) for r in sel}):
         d_recs = [r for r in sel if int(r["d_payload"]) == d]
-        meshes = sorted({_mesh_key(r) for r in d_recs}, key=lambda k: next(r["n_tris"] for r in d_recs if _mesh_key(r) == k))
+        meshes = sorted(
+            {_mesh_key(r) for r in d_recs},
+            key=lambda k: next(r["n_tris"] for r in d_recs if _mesh_key(r) == k),
+        )
         if "gg" in op_keys:
-            lines.extend([
-                f"### Scalar geometry gradients (`gg`, D = {d})\n",
-                "| Mesh | N | M | `auto` choice | `auto` | `reversed` | `twostage` | `auto` vs `rev` | `auto` `dL/dn` | `auto` `dL/dp` |",
-                "|:--|--:|--:|:--:|--:|--:|--:|--:|--:|--:|",
-            ])
+            lines.extend(
+                [
+                    f"### Scalar geometry gradients (`gg`, D = {d})\n",
+                    "| Mesh | N | M | `auto` choice | `auto` | `reversed` | `twostage` | `auto` vs `rev` | `auto` `dL/dn` | `auto` `dL/dp` |",
+                    "|:--|--:|--:|:--:|--:|--:|--:|--:|--:|--:|",
+                ]
+            )
             for mk in meshes:
-                mrecs = {str(r.get("variant", "auto")): r for r in d_recs if _mesh_key(r) == mk}
+                mrecs = {
+                    str(r.get("variant", "auto")): r
+                    for r in d_recs
+                    if _mesh_key(r) == mk
+                }
                 sample = next(iter(mrecs.values()))
                 name = _mesh_label(sample)
                 n_pts, m_q = sample["n_tris"], sample["M_fast"]
@@ -1832,8 +2034,16 @@ def format_pn_api_summary(results: list[dict], ops: list[OpSpec]) -> str:
                 t_rev = r_rev.get("gg_fast_ms") if r_rev else None
                 t_ts = r_ts.get("gg_fast_ms") if r_ts else None
                 vs_rev = _fmt_speedup(t_rev / t_auto) if (t_auto and t_rev) else "—"
-                dn_err = _fmt_err(r_auto["gg_dn_rms_rel"]) if (r_auto and "gg_dn_rms_rel" in r_auto) else "—"
-                dp_err = _fmt_err(r_auto["gg_dp_rms_rel"]) if (r_auto and "gg_dp_rms_rel" in r_auto) else "—"
+                dn_err = (
+                    _fmt_err(r_auto["gg_dn_rms_rel"])
+                    if (r_auto and "gg_dn_rms_rel" in r_auto)
+                    else "—"
+                )
+                dp_err = (
+                    _fmt_err(r_auto["gg_dp_rms_rel"])
+                    if (r_auto and "gg_dp_rms_rel" in r_auto)
+                    else "—"
+                )
                 lines.append(
                     f"| `{name}` | {n_pts:,} | {m_q:,} | {choice} | "
                     f"{_fmt_time(t_auto) if t_auto is not None else '—'} | "
@@ -1843,13 +2053,19 @@ def format_pn_api_summary(results: list[dict], ops: list[OpSpec]) -> str:
                 )
             lines.append("")
         if "pg" in op_keys:
-            lines.extend([
-                f"### Payload gradients (`pg`, D = {d})\n",
-                "| Mesh | N | M | `auto` choice | `auto` | `reversed` | `twostage` | `auto` vs `rev` | `auto` Rel. RMS |",
-                "|:--|--:|--:|:--:|--:|--:|--:|--:|--:|",
-            ])
+            lines.extend(
+                [
+                    f"### Payload gradients (`pg`, D = {d})\n",
+                    "| Mesh | N | M | `auto` choice | `auto` | `reversed` | `twostage` | `auto` vs `rev` | `auto` Rel. RMS |",
+                    "|:--|--:|--:|:--:|--:|--:|--:|--:|--:|",
+                ]
+            )
             for mk in meshes:
-                mrecs = {str(r.get("variant", "auto")): r for r in d_recs if _mesh_key(r) == mk}
+                mrecs = {
+                    str(r.get("variant", "auto")): r
+                    for r in d_recs
+                    if _mesh_key(r) == mk
+                }
                 sample = next(iter(mrecs.values()))
                 name = _mesh_label(sample)
                 n_pts, m_q = sample["n_tris"], sample["M_fast"]
@@ -1861,7 +2077,11 @@ def format_pn_api_summary(results: list[dict], ops: list[OpSpec]) -> str:
                 t_rev = r_rev.get("pg_fast_ms") if r_rev else None
                 t_ts = r_ts.get("pg_fast_ms") if r_ts else None
                 vs_rev = _fmt_speedup(t_rev / t_auto) if (t_auto and t_rev) else "—"
-                err = _fmt_err(r_auto["pg_rms_rel"]) if (r_auto and "pg_rms_rel" in r_auto) else "—"
+                err = (
+                    _fmt_err(r_auto["pg_rms_rel"])
+                    if (r_auto and "pg_rms_rel" in r_auto)
+                    else "—"
+                )
                 lines.append(
                     f"| `{name}` | {n_pts:,} | {m_q:,} | {choice} | "
                     f"{_fmt_time(t_auto) if t_auto is not None else '—'} | "
@@ -1972,7 +2192,9 @@ def render_markdown(
 
     # Group per mesh inside each kind + D + variant section.
     for (kind, d, broken, variant), variant_recs in groups.items():
-        title = f"### {KINDS[kind]['label']} · D = {d}" + (" · 50% of triangles removed" if broken else "")
+        title = f"### {KINDS[kind]['label']} · D = {d}" + (
+            " · 50% of triangles removed" if broken else ""
+        )
         md.append(title + "\n")
         md.append(f"#### Adjoint variant: `{variant}`\n")
         if variant in ADJOINT_VARIANTS:
@@ -1981,13 +2203,17 @@ def render_markdown(
         mesh_groups: dict[str, list[dict]] = {}
         for r in variant_recs:
             mesh_groups.setdefault(_mesh_key(r), []).append(r)
-        for mesh_key in sorted(mesh_groups, key=lambda m: _mesh_label(mesh_groups[m][0])):
+        for mesh_key in sorted(
+            mesh_groups, key=lambda m: _mesh_label(mesh_groups[m][0])
+        ):
             mesh_recs = mesh_groups[mesh_key]
             mesh_recs.sort(key=lambda r: float(r.get("beta", 0.0)))
             mesh_name = _mesh_label(mesh_recs[0])
             md.append(f"##### `{mesh_name}`\n")
             if len(betas) > 1:
-                md.append("Per-β records; `Summary` across meshes follows per kind + D + variant + β.\n")
+                md.append(
+                    "Per-β records; `Summary` across meshes follows per kind + D + variant + β.\n"
+                )
 
             # Original per-mesh detailed records, one per recorded β.
             for r in mesh_recs:
@@ -2007,7 +2233,11 @@ def render_markdown(
             sel = [r for r in variant_recs if float(r.get("beta", 0.0)) == beta]
             if len(betas) > 1:
                 md.append(f"##### Summary at β = {beta}\n")
-            md.append("##### Summary\n\n" + format_summary(sel, ops) if not len(betas) > 1 else format_summary(sel, ops) + "\n")
+            md.append(
+                "##### Summary\n\n" + format_summary(sel, ops)
+                if not len(betas) > 1
+                else format_summary(sel, ops) + "\n"
+            )
 
     if len({str(r.get("variant", "default")) for r in results}) > 1:
         md.append("# Cross-variant comparisons at equal accuracy\n")
@@ -2091,16 +2321,30 @@ def collect_environment() -> dict:
 
 
 def parse_args() -> argparse.Namespace:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("mesh_dir", type=Path, nargs="?", help="directory (or single file) with meshes")
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument(
+        "mesh_dir", type=Path, nargs="?", help="directory (or single file) with meshes"
+    )
     ap.add_argument(
         "--query-mode",
         choices=["grid", "near"],
         default="grid",
         help="query distribution: 'grid' (N^3 lattice) or 'near' (near-surface jittered queries)",
     )
-    ap.add_argument("--grid", type=int, default=128, help="fast-path query grid size (128 -> 2M queries)")
-    ap.add_argument("--brute-grid", type=int, default=16, help="brute-force grid size (16 -> 4k queries)")
+    ap.add_argument(
+        "--grid",
+        type=int,
+        default=128,
+        help="fast-path query grid size (128 -> 2M queries)",
+    )
+    ap.add_argument(
+        "--brute-grid",
+        type=int,
+        default=16,
+        help="brute-force grid size (16 -> 4k queries)",
+    )
     ap.add_argument(
         "--near-queries",
         type=int,
@@ -2113,29 +2357,67 @@ def parse_args() -> argparse.Namespace:
         default=4096,
         help="brute-force query count when --query-mode=near",
     )
-    ap.add_argument("--break", dest="broken", action="store_true", help="remove 50%% of the triangles")
-    ap.add_argument("--geometry", nargs="+", choices=list(KINDS), default=["mesh"], help="geometry kinds to benchmark")
-    ap.add_argument("--d-payload", type=int, nargs="+", default=[3], help="payload dimensions")
-    ap.add_argument("--ops", nargs="+", choices=list(OP_BY_KEY), default=list(OP_BY_KEY), help="subset of operations")
+    ap.add_argument(
+        "--break",
+        dest="broken",
+        action="store_true",
+        help="remove 50%% of the triangles",
+    )
+    ap.add_argument(
+        "--geometry",
+        nargs="+",
+        choices=list(KINDS),
+        default=["mesh"],
+        help="geometry kinds to benchmark",
+    )
+    ap.add_argument(
+        "--d-payload", type=int, nargs="+", default=[3], help="payload dimensions"
+    )
+    ap.add_argument(
+        "--ops",
+        nargs="+",
+        choices=list(OP_BY_KEY),
+        default=list(OP_BY_KEY),
+        help="subset of operations",
+    )
     ap.add_argument(
         "--adjoint-variants",
         nargs="+",
         choices=list(ADJOINT_VARIANTS),
         default=None,
-        help="run an explicit adjoint comparison; choices: " + ", ".join(ADJOINT_VARIANTS),
+        help="run an explicit adjoint comparison; choices: "
+        + ", ".join(ADJOINT_VARIANTS),
     )
-    ap.add_argument("--beta", type=float, default=-1.0, help="-1 = per-geometry default")
+    ap.add_argument(
+        "--beta", type=float, default=-1.0, help="-1 = per-geometry default"
+    )
     ap.add_argument("--beta-sweep", type=float, nargs="+", default=None)
-    ap.add_argument("--target-rel-rms", type=float, default=None, help="per config: stop the beta sweep once reached")
+    ap.add_argument(
+        "--target-rel-rms",
+        type=float,
+        default=None,
+        help="per config: stop the beta sweep once reached",
+    )
     ap.add_argument("--warmup", type=int, default=1)
     ap.add_argument("--iters", type=int, default=3)
     ap.add_argument("--max-depth", type=int, default=2)
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--no-brute", dest="no_brute", action="store_true", help="fast timings only")
-    ap.add_argument("--no-setup", dest="setup", action="store_false", help="skip the one-time setup timings")
+    ap.add_argument(
+        "--no-brute", dest="no_brute", action="store_true", help="fast timings only"
+    )
+    ap.add_argument(
+        "--no-setup",
+        dest="setup",
+        action="store_false",
+        help="skip the one-time setup timings",
+    )
     ap.add_argument("--json", type=Path, help="also dump the raw results as JSON")
-    ap.add_argument("--from-json", type=Path, help="re-render markdown from a previous --json dump")
-    ap.add_argument("--charts", action="store_true", help="generate SVG charts + GitHub image links")
+    ap.add_argument(
+        "--from-json", type=Path, help="re-render markdown from a previous --json dump"
+    )
+    ap.add_argument(
+        "--charts", action="store_true", help="generate SVG charts + GitHub image links"
+    )
     ap.add_argument(
         "--report-mode",
         choices=["full", "focused-dlp"],
@@ -2153,7 +2435,11 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="create results/ version directory + checkpoint; render output unless -o is given",
     )
-    ap.add_argument("--run-name", default="adjoint-comparison", help="versioned run directory prefix")
+    ap.add_argument(
+        "--run-name",
+        default="adjoint-comparison",
+        help="versioned run directory prefix",
+    )
     ap.add_argument(
         "--resume",
         type=Path,
@@ -2205,7 +2491,9 @@ def render_for_output(
         )
         return
     if charts_dir is not None:
-        chart_url_prefix = os.path.relpath(charts_dir, output.parent).replace(os.sep, "/")
+        chart_url_prefix = os.path.relpath(charts_dir, output.parent).replace(
+            os.sep, "/"
+        )
     else:
         chart_url_prefix = ""
     rendered = render_markdown(
@@ -2240,7 +2528,9 @@ def main() -> None:
         charts_dir = None
         if args.charts:
             if output is None:
-                charts_dir = Path("results") / f"{blob.get('run_name', 'benchmark')}_assets"
+                charts_dir = (
+                    Path("results") / f"{blob.get('run_name', 'benchmark')}_assets"
+                )
             else:
                 charts_dir = output.parent / f"{output.stem}_assets"
         render_for_output(
@@ -2268,11 +2558,15 @@ def main() -> None:
     ops = [OP_BY_KEY[k] for k in args.ops]
     env = collect_environment()
 
-    requested_variant_names = list(args.adjoint_variants) if args.adjoint_variants else ["auto"]
+    requested_variant_names = (
+        list(args.adjoint_variants) if args.adjoint_variants else ["auto"]
+    )
     variants = [ADJOINT_VARIANTS[name] for name in requested_variant_names]
     variant_names = [v.name for v in variants]
 
-    versioned = args.checkpoint or args.results_root is not None or args.resume is not None
+    versioned = (
+        args.checkpoint or args.results_root is not None or args.resume is not None
+    )
     if versioned:
         if not args.adjoint_variants:
             sys.exit("Checkpointed versioned runs require explicit --adjoint-variants.")
@@ -2333,16 +2627,27 @@ def main() -> None:
 
     print(f"GPU:        {env.get('gpu')}", file=sys.stderr)
     print(f"Meshes:     {len(meshes)} under {args.mesh_dir}", file=sys.stderr)
-    print(f"Geometry:   {args.geometry}   D: {args.d_payload}   betas: {betas}", file=sys.stderr)
+    print(
+        f"Geometry:   {args.geometry}   D: {args.d_payload}   betas: {betas}",
+        file=sys.stderr,
+    )
     print(f"Variants:   {variant_names}", file=sys.stderr)
     if args.query_mode == "near":
-        print(f"Queries:    near-surface = {args.near_queries:,} queries", file=sys.stderr)
+        print(
+            f"Queries:    near-surface = {args.near_queries:,} queries", file=sys.stderr
+        )
         if not args.no_brute:
-            print(f"Brute:      near-surface = {args.brute_near_queries:,} queries", file=sys.stderr)
+            print(
+                f"Brute:      near-surface = {args.brute_near_queries:,} queries",
+                file=sys.stderr,
+            )
     else:
         print(f"Fast grid:  {args.grid}^3 = {args.grid**3:,} queries", file=sys.stderr)
         if not args.no_brute:
-            print(f"Brute grid: {args.brute_grid}^3 = {args.brute_grid**3:,} queries", file=sys.stderr)
+            print(
+                f"Brute grid: {args.brute_grid}^3 = {args.brute_grid**3:,} queries",
+                file=sys.stderr,
+            )
 
     results: list[dict] = []
     for mi, path in enumerate(meshes, 1):
@@ -2352,7 +2657,9 @@ def main() -> None:
             if args.broken:
                 faces_np = break_mesh_faces(faces_np, 0.5, args.seed)
             if args.query_mode == "near":
-                q_fast = make_near_surface_queries(verts_np, faces_np, args.near_queries, args.seed)
+                q_fast = make_near_surface_queries(
+                    verts_np, faces_np, args.near_queries, args.seed
+                )
                 q_brute = (
                     None
                     if args.no_brute
@@ -2362,7 +2669,9 @@ def main() -> None:
                 )
             else:
                 q_fast = make_grid(verts_np, args.grid)
-                q_brute = None if args.no_brute else make_grid(verts_np, args.brute_grid)
+                q_brute = (
+                    None if args.no_brute else make_grid(verts_np, args.brute_grid)
+                )
         except Exception as e:
             print(f"    SKIPPED: {e}", file=sys.stderr)
             continue
@@ -2417,7 +2726,14 @@ def main() -> None:
         print(f"Wrote {version_dir / 'results.json'}", file=sys.stderr)
 
     render_for_output(
-        output, results, env, ops, betas, args.target_rel_rms, charts_dir, report_mode=args.report_mode
+        output,
+        results,
+        env,
+        ops,
+        betas,
+        args.target_rel_rms,
+        charts_dir,
+        report_mode=args.report_mode,
     )
 
     if versioned and version_dir is not None:

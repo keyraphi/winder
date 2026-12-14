@@ -35,7 +35,6 @@ import torch
 
 import winder
 
-
 # =============================================================================
 # Utilities
 # =============================================================================
@@ -321,7 +320,10 @@ def run_brute_force_triangle(triangles, queries, epsilon=DEFAULT_EPSILON, out=No
     if out is None:
         out = torch.empty([queries.shape[0]], device="cuda:0", dtype=torch.float32)
     winder.brute_force_winding_numbers_triangle_soup(
-        t, q, out, epsilon=epsilon,
+        t,
+        q,
+        out,
+        epsilon=epsilon,
         stream=torch.cuda.current_stream().cuda_stream,
     )
     torch.cuda.synchronize()
@@ -333,9 +335,7 @@ def run_fast_triangle(triangles, queries, beta, epsilon=DEFAULT_EPSILON, out=Non
     q = _to_cuda(queries)
     if out is None:
         out = torch.empty([queries.shape[0]], device="cuda:0", dtype=torch.float32)
-    engine = winder.WindingField(
-        t, stream=torch.cuda.current_stream().cuda_stream
-    )
+    engine = winder.WindingField(t, stream=torch.cuda.current_stream().cuda_stream)
     engine.evaluate(
         q,
         out,
@@ -356,7 +356,11 @@ def run_brute_force_mesh(vertices, indices, queries, epsilon=DEFAULT_EPSILON, ou
     print("DEBUG: shapes:", v.shape, idx.shape, q.shape, out.shape, epsilon)
     print("DEBUG: types:", v.dtype, idx.dtype, q.dtype, out.dtype)
     winder.brute_force_winding_numbers_mesh(
-        v, idx, q, out, epsilon=epsilon,
+        v,
+        idx,
+        q,
+        out,
+        epsilon=epsilon,
         stream=torch.cuda.current_stream().cuda_stream,
     )
     torch.cuda.synchronize()
@@ -369,9 +373,7 @@ def run_fast_mesh(vertices, indices, queries, beta, epsilon=DEFAULT_EPSILON, out
     q = _to_cuda(queries)
     if out is None:
         out = torch.empty([queries.shape[0]], device="cuda:0", dtype=torch.float32)
-    engine = winder.WindingField(
-        v, idx, stream=torch.cuda.current_stream().cuda_stream
-    )
+    engine = winder.WindingField(v, idx, stream=torch.cuda.current_stream().cuda_stream)
     engine.evaluate(
         q,
         out,
@@ -390,7 +392,11 @@ def run_brute_force_point_normal(points, scaled_normals, queries, epsilon, out=N
     if out is None:
         out = torch.empty([queries.shape[0]], device="cuda:0", dtype=torch.float32)
     winder.brute_force_winding_numbers_point_normal(
-        p, n, q, out, epsilon=epsilon,
+        p,
+        n,
+        q,
+        out,
+        epsilon=epsilon,
         stream=torch.cuda.current_stream().cuda_stream,
     )
     torch.cuda.synchronize()
@@ -403,9 +409,7 @@ def run_fast_point_normal(points, scaled_normals, queries, beta, epsilon, out=No
     q = _to_cuda(queries)
     if out is None:
         out = torch.empty([queries.shape[0]], device="cuda:0", dtype=torch.float32)
-    engine = winder.WindingField(
-        p, n, stream=torch.cuda.current_stream().cuda_stream
-    )
+    engine = winder.WindingField(p, n, stream=torch.cuda.current_stream().cuda_stream)
     engine.evaluate(
         q,
         out,
@@ -448,8 +452,15 @@ def run_igl_triangle(vertices, indices, queries):
 # Main test drivers
 # =============================================================================
 def test_igl_agreement(
-    vertices, indices, query_mode, query_count, beta,
-    num_trials, base_seed, epsilon=DEFAULT_EPSILON, verbose=True,
+    vertices,
+    indices,
+    query_mode,
+    query_count,
+    beta,
+    num_trials,
+    base_seed,
+    epsilon=DEFAULT_EPSILON,
+    verbose=True,
 ):
     """Compare against libigl.
 
@@ -478,14 +489,18 @@ def test_igl_agreement(
         fast = run_fast_mesh(vertices, indices, queries, beta, epsilon=epsilon)
 
         m_ours_vs_igl = validate_forward(
-            fast, igl_t, f"ours-vs-igl[seed={seed}, beta={beta}, eps={epsilon:g}]",
+            fast,
+            igl_t,
+            f"ours-vs-igl[seed={seed}, beta={beta}, eps={epsilon:g}]",
             verbose=verbose,
         )
         all_metrics.append(m_ours_vs_igl)
 
         gt = run_brute_force_mesh(vertices, indices, queries, epsilon=epsilon)
         m_igl_vs_gt = validate_forward(
-            igl_t, gt, f"igl-vs-brute[seed={seed}, eps={epsilon:g}]",
+            igl_t,
+            gt,
+            f"igl-vs-brute[seed={seed}, eps={epsilon:g}]",
             verbose=verbose,
         )
         all_metrics.append(m_igl_vs_gt)
@@ -499,9 +514,16 @@ def test_igl_agreement(
 
 
 def test_triangle_forward(
-    vertices, indices, query_mode, query_count, beta,
-    num_trials, base_seed, epsilon=DEFAULT_EPSILON,
-    timing=False, verbose=True,
+    vertices,
+    indices,
+    query_mode,
+    query_count,
+    beta,
+    num_trials,
+    base_seed,
+    epsilon=DEFAULT_EPSILON,
+    timing=False,
+    verbose=True,
 ):
     triangles = vertices[indices]
     all_metrics = []
@@ -514,7 +536,8 @@ def test_triangle_forward(
         fast = run_fast_triangle(triangles, queries, beta, epsilon=epsilon)
 
         m = validate_forward(
-            fast, gt,
+            fast,
+            gt,
             f"Triangle[seed={seed}, beta={beta}, eps={epsilon:g}]",
             verbose=verbose,
         )
@@ -523,8 +546,12 @@ def test_triangle_forward(
     if timing:
         set_seeds(base_seed)
         queries = generate_queries(vertices, query_mode, query_count, base_seed)
-        bf_ms = time_forward(lambda: run_brute_force_triangle(triangles, queries, epsilon))
-        fast_ms = time_forward(lambda: run_fast_triangle(triangles, queries, beta, epsilon))
+        bf_ms = time_forward(
+            lambda: run_brute_force_triangle(triangles, queries, epsilon)
+        )
+        fast_ms = time_forward(
+            lambda: run_fast_triangle(triangles, queries, beta, epsilon)
+        )
         print(
             f"\n  Timing (median of 10 ms): BF={bf_ms:.3f}  fast={fast_ms:.3f}  "
             f"speedup={bf_ms / fast_ms:.2f}x"
@@ -533,9 +560,16 @@ def test_triangle_forward(
 
 
 def test_mesh_forward(
-    vertices, indices, query_mode, query_count, beta,
-    num_trials, base_seed, epsilon=DEFAULT_EPSILON,
-    timing=False, verbose=True,
+    vertices,
+    indices,
+    query_mode,
+    query_count,
+    beta,
+    num_trials,
+    base_seed,
+    epsilon=DEFAULT_EPSILON,
+    timing=False,
+    verbose=True,
 ):
     all_metrics = []
     for trial in range(num_trials):
@@ -547,7 +581,8 @@ def test_mesh_forward(
         fast = run_fast_mesh(vertices, indices, queries, beta, epsilon=epsilon)
 
         m = validate_forward(
-            fast, gt,
+            fast,
+            gt,
             f"Mesh[seed={seed}, beta={beta}, eps={epsilon:g}]",
             verbose=verbose,
         )
@@ -556,8 +591,12 @@ def test_mesh_forward(
     if timing:
         set_seeds(base_seed)
         queries = generate_queries(vertices, query_mode, query_count, base_seed)
-        bf_ms = time_forward(lambda: run_brute_force_mesh(vertices, indices, queries, epsilon))
-        fast_ms = time_forward(lambda: run_fast_mesh(vertices, indices, queries, beta, epsilon))
+        bf_ms = time_forward(
+            lambda: run_brute_force_mesh(vertices, indices, queries, epsilon)
+        )
+        fast_ms = time_forward(
+            lambda: run_fast_mesh(vertices, indices, queries, beta, epsilon)
+        )
         print(
             f"\n  Timing (median of 10 ms): BF={bf_ms:.3f}  fast={fast_ms:.3f}  "
             f"speedup={bf_ms / fast_ms:.2f}x"
@@ -566,8 +605,16 @@ def test_mesh_forward(
 
 
 def test_point_normal_forward(
-    points, scaled_normals, query_mode, query_count, beta, epsilon,
-    num_trials, base_seed, timing=False, verbose=True,
+    points,
+    scaled_normals,
+    query_mode,
+    query_count,
+    beta,
+    epsilon,
+    num_trials,
+    base_seed,
+    timing=False,
+    verbose=True,
 ):
     all_metrics = []
     for trial in range(num_trials):
@@ -578,7 +625,8 @@ def test_point_normal_forward(
         gt = run_brute_force_point_normal(points, scaled_normals, queries, epsilon)
         fast = run_fast_point_normal(points, scaled_normals, queries, beta, epsilon)
         m = validate_forward(
-            fast, gt,
+            fast,
+            gt,
             f"PointNormal[seed={seed}, beta={beta}, eps={epsilon:g}]",
             verbose=verbose,
         )
@@ -588,10 +636,14 @@ def test_point_normal_forward(
         set_seeds(base_seed)
         queries = generate_queries(points, query_mode, query_count, base_seed)
         bf_ms = time_forward(
-            lambda: run_brute_force_point_normal(points, scaled_normals, queries, epsilon)
+            lambda: run_brute_force_point_normal(
+                points, scaled_normals, queries, epsilon
+            )
         )
         fast_ms = time_forward(
-            lambda: run_fast_point_normal(points, scaled_normals, queries, beta, epsilon)
+            lambda: run_fast_point_normal(
+                points, scaled_normals, queries, beta, epsilon
+            )
         )
         print(
             f"\n  Timing (median of 10 ms): BF={bf_ms:.3f}  fast={fast_ms:.3f}  "
@@ -604,11 +656,21 @@ def test_point_normal_forward(
 # Beta sweep
 # =============================================================================
 def run_beta_sweep(
-    vertices, indices, points, scaled_normals,
-    query_mode, query_count, beta_values,
-    num_trials, base_seed, epsilon,
-    rms_tol=1e-2, p99_abs_tol=1e-2, max_abs_tol=1e-1,
-    scale_tol_with_beta=False, reference_beta=2.3,
+    vertices,
+    indices,
+    points,
+    scaled_normals,
+    query_mode,
+    query_count,
+    beta_values,
+    num_trials,
+    base_seed,
+    epsilon,
+    rms_tol=1e-2,
+    p99_abs_tol=1e-2,
+    max_abs_tol=1e-1,
+    scale_tol_with_beta=False,
+    reference_beta=2.3,
 ):
     print("\n" + "=" * 100)
     print(f"  BETA SWEEP — forward accuracy and speed vs beta  (epsilon = {epsilon:g})")
@@ -651,24 +713,45 @@ def run_beta_sweep(
 
             gt = run_brute_force_triangle(triangles, q, epsilon)
             fast = run_fast_triangle(triangles, q, beta, epsilon)
-            table[beta]["triangle"].append(validate_forward(
-                fast, gt, f"tri b={beta} s={seed}",
-                rms_tol=rms_t, p99_abs_tol=p99_t, max_abs_tol=max_t, verbose=False,
-            ))
+            table[beta]["triangle"].append(
+                validate_forward(
+                    fast,
+                    gt,
+                    f"tri b={beta} s={seed}",
+                    rms_tol=rms_t,
+                    p99_abs_tol=p99_t,
+                    max_abs_tol=max_t,
+                    verbose=False,
+                )
+            )
 
             gt = run_brute_force_mesh(vertices, indices, q, epsilon)
             fast = run_fast_mesh(vertices, indices, q, beta, epsilon)
-            table[beta]["mesh"].append(validate_forward(
-                fast, gt, f"mesh b={beta} s={seed}",
-                rms_tol=rms_t, p99_abs_tol=p99_t, max_abs_tol=max_t, verbose=False,
-            ))
+            table[beta]["mesh"].append(
+                validate_forward(
+                    fast,
+                    gt,
+                    f"mesh b={beta} s={seed}",
+                    rms_tol=rms_t,
+                    p99_abs_tol=p99_t,
+                    max_abs_tol=max_t,
+                    verbose=False,
+                )
+            )
 
             gt = run_brute_force_point_normal(points, scaled_normals, q, epsilon)
             fast = run_fast_point_normal(points, scaled_normals, q, beta, epsilon)
-            table[beta]["point_normal"].append(validate_forward(
-                fast, gt, f"pn b={beta} s={seed}",
-                rms_tol=rms_t, p99_abs_tol=p99_t, max_abs_tol=max_t, verbose=False,
-            ))
+            table[beta]["point_normal"].append(
+                validate_forward(
+                    fast,
+                    gt,
+                    f"pn b={beta} s={seed}",
+                    rms_tol=rms_t,
+                    p99_abs_tol=p99_t,
+                    max_abs_tol=max_t,
+                    verbose=False,
+                )
+            )
 
     print(
         f"\n{'beta':>6} | {'geometry':<14} | "
@@ -694,7 +777,9 @@ def run_beta_sweep(
                     return run_fast_triangle(triangles, timing_q, b, epsilon)
                 if g == "mesh":
                     return run_fast_mesh(vertices, indices, timing_q, b, epsilon)
-                return run_fast_point_normal(points, scaled_normals, timing_q, b, epsilon)
+                return run_fast_point_normal(
+                    points, scaled_normals, timing_q, b, epsilon
+                )
 
             fast_ms = time_forward(_timed, warmup=2, iters=5)
             bf_ms = bf_ms_map[geom]
@@ -741,8 +826,10 @@ def run_beta_sweep(
                 if rms_med < target:
                     best = beta if best is None else min(best, beta)
                     break
-        print(f"    RMS < {target:.0e}:  beta >= "
-              f"{best if best is not None else 'not reached in sweep'}")
+        print(
+            f"    RMS < {target:.0e}:  beta >= "
+            f"{best if best is not None else 'not reached in sweep'}"
+        )
 
     return table
 
@@ -751,10 +838,19 @@ def run_beta_sweep(
 # Epsilon sweep
 # =============================================================================
 def run_epsilon_sweep(
-    vertices, indices, points, scaled_normals,
-    query_mode, query_count, epsilon_values,
-    num_trials, base_seed, beta,
-    rms_tol=1e-2, p99_abs_tol=1e-2, max_abs_tol=1e-1,
+    vertices,
+    indices,
+    points,
+    scaled_normals,
+    query_mode,
+    query_count,
+    epsilon_values,
+    num_trials,
+    base_seed,
+    beta,
+    rms_tol=1e-2,
+    p99_abs_tol=1e-2,
+    max_abs_tol=1e-1,
 ):
     """Sweep the regularization strength at a fixed beta.
 
@@ -779,7 +875,9 @@ def run_epsilon_sweep(
     set_seeds(base_seed)
     timing_q = generate_queries(vertices, query_mode, query_count, base_seed)
 
-    table = {e: {"triangle": [], "mesh": [], "point_normal": []} for e in epsilon_values}
+    table = {
+        e: {"triangle": [], "mesh": [], "point_normal": []} for e in epsilon_values
+    }
 
     for eps in epsilon_values:
         for trial in range(num_trials):
@@ -790,29 +888,47 @@ def run_epsilon_sweep(
             # Triangle
             gt = run_brute_force_triangle(triangles, q, eps)
             fast = run_fast_triangle(triangles, q, beta, eps)
-            table[eps]["triangle"].append(validate_forward(
-                fast, gt, f"tri eps={eps:g} s={seed}",
-                rms_tol=rms_tol, p99_abs_tol=p99_abs_tol, max_abs_tol=max_abs_tol,
-                verbose=False,
-            ))
+            table[eps]["triangle"].append(
+                validate_forward(
+                    fast,
+                    gt,
+                    f"tri eps={eps:g} s={seed}",
+                    rms_tol=rms_tol,
+                    p99_abs_tol=p99_abs_tol,
+                    max_abs_tol=max_abs_tol,
+                    verbose=False,
+                )
+            )
 
             # Mesh
             gt = run_brute_force_mesh(vertices, indices, q, eps)
             fast = run_fast_mesh(vertices, indices, q, beta, eps)
-            table[eps]["mesh"].append(validate_forward(
-                fast, gt, f"mesh eps={eps:g} s={seed}",
-                rms_tol=rms_tol, p99_abs_tol=p99_abs_tol, max_abs_tol=max_abs_tol,
-                verbose=False,
-            ))
+            table[eps]["mesh"].append(
+                validate_forward(
+                    fast,
+                    gt,
+                    f"mesh eps={eps:g} s={seed}",
+                    rms_tol=rms_tol,
+                    p99_abs_tol=p99_abs_tol,
+                    max_abs_tol=max_abs_tol,
+                    verbose=False,
+                )
+            )
 
             # Point-normal
             gt = run_brute_force_point_normal(points, scaled_normals, q, eps)
             fast = run_fast_point_normal(points, scaled_normals, q, beta, eps)
-            table[eps]["point_normal"].append(validate_forward(
-                fast, gt, f"pn eps={eps:g} s={seed}",
-                rms_tol=rms_tol, p99_abs_tol=p99_abs_tol, max_abs_tol=max_abs_tol,
-                verbose=False,
-            ))
+            table[eps]["point_normal"].append(
+                validate_forward(
+                    fast,
+                    gt,
+                    f"pn eps={eps:g} s={seed}",
+                    rms_tol=rms_tol,
+                    p99_abs_tol=p99_abs_tol,
+                    max_abs_tol=max_abs_tol,
+                    verbose=False,
+                )
+            )
 
     print(
         f"\n{'epsilon':>9} | {'geometry':<14} | "
@@ -980,7 +1096,7 @@ def main():
         type=float,
         default=DEFAULT_EPSILON,
         help=f"Regularization strength (fraction of scene diagonal). "
-             f"Default {DEFAULT_EPSILON} (= 1/250). Use 0 for the sharp kernel.",
+        f"Default {DEFAULT_EPSILON} (= 1/250). Use 0 for the sharp kernel.",
     )
     p.add_argument("--beta", type=float, default=None)
     p.add_argument("--seed", type=int, default=0)
@@ -992,7 +1108,7 @@ def main():
         type=str,
         default="",
         help="Comma-separated list of epsilon values to sweep, e.g. "
-             "'0,0.001,0.002,0.004,0.008,0.016'. Uses --beta for all runs.",
+        "'0,0.001,0.002,0.004,0.008,0.016'. Uses --beta for all runs.",
     )
     p.add_argument("--epsilon_sweep_only", action="store_true")
     p.add_argument("--timing", action="store_true")
@@ -1002,7 +1118,7 @@ def main():
         "--test_igl",
         action="store_true",
         help="Compare against libigl FWN reference (requires igl python bindings). "
-             "Only meaningful at epsilon <= 0.01, since igl is sharp.",
+        "Only meaningful at epsilon <= 0.01, since igl is sharp.",
     )
 
     args = p.parse_args()
@@ -1022,12 +1138,21 @@ def main():
 
     if args.epsilon_sweep:
         eps_values = [
-            float(x) for x in args.epsilon_sweep.replace(";", ",").split(",") if x.strip()
+            float(x)
+            for x in args.epsilon_sweep.replace(";", ",").split(",")
+            if x.strip()
         ]
         run_epsilon_sweep(
-            vertices, indices, points, scaled_normals,
-            args.query_mode, args.query_count, eps_values,
-            args.num_trials, args.seed, beta,
+            vertices,
+            indices,
+            points,
+            scaled_normals,
+            args.query_mode,
+            args.query_count,
+            eps_values,
+            args.num_trials,
+            args.seed,
+            beta,
         )
         if args.epsilon_sweep_only:
             return
@@ -1037,9 +1162,16 @@ def main():
             float(x) for x in args.beta_sweep.replace(";", ",").split(",") if x.strip()
         ]
         run_beta_sweep(
-            vertices, indices, points, scaled_normals,
-            args.query_mode, args.query_count, betas,
-            args.num_trials, args.seed, epsilon,
+            vertices,
+            indices,
+            points,
+            scaled_normals,
+            args.query_mode,
+            args.query_count,
+            betas,
+            args.num_trials,
+            args.seed,
+            epsilon,
         )
         if args.beta_sweep_only:
             return
@@ -1051,10 +1183,15 @@ def main():
         print("  Triangle forward")
         print("=" * 72)
         tri_metrics = test_triangle_forward(
-            vertices, indices,
-            args.query_mode, args.query_count, args.beta,
-            args.num_trials, args.seed,
-            epsilon=epsilon, timing=args.timing,
+            vertices,
+            indices,
+            args.query_mode,
+            args.query_count,
+            args.beta,
+            args.num_trials,
+            args.seed,
+            epsilon=epsilon,
+            timing=args.timing,
         )
         _summarize(tri_metrics, "Triangle")
 
@@ -1063,10 +1200,15 @@ def main():
         print("  Mesh forward")
         print("=" * 72)
         mesh_metrics = test_mesh_forward(
-            vertices, indices,
-            args.query_mode, args.query_count, args.beta,
-            args.num_trials, args.seed,
-            epsilon=epsilon, timing=args.timing,
+            vertices,
+            indices,
+            args.query_mode,
+            args.query_count,
+            args.beta,
+            args.num_trials,
+            args.seed,
+            epsilon=epsilon,
+            timing=args.timing,
         )
         _summarize(mesh_metrics, "Mesh")
 
@@ -1075,9 +1217,14 @@ def main():
         print("  PointNormal forward")
         print("=" * 72)
         pn_metrics = test_point_normal_forward(
-            points, scaled_normals,
-            args.query_mode, args.query_count, args.beta, epsilon,
-            args.num_trials, args.seed,
+            points,
+            scaled_normals,
+            args.query_mode,
+            args.query_count,
+            args.beta,
+            epsilon,
+            args.num_trials,
+            args.seed,
             timing=args.timing,
         )
         _summarize(pn_metrics, "PointNormal")
@@ -1088,9 +1235,13 @@ def main():
         print("=" * 72)
         try:
             igl_metrics = test_igl_agreement(
-                vertices, indices,
-                args.query_mode, args.query_count, args.beta,
-                args.num_trials, args.seed,
+                vertices,
+                indices,
+                args.query_mode,
+                args.query_count,
+                args.beta,
+                args.num_trials,
+                args.seed,
                 epsilon=epsilon,
             )
             ours_vs_igl = [m for m in igl_metrics if "ours-vs-igl" in m.label]
@@ -1107,8 +1258,13 @@ def main():
     if args.label:
         unique = f"{datetime.now():%Y%m%d_%H%M%S}_{args.label}_s{args.seed}_nt{args.num_trials}"
         write_run_to_csv(
-            args.csv_path, unique, args.label, args,
-            tri_metrics, mesh_metrics, pn_metrics,
+            args.csv_path,
+            unique,
+            args.label,
+            args,
+            tri_metrics,
+            mesh_metrics,
+            pn_metrics,
         )
 
 

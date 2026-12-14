@@ -118,7 +118,11 @@ def _record(
         "d_payload": 4,
         "broken": False,
         "variant": variant,
-        "variant_api": {"method": variant, "reuse_field": variant != "reversed", "exact_transpose": False},
+        "variant_api": {
+            "method": variant,
+            "reuse_field": variant != "reversed",
+            "exact_transpose": False,
+        },
         "gg_selected_method": "twostage" if "twostage" in variant else "reversed",
         "pg_selected_method": "twostage" if "twostage" in variant else "reversed",
         "beta": beta,
@@ -141,9 +145,15 @@ def _record(
 
 def test_select_at_accuracy_and_split_dn_dp_worst_rel_rms():
     recs = [
-        _record(Path("x"), "pn", "twostage", 2.0, 0.001, 2.0, dn_rel=0.001, dp_rel=0.05),
-        _record(Path("x"), "pn", "twostage", 4.0, 0.0005, 5.0, dn_rel=0.0005, dp_rel=0.004),
-        _record(Path("x"), "pn", "twostage", 6.0, 0.0002, 8.0, dn_rel=0.0002, dp_rel=0.001),
+        _record(
+            Path("x"), "pn", "twostage", 2.0, 0.001, 2.0, dn_rel=0.001, dp_rel=0.05
+        ),
+        _record(
+            Path("x"), "pn", "twostage", 4.0, 0.0005, 5.0, dn_rel=0.0005, dp_rel=0.004
+        ),
+        _record(
+            Path("x"), "pn", "twostage", 6.0, 0.0002, 8.0, dn_rel=0.0002, dp_rel=0.001
+        ),
     ]
     # worst_rel_rms must not let small dL/dn hide large dL/dp
     assert bw.worst_rel_rms(recs[0], [bw.OP_BY_KEY["gg"]]) == pytest.approx(0.05)
@@ -159,14 +169,18 @@ def test_select_at_accuracy_and_split_dn_dp_worst_rel_rms():
     assert closest["record"]["beta"] == 6.0
 
 
-def test_all_charts_precede_tables_and_are_joint_per_d_kind_not_per_mesh(tmp_path: Path):
+def test_all_charts_precede_tables_and_are_joint_per_d_kind_not_per_mesh(
+    tmp_path: Path,
+):
     kind = "mesh"
     meshes = [tmp_path / "a.ply", tmp_path / "b.ply", tmp_path / "c.ply"]
     variants = ["auto", "reversed", "twostage"]
     recs: list[dict] = []
     for mesh_i, mesh in enumerate(meshes):
         for variant in variants:
-            recs.append(_record(mesh, kind, variant, 2.0, 0.005 + mesh_i * 0.001, 1.0 + mesh_i))
+            recs.append(
+                _record(mesh, kind, variant, 2.0, 0.005 + mesh_i * 0.001, 1.0 + mesh_i)
+            )
     for kind_name in ("soup", "pn"):
         recs.append(_record(meshes[0], kind_name, variants[0], 2.0, 0.01, 1.0))
 
@@ -194,26 +208,62 @@ def test_all_charts_precede_tables_and_are_joint_per_d_kind_not_per_mesh(tmp_pat
     assert (tmp_path / "assets" / "joint-d4-mesh-accuracy.svg").exists()
     assert (tmp_path / "assets" / "joint-d4-soup-fast.svg").exists()
     assert (tmp_path / "assets" / "joint-d4-pn-fast.svg").exists()
-    assert not (tmp_path / "assets" / "joint-d4-pn-dlp-equal-accuracy-mesh.svg").exists()
+    assert not (
+        tmp_path / "assets" / "joint-d4-pn-dlp-equal-accuracy-mesh.svg"
+    ).exists()
     assert not list((tmp_path / "assets").glob("*dlp-beta-sweep.svg"))
     for mesh in meshes:
         assert f"`{mesh.name}`" in md[tables_at:]
     for line in md.splitlines():
         if line.startswith("!["):
             link = line.rsplit("](", 1)[1].rstrip(")")
-            assert (tmp_path / link.removeprefix("assets/")).exists() or (tmp_path / link).exists()
+            assert (tmp_path / link.removeprefix("assets/")).exists() or (
+                tmp_path / link
+            ).exists()
 
 
 def test_focused_dlp_report_uses_split_dp_rms_and_emits_api_summary(tmp_path: Path):
     variants = ["auto", "reversed", "twostage"]
     recs: list[dict] = []
-    for mesh_i, mesh in enumerate([tmp_path / "a.ply", tmp_path / "b.ply", tmp_path / "c.ply"]):
+    for mesh_i, mesh in enumerate(
+        [tmp_path / "a.ply", tmp_path / "b.ply", tmp_path / "c.ply"]
+    ):
         for variant in variants:
             recs.extend(
                 [
-                    _record(mesh, "pn", variant, 2.0, 0.002, 1.0 + mesh_i, dn_rel=0.002, dp_rel=0.02, query_mode="near"),
-                    _record(mesh, "pn", variant, 4.0, 0.001, 1.5 + mesh_i, dn_rel=0.001, dp_rel=0.005, query_mode="near"),
-                    _record(mesh, "pn", variant, 5.0, 0.0005, 2.0 + mesh_i, dn_rel=0.0005, dp_rel=0.002, query_mode="near"),
+                    _record(
+                        mesh,
+                        "pn",
+                        variant,
+                        2.0,
+                        0.002,
+                        1.0 + mesh_i,
+                        dn_rel=0.002,
+                        dp_rel=0.02,
+                        query_mode="near",
+                    ),
+                    _record(
+                        mesh,
+                        "pn",
+                        variant,
+                        4.0,
+                        0.001,
+                        1.5 + mesh_i,
+                        dn_rel=0.001,
+                        dp_rel=0.005,
+                        query_mode="near",
+                    ),
+                    _record(
+                        mesh,
+                        "pn",
+                        variant,
+                        5.0,
+                        0.0005,
+                        2.0 + mesh_i,
+                        dn_rel=0.0005,
+                        dp_rel=0.002,
+                        query_mode="near",
+                    ),
                 ]
             )
     md = bw.render_markdown(
@@ -241,15 +291,23 @@ def test_focused_dlp_report_uses_split_dp_rms_and_emits_api_summary(tmp_path: Pa
     assert "near-surface" in md[tables_at:]
 
 
-def test_render_for_output_preserves_usage_and_reading_preamble(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_render_for_output_preserves_usage_and_reading_preamble(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     output = tmp_path / "README.md"
-    output.write_text("# winder benchmarks\n\n## Using `bench_winder.py`\n\nGuide.\n\n- **GPU:** old\n")
+    output.write_text(
+        "# winder benchmarks\n\n## Using `bench_winder.py`\n\nGuide.\n\n- **GPU:** old\n"
+    )
     mesh = tmp_path / "mesh.ply"
     rec = _record(mesh, "mesh", "reversed", 2.0, 0.005, 1.0)
-    monkeypatch.setattr(bw, "render_markdown", lambda *a, **k: "# winder benchmarks\n\n- **GPU:** new\n")
+    monkeypatch.setattr(
+        bw, "render_markdown", lambda *a, **k: "# winder benchmarks\n\n- **GPU:** new\n"
+    )
     bw.render_for_output(output, [rec], {}, bw.OPS, [2.0], None, None)
     rendered = output.read_text()
-    assert rendered.startswith("# winder benchmarks\n\n## Using `bench_winder.py`\n\nGuide.\n\n- **GPU:** new")
+    assert rendered.startswith(
+        "# winder benchmarks\n\n## Using `bench_winder.py`\n\nGuide.\n\n- **GPU:** new"
+    )
     assert rendered.count("# winder benchmarks") == 1
 
 

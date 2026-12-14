@@ -18,15 +18,12 @@ public:
 
   void init(const float *queries, const float *grad_output);
 
-  auto point_normal_gradients(const float *points, const float *scaled_normals,
-                              size_t geometry_count, float *output_grdients,
-                              float *epsilon_gradient, float beta = -1,
-                              float epsilon = 0.005F, uint64_t stream = 0,
-                              bool compute_geometry = true,
-                              AdjointMethod method = AdjointMethod::Auto,
-                              bool exact_transpose = false,
-                              const TwoStageGeometryView *geometry_view =
-                                  nullptr) -> void;
+  auto point_normal_gradients(
+      const float *points, const float *scaled_normals, size_t geometry_count,
+      float *output_grdients, float *epsilon_gradient, float beta = -1,
+      float epsilon = 0.005F, uint64_t stream = 0, bool compute_geometry = true,
+      AdjointMethod method = AdjointMethod::Auto, bool exact_transpose = false,
+      const TwoStageGeometryView *geometry_view = nullptr) -> void;
   auto mesh_gradients(const float *vertices, const uint32_t *triangle_indices,
                       size_t vertex_count, size_t geometry_count,
                       float *output_grdients, float *epsilon_gradient,

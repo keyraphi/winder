@@ -1105,12 +1105,9 @@ class _PayloadPointNormals(torch.autograd.Function):
                 if need_p:
                     grad_points = both[:, 1, :].contiguous()  # dL/d(point)
             if need_payload_grad:
-                use_ts = (
-                    ctx.adjoint_method == "twostage"
-                    or (
-                        ctx.adjoint_method == "auto"
-                        and _should_use_twostage_payload(n, m, D, pf is not None)
-                    )
+                use_ts = ctx.adjoint_method == "twostage" or (
+                    ctx.adjoint_method == "auto"
+                    and _should_use_twostage_payload(n, m, D, pf is not None)
                 )
                 if use_ts:
                     if pf is None:

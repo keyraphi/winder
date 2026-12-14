@@ -41,14 +41,14 @@ public:
                                uint64_t stream)
       -> std::unique_ptr<WindingFieldImpl<PointNormal>>;
 
-  auto evaluate(const float *queries, size_t query_count, float *winding_numbers,
-               float beta = -1.F, float epsilon = 0.004F,
-               size_t stream = 0) const -> void;
+  auto evaluate(const float *queries, size_t query_count,
+                float *winding_numbers, float beta = -1.F,
+                float epsilon = 0.004F, size_t stream = 0) const -> void;
 
   auto query_gradients(const float *grad_output, const float *queries,
-                               size_t query_count, float *out_query_gradients,
-                               float beta = -1, float epsilon = 0.004F,
-                               size_t stream = 0) const -> void;
+                       size_t query_count, float *out_query_gradients,
+                       float beta = -1, float epsilon = 0.004F,
+                       size_t stream = 0) const -> void;
 
   // Two-stage geometry gradient (point-normal only): reuses this field's
   // geometry BVH without building a query BVH.

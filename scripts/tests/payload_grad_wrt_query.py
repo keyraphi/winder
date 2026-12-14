@@ -40,7 +40,6 @@ import torch
 
 import winder
 
-
 # =============================================================================
 # Constants
 # =============================================================================
@@ -2033,8 +2032,9 @@ def _regular_grid(tri, resolution):
     pad = 0.02 * (vmax - vmin)
     vmin = vmin - pad
     vmax = vmax + pad
-    axes = [np.linspace(vmin[i], vmax[i], resolution, dtype=np.float32)
-            for i in range(3)]
+    axes = [
+        np.linspace(vmin[i], vmax[i], resolution, dtype=np.float32) for i in range(3)
+    ]
     X, Y, Z = np.meshgrid(*axes, indexing="ij")
     return np.stack([X.ravel(), Y.ravel(), Z.ravel()], axis=1).astype(np.float32)
 
@@ -2055,6 +2055,7 @@ def _load_obj_broken(path, seed=0):
     Returns tri_soup [N,3,3] float32, or None if empty after processing.
     """
     import igl
+
     v, _, _, f, _, _ = igl.readOBJ(str(path))
     if len(f) == 0:
         return None
@@ -2071,6 +2072,7 @@ def _load_obj_meshes(mesh_path, seed=0, max_meshes=None, max_triangles=None):
     sorted small -> large by post-broken triangle count.
     """
     from pathlib import Path
+
     p = Path(mesh_path)
     if p.is_dir():
         files = sorted(p.glob("*.obj"))
@@ -2078,7 +2080,8 @@ def _load_obj_meshes(mesh_path, seed=0, max_meshes=None, max_triangles=None):
         files = [p]
     else:
         raise FileNotFoundError(
-            f"{mesh_path} is neither a .obj file nor a directory of .obj files")
+            f"{mesh_path} is neither a .obj file nor a directory of .obj files"
+        )
     if not files:
         raise FileNotFoundError(f"No .obj files found at {mesh_path}")
 
@@ -2128,12 +2131,17 @@ def test_qg_real_meshes(
     print(f"  epsilon={epsilon:g}, beta={beta}")
     print(f"  mesh_path={mesh_path}")
     print(f"  grids={grid_sizes}, D={d_values}")
-    print(f"  BF budget: {bf_budget_seconds:.0f} s/cell, "
-          f"cal={bf_cal_n} tri x {bf_cal_m} q")
+    print(
+        f"  BF budget: {bf_budget_seconds:.0f} s/cell, "
+        f"cal={bf_cal_n} tri x {bf_cal_m} q"
+    )
 
-    meshes = _load_obj_meshes(mesh_path, seed=seed,
-                              max_meshes=max_meshes,
-                              max_triangles=max_triangles_per_mesh)
+    meshes = _load_obj_meshes(
+        mesh_path,
+        seed=seed,
+        max_meshes=max_meshes,
+        max_triangles=max_triangles_per_mesh,
+    )
     if not meshes:
         print("  [error] no usable meshes")
         return
@@ -2158,21 +2166,30 @@ def test_qg_real_meshes(
         g_cal = rng_c.standard_normal((bf_cal_m, D)).astype(np.float32)
         pl_cal = _to_cuda(payload_cal)
         g_cal_t = _to_cuda(g_cal)
-        out_cal = torch.empty((bf_cal_m, 3), device="cuda:0",
-                              dtype=torch.float32)
+        out_cal = torch.empty((bf_cal_m, 3), device="cuda:0", dtype=torch.float32)
 
         def bf_cal_fn():
             winder.brute_force_payload_field_grad_wrt_queries_triangle_soup(
-                g_cal_t, t_cal, pl_cal, qc_cal, out_cal, float(epsilon),
-                stream, True,
+                g_cal_t,
+                t_cal,
+                pl_cal,
+                qc_cal,
+                out_cal,
+                float(epsilon),
+                stream,
+                True,
             )
+
         cal_ms = _time(bf_cal_fn, warmup=1, iters=3)[1] * 1000
         bf_cal[D] = (cal_ms, N_cal, bf_cal_m)
-        print(f"  calibrated D={D:>3}: {cal_ms:.3f} ms @ "
-              f"{N_cal} tri x {bf_cal_m} q")
+        print(
+            f"  calibrated D={D:>3}: {cal_ms:.3f} ms @ " f"{N_cal} tri x {bf_cal_m} q"
+        )
 
-    print(f"\n  {'mesh':<22} {'tri':>9} {'q':>10} {'res':>5} {'D':>4} | "
-          f"{'BF(ms)':>11} {'fast(ms)':>9} {'speedup':>9} | {'rms':>12}")
+    print(
+        f"\n  {'mesh':<22} {'tri':>9} {'q':>10} {'res':>5} {'D':>4} | "
+        f"{'BF(ms)':>11} {'fast(ms)':>9} {'speedup':>9} | {'rms':>12}"
+    )
     print("  " + "-" * 105)
 
     for name, tri in meshes:
@@ -2186,8 +2203,10 @@ def test_qg_real_meshes(
             for D in d_values:
                 est = _estimate_mem_gb(M, N, D)
                 if est > max_memory_gb:
-                    print(f"  {name:<22} {N:>9} {M:>10} {res:>5} {D:>4} | "
-                          f"  SKIP  (est {est:.1f} GB > {max_memory_gb:.0f})")
+                    print(
+                        f"  {name:<22} {N:>9} {M:>10} {res:>5} {D:>4} | "
+                        f"  SKIP  (est {est:.1f} GB > {max_memory_gb:.0f})"
+                    )
                     continue
 
                 rng = np.random.default_rng(seed + D)
@@ -2197,18 +2216,26 @@ def test_qg_real_meshes(
                 qc = _to_cuda(q_np)
                 pl = _to_cuda(payload)
                 g = _to_cuda(g_np)
-                out = torch.empty((M, 3), device="cuda:0",
-                                  dtype=torch.float32)
+                out = torch.empty((M, 3), device="cuda:0", dtype=torch.float32)
 
                 cal_ms, cal_n, cal_m = bf_cal[D]
                 predicted = _estimate_bf_ms(cal_ms, cal_n, cal_m, D, N, M, D)
                 do_bf = predicted <= bf_budget_seconds * 1000.0
 
                 if do_bf:
+
                     def bf_fn():
                         winder.brute_force_payload_field_grad_wrt_queries_triangle_soup(
-                            g, t, pl, qc, out, float(epsilon), stream, True,
+                            g,
+                            t,
+                            pl,
+                            qc,
+                            out,
+                            float(epsilon),
+                            stream,
+                            True,
                         )
+
                     bf_ms = _time(bf_fn, warmup=1, iters=2)[1] * 1000
                     bf_ref = out.clone()
                     bf_tag = ""
@@ -2218,32 +2245,37 @@ def test_qg_real_meshes(
                     bf_tag = "*"
 
                 eng = winder.PayloadField(t, pl, stream=stream)
-                eng.compute_query_gradients(g, qc, out, beta, epsilon,
-                                            stream, True)
+                eng.compute_query_gradients(g, qc, out, beta, epsilon, stream, True)
                 torch.cuda.synchronize()
 
                 def fast_fn():
-                    eng.compute_query_gradients(g, qc, out, beta, epsilon,
-                                                stream, True)
+                    eng.compute_query_gradients(g, qc, out, beta, epsilon, stream, True)
+
                 fast_ms = _time(fast_fn, warmup=1, iters=2)[1] * 1000
 
                 if bf_ref is not None:
-                    rms = float(torch.sqrt(torch.mean(
-                        (out.float() - bf_ref.float()) ** 2)).item())
+                    rms = float(
+                        torch.sqrt(
+                            torch.mean((out.float() - bf_ref.float()) ** 2)
+                        ).item()
+                    )
                     rms_s = f"{rms:>12.3e}"
                 else:
                     rms_s = f"{'(extrap)':>12s}"
 
                 speedup = bf_ms / fast_ms if fast_ms > 0 else float("nan")
-                print(f"  {name:<22} {N:>9} {M:>10} {res:>5} {D:>4} | "
-                      f"{bf_ms:>10.2f}{bf_tag:<1s} {fast_ms:>9.3f} "
-                      f"{speedup:>8.1f}{bf_tag:<1s}x | {rms_s}")
+                print(
+                    f"  {name:<22} {N:>9} {M:>10} {res:>5} {D:>4} | "
+                    f"{bf_ms:>10.2f}{bf_tag:<1s} {fast_ms:>9.3f} "
+                    f"{speedup:>8.1f}{bf_tag:<1s}x | {rms_s}"
+                )
 
                 del qc, pl, g, out, eng
                 torch.cuda.empty_cache()
 
         del t
         torch.cuda.empty_cache()
+
 
 def test_timing(
     vertices,
@@ -2379,37 +2411,49 @@ def main():
     )
     # --- Real-mesh benchmark ------------------------------------------------
     parser.add_argument(
-        "--mesh-path", type=str, default=None,
+        "--mesh-path",
+        type=str,
+        default=None,
         help="A .obj file OR a directory of .obj files. Setting this switches "
-             "into the real-mesh benchmark; every file is loaded, sliced in "
-             "half along z, then half the triangles are dropped. All cells use "
-             "full regular grids over the mesh bbox.",
+        "into the real-mesh benchmark; every file is loaded, sliced in "
+        "half along z, then half the triangles are dropped. All cells use "
+        "full regular grids over the mesh bbox.",
     )
     parser.add_argument(
-        "--mesh-grid-sizes", type=str, default="64,128,256,512",
+        "--mesh-grid-sizes",
+        type=str,
+        default="64,128,256,512",
         help="Comma-separated grid resolutions; each is a full res^3 grid.",
     )
     parser.add_argument(
-        "--mesh-max-meshes", type=int, default=None,
+        "--mesh-max-meshes",
+        type=int,
+        default=None,
         help="Process at most N meshes (smallest-first by post-broken count).",
     )
     parser.add_argument(
-        "--mesh-max-triangles", type=int, default=None,
+        "--mesh-max-triangles",
+        type=int,
+        default=None,
         help="Skip meshes whose POST-BROKEN triangle count exceeds this. "
-             "slice+drop reduces count ~4x, so a 1M source becomes ~250k.",
+        "slice+drop reduces count ~4x, so a 1M source becomes ~250k.",
     )
     parser.add_argument(
-        "--mesh-max-memory-gb", type=float, default=48.0,
+        "--mesh-max-memory-gb",
+        type=float,
+        default=48.0,
         help="Skip cells estimated to need more GPU memory than this.",
     )
 
-# --- Drop-geometry flag for the existing tests --------------------------
+    # --- Drop-geometry flag for the existing tests --------------------------
     parser.add_argument(
-        "--drop-geometry", action="store_true", default=False,
+        "--drop-geometry",
+        action="store_true",
+        default=False,
         help="In the existing validation and sphere scale tests, apply "
-             "slice_mesh_in_half + drop_half_of_the_triangles to the loaded "
-             "geometry (whether --obj_file or synthetic sphere). Useful for "
-             "exercising non-manifold behaviour across the whole suite.",
+        "slice_mesh_in_half + drop_half_of_the_triangles to the loaded "
+        "geometry (whether --obj_file or synthetic sphere). Useful for "
+        "exercising non-manifold behaviour across the whole suite.",
     )
     args = parser.parse_args()
     set_seeds(args.seed)
@@ -2454,10 +2498,13 @@ def main():
     if args.drop_geometry:
         before = len(indices)
         vertices, indices = slice_mesh_in_half(vertices, indices)
-        vertices, indices = drop_half_of_the_triangles(vertices, indices,
-                                                       seed=args.seed)
-        print(f"Drop-geometry: {before} -> {len(indices)} triangles "
-              f"(sliced + dropped half)")
+        vertices, indices = drop_half_of_the_triangles(
+            vertices, indices, seed=args.seed
+        )
+        print(
+            f"Drop-geometry: {before} -> {len(indices)} triangles "
+            f"(sliced + dropped half)"
+        )
 
     triangles = vertices[indices]
     points, normals = mesh_to_point_surfels(vertices, indices)

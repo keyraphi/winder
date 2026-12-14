@@ -94,9 +94,7 @@ class _TFDLPackView:
         self._t = t
         self._dev = dev
 
-    def __dlpack__(
-        self, *, stream=None, max_version=None, dl_device=None, copy=None
-    ):
+    def __dlpack__(self, *, stream=None, max_version=None, dl_device=None, copy=None):
         return tf.experimental.dlpack.to_dlpack(self._t)
 
     def __dlpack_device__(self) -> tuple[int, int]:

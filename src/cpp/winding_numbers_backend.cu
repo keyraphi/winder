@@ -70,8 +70,7 @@
 
 namespace cg = cooperative_groups;
 
-template <IsGeometry Geometry>
-WindingFieldImpl<Geometry>::~WindingFieldImpl() {
+template <IsGeometry Geometry> WindingFieldImpl<Geometry>::~WindingFieldImpl() {
   int device = -1;
   if (cudaGetDevice(&device) != cudaSuccess) {
     // Context is already destroyed or invalid
@@ -134,9 +133,8 @@ WindingFieldImpl<Geometry>::~WindingFieldImpl() {
 }
 
 template <IsGeometry Geometry>
-WindingFieldImpl<Geometry>::WindingFieldImpl(size_t size,
-                                                       int device_id,
-                                                       uint64_t stream)
+WindingFieldImpl<Geometry>::WindingFieldImpl(size_t size, int device_id,
+                                             uint64_t stream)
     : m_device{device_id}, m_count{size} {
 
   // Setup streams
@@ -480,10 +478,10 @@ void WindingFieldImpl<PointNormal>::initialize_point_data(
 
 template <IsGeometry Geometry>
 auto WindingFieldImpl<Geometry>::evaluate(const float *queries,
-                                              size_t query_count,
-                                              float *winding_numbers,
-                                              float beta, float epsilon,
-                                              size_t stream) const -> void {
+                                          size_t query_count,
+                                          float *winding_numbers, float beta,
+                                          float epsilon, size_t stream) const
+    -> void {
   if (m_count == 0) {
     return;
   }
@@ -565,10 +563,12 @@ auto WindingFieldImpl<Geometry>::evaluate(const float *queries,
 }
 
 template <IsGeometry Geometry>
-auto WindingFieldImpl<Geometry>::query_gradients(
-    const float *grad_output, const float *queries, size_t query_count,
-    float *out_query_gradients, float beta, float epsilon, size_t stream) const
-    -> void {
+auto WindingFieldImpl<Geometry>::query_gradients(const float *grad_output,
+                                                 const float *queries,
+                                                 size_t query_count,
+                                                 float *out_query_gradients,
+                                                 float beta, float epsilon,
+                                                 size_t stream) const -> void {
   if (m_count == 0) {
     return;
   }
@@ -650,10 +650,10 @@ auto WindingFieldImpl<Geometry>::query_gradients(
 
 template <>
 auto WindingFieldImpl<PointNormal>::CreateFromPoints(const float *points,
-                                                          const float *normals,
-                                                          size_t point_count,
-                                                          int device_id,
-                                                          uint64_t stream)
+                                                     const float *normals,
+                                                     size_t point_count,
+                                                     int device_id,
+                                                     uint64_t stream)
     -> std::unique_ptr<WindingFieldImpl<PointNormal>> {
   ScopedCudaDevice device_scope(device_id);
 
@@ -664,9 +664,11 @@ auto WindingFieldImpl<PointNormal>::CreateFromPoints(const float *points,
 }
 
 template <>
-auto WindingFieldImpl<Triangle>::CreateFromTriangles(
-    const float *triangles, size_t triangle_count, int device_id,
-    uint64_t stream) -> std::unique_ptr<WindingFieldImpl<Triangle>> {
+auto WindingFieldImpl<Triangle>::CreateFromTriangles(const float *triangles,
+                                                     size_t triangle_count,
+                                                     int device_id,
+                                                     uint64_t stream)
+    -> std::unique_ptr<WindingFieldImpl<Triangle>> {
   ScopedCudaDevice device_scope(device_id);
   auto self = std::unique_ptr<WindingFieldImpl>{
       new WindingFieldImpl<Triangle>(triangle_count, device_id, stream)};
@@ -997,8 +999,8 @@ auto WindingFieldImpl<Geometry>::geometry_gradients(
   cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
   if (m_count == 0) {
     if (epsilon_gradient != nullptr) {
-      CUDA_CHECK(cudaMemsetAsync(epsilon_gradient, 0, sizeof(float),
-                                 compute_stream));
+      CUDA_CHECK(
+          cudaMemsetAsync(epsilon_gradient, 0, sizeof(float), compute_stream));
     }
     return;
   }
@@ -1037,10 +1039,10 @@ auto WindingFieldImpl<Geometry>::geometry_gradients(
 
   CUDA_CHECK(
       cudaStreamWaitEvent(compute_stream, m_tree_construction_finished_event));
-  gather_queries_and_grad_outputs_soa(
-      queries, grad_output, queries_to_internal, sorted_queries,
-      sorted_grad_outputs, static_cast<uint32_t>(query_count), compute_stream,
-      m_norm);
+  gather_queries_and_grad_outputs_soa(queries, grad_output, queries_to_internal,
+                                      sorted_queries, sorted_grad_outputs,
+                                      static_cast<uint32_t>(query_count),
+                                      compute_stream, m_norm);
   CUDA_CHECK(cudaFreeAsync(queries_to_internal, compute_stream));
 
   if (beta < 0.F) {

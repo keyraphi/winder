@@ -107,7 +107,9 @@ def _config_selects_arch(config_settings: dict | None) -> bool:
             if k in config_settings:
                 return True
     cmake_args = (
-        os.environ.get("CMAKE_ARGS", "") + " " + os.environ.get("SKBUILD_CMAKE_ARGS", "")
+        os.environ.get("CMAKE_ARGS", "")
+        + " "
+        + os.environ.get("SKBUILD_CMAKE_ARGS", "")
     )
     return "CMAKE_CUDA_ARCHITECTURES" in cmake_args
 

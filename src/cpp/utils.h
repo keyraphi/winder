@@ -174,6 +174,5 @@ inline auto should_use_twostage_payload(size_t geometry_count,
   // scales roughly with D.
   const size_t dim_factor = std::max<size_t>(payload_dim_user, 2U);
   const size_t min_n = has_geometry_tree ? 1'000'000 : 1'500'000;
-  return geometry_count >= min_n &&
-         geometry_count >= query_count * dim_factor;
+  return geometry_count >= min_n && geometry_count >= query_count * dim_factor;
 }

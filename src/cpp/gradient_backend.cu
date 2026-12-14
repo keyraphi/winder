@@ -4,10 +4,6 @@
 #include "cuda/std/__functional/operations.h"
 #include "geometry.h"
 #include "gradient_backend.h"
-#include "winding_numbers_backend.h"
-#include <cstdlib>
-#include <cstring>
-#include <memory>
 #include "kernels/binary2bvh8.cuh"
 #include "kernels/build_binary_tree.cuh"
 #include "kernels/bvh8_m2m.cuh"
@@ -23,10 +19,13 @@
 #include "thrust/detail/sort.inl"
 #include "utils.h"
 #include "vec3.h"
+#include "winding_numbers_backend.h"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <cuda_device_runtime_api.h>
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -34,6 +33,7 @@
 #include <device_atomic_functions.h>
 #include <driver_types.h>
 #include <format>
+#include <memory>
 #include <queue>
 #include <string>
 #include <thrust/copy.h>
@@ -341,8 +341,8 @@ auto WindingFieldAdjointImpl::point_normal_gradients(
         .leaf_aabbs = view.leaf_aabbs,
         .node_parents = view.node_parents,
         .leaf_parents = view.leaf_parents,
-        .sorted_geometry = SoAView<PointNormal>{view.sorted_geometry,
-                                                view.count},
+        .sorted_geometry =
+            SoAView<PointNormal>{view.sorted_geometry, view.count},
         .sort_indirections = view.to_internal,
         .node_count = view.node_count,
         .geometry_count = (uint32_t)geometry_count,

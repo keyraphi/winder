@@ -1079,9 +1079,9 @@ auto PayloadFieldImpl<Geometry, D>::payload_gradients(
     return;
   }
   if (query_count == 0) {
-    CUDA_CHECK(cudaMemsetAsync(
-        out_gradients, 0, m_count * m_payload_dim_user * sizeof(float),
-        compute_stream));
+    CUDA_CHECK(cudaMemsetAsync(out_gradients, 0,
+                               m_count * m_payload_dim_user * sizeof(float),
+                               compute_stream));
     return;
   }
 

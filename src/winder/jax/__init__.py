@@ -332,9 +332,7 @@ def winding_point_normals(
                 wf.geometry_gradients(g_j, q, both, eps_g, bb, ev, sh, et)
             else:
                 adj = WindingFieldAdjoint(q, g_j, sh)
-                adj.point_normal_gradients(
-                    p, n, both, eps_g, bb, ev, sh, "reversed"
-                )
+                adj.point_normal_gradients(p, n, both, eps_g, bb, ev, sh, "reversed")
             wf.query_gradients(g_j, q, grad_q, bb, ev, sh)
         else:
             brute_force_winding_number_grad_wrt_geometry_point_normal(
@@ -643,9 +641,7 @@ def winding_mesh_epsilon(
         adj = WindingFieldAdjoint(q, g, sh)
         adj.mesh_epsilon_gradient(v, i, eps, b, ev, sh)
     else:
-        brute_force_winding_number_grad_wrt_epsilon_mesh(
-            g, v, i, q, eps, ev, sh, False
-        )
+        brute_force_winding_number_grad_wrt_epsilon_mesh(g, v, i, q, eps, ev, sh, False)
     _sync(dev)
     return _buf2j(eps)[0]
 

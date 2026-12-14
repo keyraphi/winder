@@ -107,8 +107,7 @@ void winding_field_grad_wrt_triangle(
     const WindingFieldGradWRTTriangleParams &params, int device_id,
     const cudaStream_t &stream);
 
-template <IsGeometry Geometry, uint32_t D>
-struct PayloadFieldParams {
+template <IsGeometry Geometry, uint32_t D> struct PayloadFieldParams {
   const Vec3 *queries;
   const uint32_t *sort_indirections;
   const BVH8Node *bvh8_nodes;
@@ -204,9 +203,8 @@ template <uint32_t D> struct PayloadFieldGradWRTTriangleParams {
 };
 
 template <IsGeometry Geometry, uint32_t D>
-void payload_field(
-    const PayloadFieldParams<Geometry, D> &params,
-    int device_id, cudaStream_t stream, bool use_kahan = false);
+void payload_field(const PayloadFieldParams<Geometry, D> &params, int device_id,
+                   cudaStream_t stream, bool use_kahan = false);
 
 template <IsGeometry Geometry, uint32_t D>
 void payload_field_grad_wrt_queries(
