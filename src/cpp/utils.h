@@ -112,8 +112,10 @@ template <typename T> struct GeometryTraits {
   static constexpr float default_beta = 2.3F;
   static constexpr float default_query_beta = 3.3F;
   static constexpr float default_gradient_beta = 3.5F;
-  static constexpr float default_twostage_gradient_beta = 4.5F;
-  static constexpr float default_twostage_payload_beta = 6.0F;
+  // Calibrated on RTX 4090 across Stanford meshes (1k..28M) to match
+  // reversed default_gradient_beta (~1e-4 for dN/dP, ~2-3e-4 for dV).
+  static constexpr float default_twostage_gradient_beta = 5.0F;
+  static constexpr float default_twostage_payload_beta = 6.5F;
 };
 
 template <> struct GeometryTraits<Triangle> {
@@ -143,10 +145,9 @@ inline auto parse_adjoint_method(const std::string &method) -> AdjointMethod {
       "'. Expected one of: 'auto', 'reversed', 'twostage'.");
 }
 
-// Heuristic crossover between reversed traversal O(N log M) and two-stage
-// traversal O(M log N) for point-normal adjoints.
-// When a pre-built geometry tree (`field`) is supplied, two-stage skips the
-// geometry-BVH build so it wins at smaller N.
+// Empirically calibrated crossover between reversed traversal O(N log M) and
+// two-stage traversal O(M log N) for point-normal adjoints (RTX 4090, matched
+// default accuracy).
 inline auto should_use_twostage_winding(size_t geometry_count,
                                         size_t query_count,
                                         bool has_geometry_tree) -> bool {
@@ -154,14 +155,12 @@ inline auto should_use_twostage_winding(size_t geometry_count,
     return false;
   }
   if (has_geometry_tree) {
-    // Reusing an existing WindingField avoids the geometry-BVH build.
-    // Two-stage beats reversed once N >= 250k and N/M >= 0.25 (or N >= 600k).
-    return geometry_count >= 250'000 &&
-           (geometry_count * 4 >= query_count || geometry_count >= 600'000);
+    // Reusing an existing WindingField avoids the geometry-BVH build:
+    // two-stage wins once N >= 200k and N / M >= 0.75.
+    return geometry_count >= 200'000 && geometry_count * 4 >= query_count * 3;
   }
   // Without a pre-built geometry tree, two-stage also pays the BVH build.
-  return geometry_count >= 500'000 &&
-         (geometry_count * 3 >= query_count || geometry_count >= 900'000);
+  return geometry_count >= 300'000 && geometry_count >= query_count;
 }
 
 inline auto should_use_twostage_payload(size_t geometry_count,
@@ -172,11 +171,9 @@ inline auto should_use_twostage_payload(size_t geometry_count,
     return false;
   }
   // Payload two-stage accumulates D channels of order-2 rows, so the crossover
-  // sits higher than scalar winding gradients.
-  if (has_geometry_tree) {
-    return geometry_count >= 500'000 &&
-           (geometry_count * 2 >= query_count || geometry_count >= 1'200'000);
-  }
-  return geometry_count >= 1'000'000 &&
-         (geometry_count * 2 >= query_count || geometry_count >= 2'000'000);
+  // scales roughly with D.
+  const size_t dim_factor = std::max<size_t>(payload_dim_user, 2U);
+  const size_t min_n = has_geometry_tree ? 1'000'000 : 1'500'000;
+  return geometry_count >= min_n &&
+         geometry_count >= query_count * dim_factor;
 }
