@@ -2,7 +2,8 @@
 
 Mirrors :mod:`winder.torch`. Float32 CUDA arrays; triangle indices uint32.
 ``D`` = per-primitive payload dimension. Gradients w.r.t. geometry, queries,
-scalar ``epsilon``, and (payload) payload. Built on :func:`jax.custom_vjp`.
+scalar ``epsilon``, and (payload) payload. Built on :func:`jax.custom_vjp`
+using direct zero-copy DLPack interop (no CuPy or PyTorch required).
 
 Scalar ``winding_*`` output ``(M,)``; ``payload_*`` output ``(M, D)``.
 ``mode="fast"`` (BVH) or ``"brute_force"``. ``beta`` Barnes-Hut accuracy
@@ -19,7 +20,6 @@ from __future__ import annotations
 
 from typing import Literal
 
-import cupy as cp
 import jax
 import jax.numpy as jnp
 
@@ -28,6 +28,8 @@ from winder.winder_module import (  # type: ignore
     PayloadFieldAdjoint,
     WindingField,
     WindingFieldAdjoint,
+    _cuda_synchronize,
+    _empty_cuda,
     _should_use_twostage_payload,
     _should_use_twostage_winding,
     brute_force_payload_field_grad_wrt_geometry_mesh,
@@ -74,53 +76,29 @@ def _f32(x) -> jnp.ndarray:
     return jnp.asarray(x, dtype=jnp.float32)
 
 
-def _out(shape) -> cp.ndarray:
-    return cp.empty(shape, dtype=cp.float32)
+def _u32(x) -> jnp.ndarray:
+    return jnp.asarray(x, dtype=jnp.uint32)
 
 
-def _sync(x=None):
-    # `winder` CUDA calls are async; order completion before releasing inputs,
-    # outputs, engine, stream + before returning. `_STREAM = 0`.
-    try:
-        cp.cuda.Stream.null.synchronize()
-    except Exception:
-        cp.cuda.Device().synchronize()
-    if x is not None:
-        return x
+def _jax_device_id(x: jnp.ndarray) -> int:
+    dev_type, dev_id = x.__dlpack_device__()
+    if int(dev_type) != 2:  # kDLCUDA
+        raise ValueError(
+            f"winder.jax requires CUDA GPU arrays, got DLPack device ({dev_type}, {dev_id})."
+        )
+    return int(dev_id)
 
 
-# --- interop bridge ---------------------------------------------------------
-# `winder` needs caller-allocated, writable CUDA + takes CUDA inputs. JAX is
-# functional + immutable + read-only DLPack; its `jnp` outputs can't back
-# `winder`. `winder` itself allocates nothing + speaks DLPack, but *someone*
-# must provide mutable CUDA memory.
-#
-# `winder.jax` uses **CuPy** (lightweight NumPy-like GPU + DLPack) as output/
-# staging bridge, NOT torch:
-#   JAX -> CuPy (read-only share) -> winder; winder writes CuPy output in
-#   place on stream -> CuPy -> JAX.
-# CuPy owns temporaries + output; `winder` doesn't; outputs returned to JAX;
-# stream ordered + synchronized; sources + outputs + engine + stream stay alive
-# until kernels returned. (Read-only JAX *inputs* don't need aliases for this
-# bridge; JAX *outputs* still need mutable staging.)
-def _j2cp(x):
-    return cp.from_dlpack(x)
+def _alloc(shape: tuple[int, ...], dev: int):
+    return _empty_cuda([int(s) for s in shape], dev, True)
 
 
-def _cp2j(x):
-    return jax.dlpack.from_dlpack(x)
+def _buf2j(buf) -> jnp.ndarray:
+    return jax.dlpack.from_dlpack(buf)
 
 
-def _j2cp_u32(x):
-    return _j2cp(x).astype(cp.uint32, copy=False)
-
-
-def _cp_empty(shape, like=None):
-    return cp.empty(shape, dtype=cp.float32)
-
-
-def _zeros(shape):
-    return cp.zeros(shape, dtype=cp.float32)
+def _sync(dev: int) -> None:
+    _cuda_synchronize(dev)
 
 
 # ===========================================================================
@@ -139,11 +117,11 @@ def winding_mesh(
     Parameters
     ----------
     vertices : jax.Array
-        ``(V, 3)`` float32 shared vertices.
+        ``(V, 3)`` float32 shared vertices on GPU.
     triangle_indices : jax.Array
-        ``(N, 3)`` uint32 triangle indices, counter-clockwise. N triangles.
+        ``(N, 3)`` uint32 triangle indices on GPU, counter-clockwise.
     queries : jax.Array
-        ``(M, 3)`` float32 evaluation positions.
+        ``(M, 3)`` float32 evaluation positions on GPU.
     beta_forward, beta_backward : float
         Barnes-Hut accuracy; larger=slower+more precise; ``-1``=library
         default. Default ``-1.0``.
@@ -157,13 +135,9 @@ def winding_mesh(
     -------
     jax.Array
         ``(M,)`` float32 winding numbers (~1 inside, ~0 outside).
-
-    Notes
-    -----
-    Gradients flow to ``vertices``, ``queries``, scalar ``epsilon``.
     """
     v0 = _f32(vertices)
-    i0 = triangle_indices
+    i0 = _u32(triangle_indices)
     q0 = _f32(queries)
     e0 = _f32(epsilon)
     m = mode
@@ -174,47 +148,44 @@ def winding_mesh(
     @jax.custom_vjp
     def run(v, q, e):
         eps_val = float(e)
-        vt = _j2cp(v)
-        it = _j2cp_u32(i0)
-        qt = _j2cp(q)
-        out = _cp_empty((qt.shape[0],), qt)
+        dev = _jax_device_id(v)
+        jax.block_until_ready((v, i0, q))
+        _sync(dev)
+        out = _alloc((q.shape[0],), dev)
         if m == "fast":
-            WindingField(vt, it, sh).evaluate(qt, out, bf, eps_val, sh)
+            WindingField(v, i0, sh).evaluate(q, out, bf, eps_val, sh)
         else:
-            brute_force_winding_numbers_mesh(vt, it, qt, out, eps_val, sh, True)
-        _sync()
-        return _sync(_cp2j(out))
+            brute_force_winding_numbers_mesh(v, i0, q, out, eps_val, sh, True)
+        _sync(dev)
+        return _buf2j(out)
 
     def fwd(v, q, e):
         return run(v, q, e), (v, q, e)
 
     def bwd(res, g):
         v, q, e = res
-        g_t = _j2cp(_f32(g))
+        g_j = _f32(g)
         eps_val = float(e)
-        nv = v.shape[0]
-        n = i0.shape[0]
-        vt = _j2cp(v)
-        it = _j2cp_u32(i0)
-        qt = _j2cp(q)
-        sh_dev = qt.device
-        grad_v_t = _cp_empty(v.shape, vt)
-        grad_q_t = _cp_empty(q.shape, qt)
-        eps_g_t = _cp_empty((1,), qt)
+        dev = _jax_device_id(v)
+        jax.block_until_ready((v, i0, q, g_j))
+        _sync(dev)
+        grad_v = _alloc(tuple(v.shape), dev)
+        grad_q = _alloc(tuple(q.shape), dev)
+        eps_g = _alloc((1,), dev)
         if m == "fast":
-            adj = WindingFieldAdjoint(qt, g_t, sh)
-            adj.mesh_gradients(vt, it, grad_v_t, eps_g_t, bb, eps_val, sh)
-            wf = WindingField(vt, it, sh)
-            wf.query_gradients(g_t, qt, grad_q_t, bb, eps_val, sh)
+            adj = WindingFieldAdjoint(q, g_j, sh)
+            adj.mesh_gradients(v, i0, grad_v, eps_g, bb, eps_val, sh)
+            wf = WindingField(v, i0, sh)
+            wf.query_gradients(g_j, q, grad_q, bb, eps_val, sh)
         else:
             brute_force_winding_number_grad_wrt_geometry_mesh(
-                g_t, vt, it, qt, grad_v_t, eps_g_t, eps_val, sh, False
+                g_j, v, i0, q, grad_v, eps_g, eps_val, sh, False
             )
             brute_force_winding_numbers_grad_wrt_queries_mesh(
-                g_t, vt, it, qt, grad_q_t, eps_val, sh
+                g_j, v, i0, q, grad_q, eps_val, sh
             )
-        _sync()
-        return (_cp2j(grad_v_t), _cp2j(grad_q_t), _cp2j(eps_g_t)[0])
+        _sync(dev)
+        return (_buf2j(grad_v), _buf2j(grad_q), _buf2j(eps_g)[0])
 
     run.defvjp(fwd, bwd)
     return run(v0, q0, e0)
@@ -247,43 +218,44 @@ def winding_triangles(
     @jax.custom_vjp
     def run(t, q, e):
         ev = float(e)
-        tt = _j2cp(t)
-        qt = _j2cp(q)
-        out = _cp_empty((qt.shape[0],), qt)
+        dev = _jax_device_id(t)
+        jax.block_until_ready((t, q))
+        _sync(dev)
+        out = _alloc((q.shape[0],), dev)
         if m == "fast":
-            WindingField(tt, sh).evaluate(qt, out, bf, ev, sh)
+            WindingField(t, sh).evaluate(q, out, bf, ev, sh)
         else:
-            brute_force_winding_numbers_triangle_soup(tt, qt, out, ev, sh, True)
-        _sync()
-        return _sync(_cp2j(out))
+            brute_force_winding_numbers_triangle_soup(t, q, out, ev, sh, True)
+        _sync(dev)
+        return _buf2j(out)
 
     def fwd(t, q, e):
         return run(t, q, e), (t, q, e)
 
     def bwd(res, g):
         t, q, e = res
-        g_t = _j2cp(_f32(g))
+        g_j = _f32(g)
         ev = float(e)
-        n = t.shape[0]
-        tt = _j2cp(t)
-        qt = _j2cp(q)
-        grad_t_t = _cp_empty(t.shape, tt)
-        grad_q_t = _cp_empty(q.shape, qt)
-        eps_g_t = _cp_empty((1,), qt)
+        dev = _jax_device_id(t)
+        jax.block_until_ready((t, q, g_j))
+        _sync(dev)
+        grad_t = _alloc(tuple(t.shape), dev)
+        grad_q = _alloc(tuple(q.shape), dev)
+        eps_g = _alloc((1,), dev)
         if m == "fast":
-            adj = WindingFieldAdjoint(qt, g_t, sh)
-            adj.triangle_gradients(tt, grad_t_t, eps_g_t, bb, ev, sh)
-            wf = WindingField(tt, sh)
-            wf.query_gradients(g_t, qt, grad_q_t, bb, ev, sh)
+            adj = WindingFieldAdjoint(q, g_j, sh)
+            adj.triangle_gradients(t, grad_t, eps_g, bb, ev, sh)
+            wf = WindingField(t, sh)
+            wf.query_gradients(g_j, q, grad_q, bb, ev, sh)
         else:
             brute_force_winding_number_grad_wrt_geometry_triangle_soup(
-                g_t, tt, qt, grad_t_t, eps_g_t, ev, sh
+                g_j, t, q, grad_t, eps_g, ev, sh
             )
             brute_force_winding_numbers_grad_wrt_queries_triangle_soup(
-                g_t, tt, qt, grad_q_t, ev, sh
+                g_j, t, q, grad_q, ev, sh
             )
-        _sync()
-        return (_cp2j(grad_t_t), _cp2j(grad_q_t), _cp2j(eps_g_t)[0])
+        _sync(dev)
+        return (_buf2j(grad_t), _buf2j(grad_q), _buf2j(eps_g)[0])
 
     run.defvjp(fwd, bwd)
     return run(t0, q0, e0)
@@ -306,8 +278,7 @@ def winding_point_normals(
     ``points``/``scaled_normals`` ``(N,3)``; scaled_normals area-scaled
     (direction=normal, magnitude=area). ``epsilon`` ``<0`` = library default.
     ``queries`` ``(M,3)``. Returns ``(M,)``. Gradients wrt points,
-    scaled_normals, queries, epsilon. ``point_normal_gradients`` order
-    ``[i,0]=dL/d(scaled_normal)``, ``[i,1]=dL/d(point)``.
+    scaled_normals, queries, epsilon.
     ``adjoint_method`` selects ``"auto"``, ``"reversed"``, or ``"twostage"``.
     See :func:`winding_mesh`.
     """
@@ -326,54 +297,55 @@ def winding_point_normals(
     @jax.custom_vjp
     def run(p, n, q, e):
         ev = float(e)
-        pt = _j2cp(p)
-        nt = _j2cp(n)
-        qt = _j2cp(q)
-        out = _cp_empty((qt.shape[0],), qt)
+        dev = _jax_device_id(p)
+        jax.block_until_ready((p, n, q))
+        _sync(dev)
+        out = _alloc((q.shape[0],), dev)
         if m == "fast":
-            WindingField(pt, nt, sh).evaluate(qt, out, bf, ev, sh)
+            WindingField(p, n, sh).evaluate(q, out, bf, ev, sh)
         else:
-            brute_force_winding_numbers_point_normal(pt, nt, qt, out, ev, sh, True)
-        _sync()
-        return _sync(_cp2j(out))
+            brute_force_winding_numbers_point_normal(p, n, q, out, ev, sh, True)
+        _sync(dev)
+        return _buf2j(out)
 
     def fwd(p, n, q, e):
         return run(p, n, q, e), (p, n, q, e)
 
     def bwd(res, g):
         p, n, q, e = res
-        g_t = _j2cp(_f32(g))
+        g_j = _f32(g)
         ev = float(e)
-        num = p.shape[0]
-        pt = _j2cp(p)
-        nt = _j2cp(n)
-        qt = _j2cp(q)
-        both_t = _cp_empty((num, 2, 3), pt)
-        grad_q_t = _cp_empty(q.shape, qt)
-        eps_g_t = _cp_empty((1,), qt)
+        num = int(p.shape[0])
+        dev = _jax_device_id(p)
+        jax.block_until_ready((p, n, q, g_j))
+        _sync(dev)
+        both = _alloc((num, 2, 3), dev)
+        grad_q = _alloc(tuple(q.shape), dev)
+        eps_g = _alloc((1,), dev)
         if m == "fast":
-            wf = WindingField(pt, nt, sh)
+            wf = WindingField(p, n, sh)
             use_ts = am == "twostage" or (
-                am == "auto" and _should_use_twostage_winding(num, q.shape[0], True)
+                am == "auto"
+                and _should_use_twostage_winding(num, int(q.shape[0]), True)
             )
             if use_ts:
-                wf.geometry_gradients(g_t, qt, both_t, eps_g_t, bb, ev, sh, et)
+                wf.geometry_gradients(g_j, q, both, eps_g, bb, ev, sh, et)
             else:
-                adj = WindingFieldAdjoint(qt, g_t, sh)
+                adj = WindingFieldAdjoint(q, g_j, sh)
                 adj.point_normal_gradients(
-                    pt, nt, both_t, eps_g_t, bb, ev, sh, "reversed"
+                    p, n, both, eps_g, bb, ev, sh, "reversed"
                 )
-            wf.query_gradients(g_t, qt, grad_q_t, bb, ev, sh)
+            wf.query_gradients(g_j, q, grad_q, bb, ev, sh)
         else:
             brute_force_winding_number_grad_wrt_geometry_point_normal(
-                g_t, pt, nt, qt, both_t, eps_g_t, ev, sh
+                g_j, p, n, q, both, eps_g, ev, sh
             )
             brute_force_winding_numbers_grad_wrt_queries_point_normal(
-                g_t, pt, nt, qt, grad_q_t, ev, sh
+                g_j, p, n, q, grad_q, ev, sh
             )
-        _sync()
-        both_j = _cp2j(both_t)
-        return (both_j[:, 1, :], both_j[:, 0, :], _cp2j(grad_q_t), _cp2j(eps_g_t)[0])
+        _sync(dev)
+        both_j = _buf2j(both)
+        return (both_j[:, 1, :], both_j[:, 0, :], _buf2j(grad_q), _buf2j(eps_g)[0])
 
     run.defvjp(fwd, bwd)
     return run(p0, n0, q0, e0)
@@ -396,14 +368,10 @@ def payload_mesh(
 
     ``vertices`` ``(V,3)``; ``triangle_indices`` ``(N,3)`` uint32; ``payload``
     ``(N,D)`` per-triangle; ``queries`` ``(M,3)``. Returns ``(M,D)``.
-
-    ``W_c(q)=Σ_i w_i(q) v_{i,c}``; payload per-triangle; outside ``W→0``.
-    Gradients wrt **payload**, **geometry**, **queries**, **epsilon**. Field
-    affine in payload. ``mode``,``beta_*`` see :func:`winding_mesh`;
-    ``use_kahan`` compensated summation.
+    See :func:`winding_mesh`. ``use_kahan`` requests compensated summation.
     """
     v0 = _f32(vertices)
-    i0 = triangle_indices
+    i0 = _u32(triangle_indices)
     p0 = _f32(payload)
     q0 = _f32(queries)
     e0 = _f32(epsilon)
@@ -415,56 +383,51 @@ def payload_mesh(
 
     @jax.custom_vjp
     def run(v, p, q, e):
-        D = p.shape[1]
+        d_dim = int(p.shape[1])
         ev = float(e)
-        vt = _j2cp(v)
-        it = _j2cp_u32(i0)
-        pt = _j2cp(p)
-        qt = _j2cp(q)
-        out = _cp_empty((qt.shape[0], D), qt)
+        dev = _jax_device_id(v)
+        jax.block_until_ready((v, i0, p, q))
+        _sync(dev)
+        out = _alloc((q.shape[0], d_dim), dev)
         if m == "fast":
-            PayloadField(vt, it, pt, sh).evaluate(qt, out, bf, ev, sh, kah)
+            PayloadField(v, i0, p, sh).evaluate(q, out, bf, ev, sh, kah)
         else:
-            brute_force_payload_field_mesh(vt, it, pt, qt, out, ev, sh, kah)
-        _sync()
-        return _sync(_cp2j(out))
+            brute_force_payload_field_mesh(v, i0, p, q, out, ev, sh, kah)
+        _sync(dev)
+        return _buf2j(out)
 
     def fwd(v, p, q, e):
         return run(v, p, q, e), (v, p, q, e)
 
     def bwd(res, g):
         v, p, q, e = res
-        g_t = _j2cp(_f32(g))
+        g_j = _f32(g)
         ev = float(e)
-        n_tri = i0.shape[0]
-        num = n_tri
-        vt = _j2cp(v)
-        it = _j2cp_u32(i0)
-        pt = _j2cp(p)
-        qt = _j2cp(q)
-        grad_v_t = _cp_empty(v.shape, vt)
-        grad_p_t = _cp_empty(p.shape, pt)
-        grad_q_t = _cp_empty(q.shape, qt)
-        eps_g_t = _cp_empty((1,), qt)
+        dev = _jax_device_id(v)
+        jax.block_until_ready((v, i0, p, q, g_j))
+        _sync(dev)
+        grad_v = _alloc(tuple(v.shape), dev)
+        grad_p = _alloc(tuple(p.shape), dev)
+        grad_q = _alloc(tuple(q.shape), dev)
+        eps_g = _alloc((1,), dev)
         if m == "fast":
-            adj = PayloadFieldAdjoint(qt, g_t, sh)
-            adj.mesh_gradients(vt, it, pt, grad_v_t, eps_g_t, bb, ev, sh, kah)
-            a2 = PayloadFieldAdjoint(qt, g_t, sh)
-            a2.payload_gradients_mesh(vt, it, grad_p_t, bb, ev, sh, kah)
-            pf = PayloadField(vt, it, pt, sh)
-            pf.query_gradients(g_t, qt, grad_q_t, bb, ev, sh, kah)
+            adj = PayloadFieldAdjoint(q, g_j, sh)
+            adj.mesh_gradients(v, i0, p, grad_v, eps_g, bb, ev, sh, kah)
+            adj.payload_gradients_mesh(v, i0, grad_p, bb, ev, sh, kah)
+            pf = PayloadField(v, i0, p, sh)
+            pf.query_gradients(g_j, q, grad_q, bb, ev, sh, kah)
         else:
             brute_force_payload_field_grad_wrt_geometry_mesh(
-                g_t, vt, it, pt, qt, grad_v_t, eps_g_t, ev, sh, kah
+                g_j, v, i0, p, q, grad_v, eps_g, ev, sh, kah
             )
             brute_force_payload_field_grad_wrt_payload_mesh(
-                g_t, vt, it, qt, grad_p_t, ev, sh, kah
+                g_j, v, i0, q, grad_p, ev, sh, kah
             )
             brute_force_payload_field_grad_wrt_queries_mesh(
-                g_t, vt, it, pt, qt, grad_q_t, ev, sh, kah
+                g_j, v, i0, p, q, grad_q, ev, sh, kah
             )
-        _sync()
-        return (_cp2j(grad_v_t), _cp2j(grad_p_t), _cp2j(grad_q_t), _cp2j(eps_g_t)[0])
+        _sync(dev)
+        return (_buf2j(grad_v), _buf2j(grad_p), _buf2j(grad_q), _buf2j(eps_g)[0])
 
     run.defvjp(fwd, bwd)
     return run(v0, p0, q0, e0)
@@ -499,53 +462,51 @@ def payload_triangles(
 
     @jax.custom_vjp
     def run(t, p, q, e):
-        D = p.shape[1]
+        d_dim = int(p.shape[1])
         ev = float(e)
-        tt = _j2cp(t)
-        pt = _j2cp(p)
-        qt = _j2cp(q)
-        out = _cp_empty((qt.shape[0], D), qt)
+        dev = _jax_device_id(t)
+        jax.block_until_ready((t, p, q))
+        _sync(dev)
+        out = _alloc((q.shape[0], d_dim), dev)
         if m == "fast":
-            PayloadField(tt, pt, sh).evaluate(qt, out, bf, ev, sh, kah)
+            PayloadField(t, p, sh).evaluate(q, out, bf, ev, sh, kah)
         else:
-            brute_force_payload_field_triangle_soup(tt, pt, qt, out, ev, sh, kah)
-        _sync()
-        return _sync(_cp2j(out))
+            brute_force_payload_field_triangle_soup(t, p, q, out, ev, sh, kah)
+        _sync(dev)
+        return _buf2j(out)
 
     def fwd(t, p, q, e):
         return run(t, p, q, e), (t, p, q, e)
 
     def bwd(res, g):
         t, p, q, e = res
-        g_t = _j2cp(_f32(g))
+        g_j = _f32(g)
         ev = float(e)
-        n = t.shape[0]
-        tt = _j2cp(t)
-        pt = _j2cp(p)
-        qt = _j2cp(q)
-        grad_t_t = _cp_empty(t.shape, tt)
-        grad_p_t = _cp_empty(p.shape, pt)
-        grad_q_t = _cp_empty(q.shape, qt)
-        eps_g_t = _cp_empty((1,), qt)
+        dev = _jax_device_id(t)
+        jax.block_until_ready((t, p, q, g_j))
+        _sync(dev)
+        grad_t = _alloc(tuple(t.shape), dev)
+        grad_p = _alloc(tuple(p.shape), dev)
+        grad_q = _alloc(tuple(q.shape), dev)
+        eps_g = _alloc((1,), dev)
         if m == "fast":
-            adj = PayloadFieldAdjoint(qt, g_t, sh)
-            adj.triangle_gradients(tt, pt, grad_t_t, eps_g_t, bb, ev, sh, kah)
-            a2 = PayloadFieldAdjoint(qt, g_t, sh)
-            a2.payload_gradients_triangle(tt, grad_p_t, bb, ev, sh, kah)
-            pf = PayloadField(tt, pt, sh)
-            pf.query_gradients(g_t, qt, grad_q_t, bb, ev, sh, kah)
+            adj = PayloadFieldAdjoint(q, g_j, sh)
+            adj.triangle_gradients(t, p, grad_t, eps_g, bb, ev, sh, kah)
+            adj.payload_gradients_triangle(t, grad_p, bb, ev, sh, kah)
+            pf = PayloadField(t, p, sh)
+            pf.query_gradients(g_j, q, grad_q, bb, ev, sh, kah)
         else:
             brute_force_payload_field_grad_wrt_geometry_triangle_soup(
-                g_t, tt, pt, qt, grad_t_t, eps_g_t, ev, sh, kah
+                g_j, t, p, q, grad_t, eps_g, ev, sh, kah
             )
             brute_force_payload_field_grad_wrt_payload_triangle_soup(
-                g_t, tt, qt, grad_p_t, ev, sh, kah
+                g_j, t, q, grad_p, ev, sh, kah
             )
             brute_force_payload_field_grad_wrt_queries_triangle_soup(
-                g_t, tt, pt, qt, grad_q_t, ev, sh, kah
+                g_j, t, p, q, grad_q, ev, sh, kah
             )
-        _sync()
-        return (_cp2j(grad_t_t), _cp2j(grad_p_t), _cp2j(grad_q_t), _cp2j(eps_g_t)[0])
+        _sync(dev)
+        return (_buf2j(grad_t), _buf2j(grad_p), _buf2j(grad_q), _buf2j(eps_g)[0])
 
     run.defvjp(fwd, bwd)
     return run(t0, p0, q0, e0)
@@ -568,7 +529,7 @@ def payload_point_normals(
 
     ``points``/``scaled_normals`` ``(N,3)``; ``payload`` ``(N,D)``; ``queries``
     ``(M,3)``. Returns ``(M,D)``. Gradients wrt points, scaled_normals,
-    payload, queries, epsilon. ``[i,0]=dL/dn``, ``[i,1]=dL/dp``.
+    payload, queries, epsilon.
     ``adjoint_method`` selects ``"auto"``, ``"reversed"``, or ``"twostage"``
     (for ``dL/dpayload``, ``D <= 8``). See :func:`payload_mesh`.
     """
@@ -587,69 +548,68 @@ def payload_point_normals(
 
     @jax.custom_vjp
     def run(p, n, pl, q, e):
-        D = pl.shape[1]
+        d_dim = int(pl.shape[1])
         ev = float(e)
-        p_t = _j2cp(p)
-        n_t = _j2cp(n)
-        pl_t = _j2cp(pl)
-        qt = _j2cp(q)
-        out = _cp_empty((qt.shape[0], D), qt)
+        dev = _jax_device_id(p)
+        jax.block_until_ready((p, n, pl, q))
+        _sync(dev)
+        out = _alloc((q.shape[0], d_dim), dev)
         if m == "fast":
-            PayloadField(p_t, n_t, pl_t, sh).evaluate(qt, out, bf, ev, sh, kah)
+            PayloadField(p, n, pl, sh).evaluate(q, out, bf, ev, sh, kah)
         else:
-            brute_force_payload_field_point_normal(p_t, n_t, pl_t, qt, out, ev, sh, kah)
-        _sync()
-        return _sync(_cp2j(out))
+            brute_force_payload_field_point_normal(p, n, pl, q, out, ev, sh, kah)
+        _sync(dev)
+        return _buf2j(out)
 
     def fwd(p, n, pl, q, e):
         return run(p, n, pl, q, e), (p, n, pl, q, e)
 
     def bwd(res, g):
         p, n, pl, q, e = res
-        g_t = _j2cp(_f32(g))
+        g_j = _f32(g)
         ev = float(e)
-        num = p.shape[0]
-        D = pl.shape[1]
-        p_t = _j2cp(p)
-        n_t = _j2cp(n)
-        pl_t = _j2cp(pl)
-        qt = _j2cp(q)
-        both_t = _cp_empty((num, 2, 3), p_t)
-        grad_payload_t = _cp_empty(pl.shape, pl_t)
-        grad_q_t = _cp_empty(q.shape, qt)
-        eps_g_t = _cp_empty((1,), qt)
+        num = int(p.shape[0])
+        d_dim = int(pl.shape[1])
+        dev = _jax_device_id(p)
+        jax.block_until_ready((p, n, pl, q, g_j))
+        _sync(dev)
+        both = _alloc((num, 2, 3), dev)
+        grad_payload = _alloc(tuple(pl.shape), dev)
+        grad_q = _alloc(tuple(q.shape), dev)
+        eps_g = _alloc((1,), dev)
         if m == "fast":
-            adj = PayloadFieldAdjoint(qt, g_t, sh)
-            adj.point_normal_gradients(p_t, n_t, pl_t, both_t, eps_g_t, bb, ev, sh, kah)
-            pf = PayloadField(p_t, n_t, pl_t, sh)
+            adj = PayloadFieldAdjoint(q, g_j, sh)
+            adj.point_normal_gradients(p, n, pl, both, eps_g, bb, ev, sh, kah)
+            pf = PayloadField(p, n, pl, sh)
             use_ts = am == "twostage" or (
-                am == "auto" and _should_use_twostage_payload(num, q.shape[0], D, True)
+                am == "auto"
+                and _should_use_twostage_payload(num, int(q.shape[0]), d_dim, True)
             )
             if use_ts:
-                pf.payload_gradients(g_t, qt, grad_payload_t, bb, ev, sh)
+                pf.payload_gradients(g_j, q, grad_payload, bb, ev, sh)
             else:
                 adj.payload_gradients_point_normal(
-                    p_t, n_t, grad_payload_t, bb, ev, sh, kah, "reversed"
+                    p, n, grad_payload, bb, ev, sh, kah, "reversed"
                 )
-            pf.query_gradients(g_t, qt, grad_q_t, bb, ev, sh, kah)
+            pf.query_gradients(g_j, q, grad_q, bb, ev, sh, kah)
         else:
             brute_force_payload_field_grad_wrt_geometry_point_normal(
-                g_t, p_t, n_t, pl_t, qt, both_t, eps_g_t, ev, sh, kah
+                g_j, p, n, pl, q, both, eps_g, ev, sh, kah
             )
             brute_force_payload_field_grad_wrt_payload_point_normal(
-                g_t, p_t, n_t, qt, grad_payload_t, ev, sh, kah
+                g_j, p, n, q, grad_payload, ev, sh, kah
             )
             brute_force_payload_field_grad_wrt_queries_point_normal(
-                g_t, p_t, n_t, pl_t, qt, grad_q_t, ev, sh, kah
+                g_j, p, n, pl, q, grad_q, ev, sh, kah
             )
-        _sync()
-        both_j = _cp2j(both_t)
+        _sync(dev)
+        both_j = _buf2j(both)
         return (
             both_j[:, 1, :],
             both_j[:, 0, :],
-            _cp2j(grad_payload_t),
-            _cp2j(grad_q_t),
-            _cp2j(eps_g_t)[0],
+            _buf2j(grad_payload),
+            _buf2j(grad_q),
+            _buf2j(eps_g)[0],
         )
 
     run.defvjp(fwd, bwd)
@@ -667,57 +627,52 @@ def winding_mesh_epsilon(
     epsilon=0.004,
     mode="fast",
 ):
-    r"""Gradient w.r.t. ``epsilon`` ONLY for an indexed triangle mesh.
-    Returns scalar. ``grad_output`` ``(M,)``. ``mode`` fast/brute_force.
-    BVH ``mesh_epsilon_gradient``; brute ``brute_force_winding_number_grad_wrt_epsilon_mesh``.
-    Skips per-primitive output accumulation + scatter.
-    """
-    v0 = _f32(vertices)
-    i0 = triangle_indices
-    q0 = _f32(queries)
-    g0 = _f32(grad_output)
-    e = float(epsilon)
+    r"""Gradient w.r.t. ``epsilon`` ONLY for an indexed triangle mesh. Returns scalar."""
+    v = _f32(vertices)
+    i = _u32(triangle_indices)
+    q = _f32(queries)
+    g = _f32(grad_output)
+    ev = float(epsilon)
     b = float(beta)
-    m = mode
     sh = _STREAM
-    vt = _j2cp(v0)
-    it = _j2cp_u32(i0)
-    qt = _j2cp(q0)
-    g_t = _j2cp(g0)
-    eps = _cp_empty((1,), qt)
-    if m == "fast":
-        adj = WindingFieldAdjoint(qt, g_t, sh)
-        adj.mesh_epsilon_gradient(vt, it, eps, b, e, sh)
+    dev = _jax_device_id(v)
+    jax.block_until_ready((v, i, q, g))
+    _sync(dev)
+    eps = _alloc((1,), dev)
+    if mode == "fast":
+        adj = WindingFieldAdjoint(q, g, sh)
+        adj.mesh_epsilon_gradient(v, i, eps, b, ev, sh)
     else:
-        brute_force_winding_number_grad_wrt_epsilon_mesh(g_t, vt, it, qt, eps, e, sh, False)
-    _sync(eps)
-    return _cp2j(eps[0])
+        brute_force_winding_number_grad_wrt_epsilon_mesh(
+            g, v, i, q, eps, ev, sh, False
+        )
+    _sync(dev)
+    return _buf2j(eps)[0]
 
 
 def winding_triangles_epsilon(
     triangles, queries, grad_output, *, beta=-1.0, epsilon=0.004, mode="fast"
 ):
-    r"""Gradient w.r.t. ``epsilon`` ONLY for an explicit triangle soup. Returns scalar. See :func:`winding_mesh_epsilon`."""
-    t0 = _f32(triangles)
-    q0 = _f32(queries)
-    g0 = _f32(grad_output)
-    e = float(epsilon)
+    r"""Gradient w.r.t. ``epsilon`` ONLY for an explicit triangle soup. Returns scalar."""
+    t = _f32(triangles)
+    q = _f32(queries)
+    g = _f32(grad_output)
+    ev = float(epsilon)
     b = float(beta)
-    m = mode
     sh = _STREAM
-    tt = _j2cp(t0)
-    qt = _j2cp(q0)
-    g_t = _j2cp(g0)
-    eps = _cp_empty((1,), qt)
-    if m == "fast":
-        adj = WindingFieldAdjoint(qt, g_t, sh)
-        adj.triangle_epsilon_gradient(tt, eps, b, e, sh)
+    dev = _jax_device_id(t)
+    jax.block_until_ready((t, q, g))
+    _sync(dev)
+    eps = _alloc((1,), dev)
+    if mode == "fast":
+        adj = WindingFieldAdjoint(q, g, sh)
+        adj.triangle_epsilon_gradient(t, eps, b, ev, sh)
     else:
         brute_force_winding_number_grad_wrt_epsilon_triangle_soup(
-            g_t, tt, qt, eps, e, sh, False
+            g, t, q, eps, ev, sh, False
         )
-    _sync(eps)
-    return _cp2j(eps[0])
+    _sync(dev)
+    return _buf2j(eps)[0]
 
 
 def winding_point_normals_epsilon(
@@ -730,29 +685,27 @@ def winding_point_normals_epsilon(
     epsilon=-1.0,
     mode="fast",
 ):
-    r"""Gradient w.r.t. ``epsilon`` ONLY for an oriented point cloud. Returns scalar. See :func:`winding_mesh_epsilon`."""
-    p0 = _f32(points)
-    n0 = _f32(scaled_normals)
-    q0 = _f32(queries)
-    g0 = _f32(grad_output)
-    e = float(epsilon)
+    r"""Gradient w.r.t. ``epsilon`` ONLY for an oriented point cloud. Returns scalar."""
+    p = _f32(points)
+    n = _f32(scaled_normals)
+    q = _f32(queries)
+    g = _f32(grad_output)
+    ev = float(epsilon)
     b = float(beta)
-    m = mode
     sh = _STREAM
-    pt = _j2cp(p0)
-    nt = _j2cp(n0)
-    qt = _j2cp(q0)
-    g_t = _j2cp(g0)
-    eps = _cp_empty((1,), qt)
-    if m == "fast":
-        adj = WindingFieldAdjoint(qt, g_t, sh)
-        adj.point_normal_epsilon_gradient(pt, nt, eps, b, e, sh)
+    dev = _jax_device_id(p)
+    jax.block_until_ready((p, n, q, g))
+    _sync(dev)
+    eps = _alloc((1,), dev)
+    if mode == "fast":
+        adj = WindingFieldAdjoint(q, g, sh)
+        adj.point_normal_epsilon_gradient(p, n, eps, b, ev, sh)
     else:
         brute_force_winding_number_grad_wrt_epsilon_point_normal(
-            g_t, pt, nt, qt, eps, e, sh, False
+            g, p, n, q, eps, ev, sh, False
         )
-    _sync(eps)
-    return _cp2j(eps[0])
+    _sync(dev)
+    return _buf2j(eps)[0]
 
 
 __all__ = [

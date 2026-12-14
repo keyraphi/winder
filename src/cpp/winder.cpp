@@ -3,12 +3,15 @@
 #include "kernels/payload.cuh"
 #include "payload_backend.h"
 #include "payload_gradient_backend.h"
+#include "utils.h"
 #include "vec3.h"
 #include "winder_brute_force.h"
 #include "winding_numbers_backend.h"
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <cuda_runtime_api.h>
 #include <format>
 #include <memory>
 #include <nanobind/nanobind.h>
@@ -24,25 +27,104 @@ namespace nb = nanobind;
 using namespace nb::literals;
 
 // Device-specific type aliases with exact constraints
+// Read-only inputs use `const` element types so nanobind accepts read-only
+// DLPack arrays (e.g. JAX Array / TensorFlow Tensor) zero-copy.
 using Vec3_t = nb::ndarray<nb::array_api, float, nb::shape<-1, 3>, nb::c_contig,
                            nb::device::cuda>;
-using Triangle_t = nb::ndarray<nb::array_api, float, nb::shape<-1, 3, 3>,
+using ConstVec3_t = nb::ndarray<nb::array_api, const float, nb::shape<-1, 3>,
+                                nb::c_contig, nb::device::cuda>;
+using Triangle_t = nb::ndarray<nb::array_api, const float, nb::shape<-1, 3, 3>,
                                nb::c_contig, nb::device::cuda>;
-using TriangleIdx_t = nb::ndarray<nb::array_api, uint32_t, nb::shape<-1, 3>,
-                                  nb::c_contig, nb::device::cuda>;
+using TriangleIdx_t = nb::ndarray<nb::array_api, const uint32_t,
+                                  nb::shape<-1, 3>, nb::c_contig,
+                                  nb::device::cuda>;
 using Scalar_t = nb::ndarray<nb::array_api, float, nb::shape<-1>, nb::c_contig,
                              nb::device::cuda>;
+using ConstScalar_t = nb::ndarray<nb::array_api, const float, nb::shape<-1>,
+                                  nb::c_contig, nb::device::cuda>;
 using SingleScalar_t = nb::ndarray<nb::array_api, float, nb::shape<1>,
                                    nb::c_contig, nb::device::cuda>;
 using Payload_t = nb::ndarray<nb::array_api, float, nb::shape<-1, -1>,
                               nb::c_contig, nb::device::cuda>;
+using ConstPayload_t = nb::ndarray<nb::array_api, const float,
+                                   nb::shape<-1, -1>, nb::c_contig,
+                                   nb::device::cuda>;
 using GradResult_t = nb::ndarray<nb::array_api, float, nb::shape<-1, -1, 3>,
                                  nb::c_contig, nb::device::cuda>;
 using VertexGradResult_t = nb::ndarray<nb::array_api, float, nb::shape<-1, 3>,
                                        nb::c_contig, nb::device::cuda>;
 
+namespace {
+
+struct OwnedCudaBuffer {
+  void *ptr;
+  int device_id;
+};
+
+auto empty_cuda_f32(const std::vector<size_t> &shape, int device_id = 0,
+                    bool zero = false)
+    -> nb::ndarray<float, nb::device::cuda, nb::c_contig> {
+  size_t count = 1;
+  for (size_t dim : shape) {
+    count *= dim;
+  }
+  const size_t alloc_bytes = std::max<size_t>(count, 1) * sizeof(float);
+  ScopedCudaDevice guard(device_id);
+  void *ptr = nullptr;
+  cudaError_t err = cudaMalloc(&ptr, alloc_bytes);
+  if (err != cudaSuccess) {
+    throw std::runtime_error(std::string("cudaMalloc failed: ") +
+                             cudaGetErrorString(err));
+  }
+  if (zero && count > 0) {
+    err = cudaMemset(ptr, 0, count * sizeof(float));
+    if (err != cudaSuccess) {
+      cudaFree(ptr);
+      throw std::runtime_error(std::string("cudaMemset failed: ") +
+                               cudaGetErrorString(err));
+    }
+  }
+  auto *owned = new OwnedCudaBuffer{ptr, device_id};
+  nb::capsule owner(owned, [](void *p) noexcept {
+    auto *b = static_cast<OwnedCudaBuffer *>(p);
+    if (b->ptr != nullptr) {
+      int prev_dev = 0;
+      if (cudaGetDevice(&prev_dev) == cudaSuccess && prev_dev != b->device_id) {
+        cudaSetDevice(b->device_id);
+        cudaFree(b->ptr);
+        cudaSetDevice(prev_dev);
+      } else {
+        cudaFree(b->ptr);
+      }
+    }
+    delete b;
+  });
+  return nb::ndarray<float, nb::device::cuda, nb::c_contig>(
+      static_cast<float *>(ptr), shape.size(), shape.data(), owner, nullptr,
+      nb::dtype<float>(), nb::device::cuda::value, device_id);
+}
+
+auto cuda_synchronize(int device_id = -1) -> void {
+  if (device_id >= 0) {
+    ScopedCudaDevice guard(device_id);
+    cudaError_t err = cudaDeviceSynchronize();
+    if (err != cudaSuccess) {
+      throw std::runtime_error(std::string("cudaDeviceSynchronize failed: ") +
+                               cudaGetErrorString(err));
+    }
+    return;
+  }
+  cudaError_t err = cudaDeviceSynchronize();
+  if (err != cudaSuccess) {
+    throw std::runtime_error(std::string("cudaDeviceSynchronize failed: ") +
+                             cudaGetErrorString(err));
+  }
+}
+
+} // namespace
+
 auto brute_force_winding_numbers(
-    const Vec3_t &points, const Vec3_t &scaled_normals, const Vec3_t &queries,
+    const ConstVec3_t &points, const ConstVec3_t &scaled_normals, const ConstVec3_t &queries,
     Scalar_t &out_winding_numbers, float epsilon = 0.004,
     const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (points.device_id() != scaled_normals.device_id()) {
@@ -67,9 +149,9 @@ auto brute_force_winding_numbers(
                                 epsilon, points.device_id(), stream, use_kahan);
 }
 
-auto brute_force_winding_numbers(const Vec3_t &vertices,
+auto brute_force_winding_numbers(const ConstVec3_t &vertices,
                                  const TriangleIdx_t &triangle_indices,
-                                 const Vec3_t &queries,
+                                 const ConstVec3_t &queries,
                                  Scalar_t &out_winding_numbers,
                                  float epsilon = 0.004F,
                                  const uint64_t stream = 0,
@@ -98,7 +180,7 @@ auto brute_force_winding_numbers(const Vec3_t &vertices,
 }
 
 auto brute_force_winding_numbers(const Triangle_t &triangles,
-                                 const Vec3_t &queries,
+                                 const ConstVec3_t &queries,
                                  Scalar_t &out_winding_numbers,
                                  float epsilon = 0.004F,
                                  const uint64_t stream = 0,
@@ -119,9 +201,9 @@ auto brute_force_winding_numbers(const Triangle_t &triangles,
                             triangles.device_id(), stream, use_kahan);
 }
 
-auto brute_force_payload_field(const Vec3_t &points,
-                               const Vec3_t &scaled_normals,
-                               const Payload_t &payload, const Vec3_t &queries,
+auto brute_force_payload_field(const ConstVec3_t &points,
+                               const ConstVec3_t &scaled_normals,
+                               const ConstPayload_t &payload, const ConstVec3_t &queries,
                                Payload_t &out_payload, float epsilon = 0.004,
                                const uint64_t stream = 0,
                                const bool use_kahan = false) -> void {
@@ -163,9 +245,9 @@ auto brute_force_payload_field(const Vec3_t &points,
       epsilon, points.device_id(), stream, use_kahan);
 }
 
-auto brute_force_payload_field(const Vec3_t &vertices,
+auto brute_force_payload_field(const ConstVec3_t &vertices,
                                const TriangleIdx_t &triangle_indices,
-                               const Payload_t &payload, const Vec3_t &queries,
+                               const ConstPayload_t &payload, const ConstVec3_t &queries,
                                Payload_t &out_payload, float epsilon = 0.004F,
                                const uint64_t stream = 0,
                                const bool use_kahan = false) -> void {
@@ -201,7 +283,7 @@ auto brute_force_payload_field(const Vec3_t &vertices,
 }
 
 auto brute_force_payload_field(const Triangle_t &triangles,
-                               const Payload_t &payload, const Vec3_t &queries,
+                               const ConstPayload_t &payload, const ConstVec3_t &queries,
                                Payload_t &out_payload, float epsilon = 0.004F,
                                const uint64_t stream = 0,
                                const bool use_kahan = false) -> void {
@@ -228,8 +310,8 @@ auto brute_force_payload_field(const Triangle_t &triangles,
 }
 
 auto brute_force_winding_number_gradients_wrt_geometry(
-    const Scalar_t &grad_output, const Vec3_t &points,
-    const Vec3_t &scaled_normals, const Vec3_t &queries,
+    const ConstScalar_t &grad_output, const ConstVec3_t &points,
+    const ConstVec3_t &scaled_normals, const ConstVec3_t &queries,
     GradResult_t &output_gradients, SingleScalar_t &epsilon_gradient,
     float epsilon = 0.004F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
@@ -270,8 +352,8 @@ auto brute_force_winding_number_gradients_wrt_geometry(
 }
 
 auto brute_force_winding_number_gradients_wrt_geometry(
-    const Scalar_t &grad_output, const Vec3_t &vertices,
-    const TriangleIdx_t &triangle_indices, const Vec3_t &queries,
+    const ConstScalar_t &grad_output, const ConstVec3_t &vertices,
+    const TriangleIdx_t &triangle_indices, const ConstVec3_t &queries,
     VertexGradResult_t &output_gradients, SingleScalar_t &epsilon_gradient,
     float epsilon = 0.004F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
@@ -306,8 +388,8 @@ auto brute_force_winding_number_gradients_wrt_geometry(
 }
 
 auto brute_force_winding_number_gradients_wrt_geometry(
-    const Scalar_t &grad_output, const Triangle_t &triangles,
-    const Vec3_t &queries, GradResult_t &output_gradients,
+    const ConstScalar_t &grad_output, const Triangle_t &triangles,
+    const ConstVec3_t &queries, GradResult_t &output_gradients,
     SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
     const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (triangles.device_id() != grad_output.device_id()) {
@@ -339,8 +421,8 @@ auto brute_force_winding_number_gradients_wrt_geometry(
 }
 
 auto brute_force_winding_number_grad_wrt_epsilon_point_normal(
-    const Scalar_t &grad_output, const Vec3_t &points,
-    const Vec3_t &scaled_normals, const Vec3_t &queries,
+    const ConstScalar_t &grad_output, const ConstVec3_t &points,
+    const ConstVec3_t &scaled_normals, const ConstVec3_t &queries,
     SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
     const uint64_t stream = 0, const bool use_kahan = true) -> void {
   brute_force_winding_number_gradients_wrt_point_normal_impl(
@@ -350,8 +432,8 @@ auto brute_force_winding_number_grad_wrt_epsilon_point_normal(
 }
 
 auto brute_force_winding_number_grad_wrt_epsilon_mesh(
-    const Scalar_t &grad_output, const Vec3_t &vertices,
-    const TriangleIdx_t &triangle_indices, const Vec3_t &queries,
+    const ConstScalar_t &grad_output, const ConstVec3_t &vertices,
+    const TriangleIdx_t &triangle_indices, const ConstVec3_t &queries,
     SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
     const uint64_t stream = 0, const bool use_kahan = true) -> void {
   brute_force_winding_number_gradients_wrt_mesh_impl(
@@ -362,8 +444,8 @@ auto brute_force_winding_number_grad_wrt_epsilon_mesh(
 }
 
 auto brute_force_winding_number_grad_wrt_epsilon_triangle_soup(
-    const Scalar_t &grad_output, const Triangle_t &triangles,
-    const Vec3_t &queries, SingleScalar_t &epsilon_gradient,
+    const ConstScalar_t &grad_output, const Triangle_t &triangles,
+    const ConstVec3_t &queries, SingleScalar_t &epsilon_gradient,
     float epsilon = 0.004F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
   brute_force_winding_number_gradients_wrt_triangle_impl(
@@ -373,8 +455,8 @@ auto brute_force_winding_number_grad_wrt_epsilon_triangle_soup(
 }
 
 auto brute_force_winding_number_grad_wrt_queries(
-    const Scalar_t &grad_output, const Vec3_t &points,
-    const Vec3_t &scaled_normals, const Vec3_t &queries,
+    const ConstScalar_t &grad_output, const ConstVec3_t &points,
+    const ConstVec3_t &scaled_normals, const ConstVec3_t &queries,
     Vec3_t &query_gradients, float epsilon = 0.004F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
   if (points.device_id() != grad_output.device_id()) {
@@ -415,8 +497,8 @@ auto brute_force_winding_number_grad_wrt_queries(
 }
 
 auto brute_force_winding_number_grad_wrt_queries(
-    const Scalar_t &grad_output, const Triangle_t &triangles,
-    const Vec3_t &queries, Vec3_t &query_gradients, float epsilon = 0.004F,
+    const ConstScalar_t &grad_output, const Triangle_t &triangles,
+    const ConstVec3_t &queries, Vec3_t &query_gradients, float epsilon = 0.004F,
     const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (triangles.device_id() != grad_output.device_id()) {
     throw std::runtime_error(
@@ -448,8 +530,8 @@ auto brute_force_winding_number_grad_wrt_queries(
 }
 
 auto brute_force_winding_number_grad_wrt_queries(
-    const Scalar_t &grad_output, const Vec3_t &vertices,
-    const TriangleIdx_t &triangle_indices, const Vec3_t &queries,
+    const ConstScalar_t &grad_output, const ConstVec3_t &vertices,
+    const TriangleIdx_t &triangle_indices, const ConstVec3_t &queries,
     Vec3_t &query_gradients, float epsilon = 0.004F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
   if (vertices.device_id() != grad_output.device_id()) {
@@ -484,8 +566,8 @@ auto brute_force_winding_number_grad_wrt_queries(
 
 // PAYLOAD GRADIENTS
 auto brute_force_payload_field_grad_wrt_payload(
-    const Payload_t &grad_output, const Vec3_t &points,
-    const Vec3_t &scaled_normals, const Vec3_t &queries,
+    const ConstPayload_t &grad_output, const ConstVec3_t &points,
+    const ConstVec3_t &scaled_normals, const ConstVec3_t &queries,
     Payload_t &out_gradients, float epsilon = 0.004F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
   if (points.device_id() != scaled_normals.device_id()) {
@@ -527,8 +609,8 @@ auto brute_force_payload_field_grad_wrt_payload(
 }
 
 auto brute_force_payload_field_grad_wrt_payload(
-    const Payload_t &grad_output, const Vec3_t &vertices,
-    const TriangleIdx_t &triangle_indices, const Vec3_t &queries,
+    const ConstPayload_t &grad_output, const ConstVec3_t &vertices,
+    const TriangleIdx_t &triangle_indices, const ConstVec3_t &queries,
     Payload_t &out_gradients, float epsilon = 0.004F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
   if (vertices.device_id() != triangle_indices.device_id()) {
@@ -567,8 +649,8 @@ auto brute_force_payload_field_grad_wrt_payload(
 }
 
 auto brute_force_payload_field_grad_wrt_payload(
-    const Payload_t &grad_output, const Triangle_t &triangles,
-    const Vec3_t &queries, Payload_t &out_gradients, float epsilon = 0.004F,
+    const ConstPayload_t &grad_output, const Triangle_t &triangles,
+    const ConstVec3_t &queries, Payload_t &out_gradients, float epsilon = 0.004F,
     const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (triangles.device_id() != grad_output.device_id()) {
     throw std::runtime_error(
@@ -602,9 +684,9 @@ auto brute_force_payload_field_grad_wrt_payload(
 
 // PAYLOAD GRADIENTS WRT GEOMETRY
 auto brute_force_payload_field_grad_wrt_geometry(
-    const Payload_t &grad_output, const Vec3_t &points,
-    const Vec3_t &scaled_normals, const Payload_t &payload,
-    const Vec3_t &queries, GradResult_t &output_gradients,
+    const ConstPayload_t &grad_output, const ConstVec3_t &points,
+    const ConstVec3_t &scaled_normals, const ConstPayload_t &payload,
+    const ConstVec3_t &queries, GradResult_t &output_gradients,
     SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
     const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (points.device_id() != scaled_normals.device_id()) {
@@ -658,9 +740,9 @@ auto brute_force_payload_field_grad_wrt_geometry(
 }
 
 auto brute_force_payload_field_grad_wrt_geometry(
-    const Payload_t &grad_output, const Vec3_t &vertices,
-    const TriangleIdx_t &triangle_indices, const Payload_t &payload,
-    const Vec3_t &queries, VertexGradResult_t &output_gradients,
+    const ConstPayload_t &grad_output, const ConstVec3_t &vertices,
+    const TriangleIdx_t &triangle_indices, const ConstPayload_t &payload,
+    const ConstVec3_t &queries, VertexGradResult_t &output_gradients,
     SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
     const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (vertices.device_id() != triangle_indices.device_id()) {
@@ -711,8 +793,8 @@ auto brute_force_payload_field_grad_wrt_geometry(
 }
 
 auto brute_force_payload_field_grad_wrt_geometry(
-    const Payload_t &grad_output, const Triangle_t &triangles,
-    const Payload_t &payload, const Vec3_t &queries,
+    const ConstPayload_t &grad_output, const Triangle_t &triangles,
+    const ConstPayload_t &payload, const ConstVec3_t &queries,
     GradResult_t &output_gradients, SingleScalar_t &epsilon_gradient,
     float epsilon = 0.004F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
@@ -760,9 +842,9 @@ auto brute_force_payload_field_grad_wrt_geometry(
 
 // PAYLOAD GRADIENTS WRT EPSILON (epsilon-only, no per-primitive outputs)
 auto brute_force_payload_field_grad_wrt_epsilon_point_normal(
-    const Payload_t &grad_output, const Vec3_t &points,
-    const Vec3_t &scaled_normals, const Payload_t &payload,
-    const Vec3_t &queries, SingleScalar_t &epsilon_gradient,
+    const ConstPayload_t &grad_output, const ConstVec3_t &points,
+    const ConstVec3_t &scaled_normals, const ConstPayload_t &payload,
+    const ConstVec3_t &queries, SingleScalar_t &epsilon_gradient,
     float epsilon = 0.004F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
   if (points.device_id() != scaled_normals.device_id()) {
@@ -809,9 +891,9 @@ auto brute_force_payload_field_grad_wrt_epsilon_point_normal(
 }
 
 auto brute_force_payload_field_grad_wrt_epsilon_mesh(
-    const Payload_t &grad_output, const Vec3_t &vertices,
-    const TriangleIdx_t &triangle_indices, const Payload_t &payload,
-    const Vec3_t &queries, SingleScalar_t &epsilon_gradient,
+    const ConstPayload_t &grad_output, const ConstVec3_t &vertices,
+    const TriangleIdx_t &triangle_indices, const ConstPayload_t &payload,
+    const ConstVec3_t &queries, SingleScalar_t &epsilon_gradient,
     float epsilon = 0.004F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
   if (vertices.device_id() != triangle_indices.device_id()) {
@@ -855,8 +937,8 @@ auto brute_force_payload_field_grad_wrt_epsilon_mesh(
 }
 
 auto brute_force_payload_field_grad_wrt_epsilon_triangle_soup(
-    const Payload_t &grad_output, const Triangle_t &triangles,
-    const Payload_t &payload, const Vec3_t &queries,
+    const ConstPayload_t &grad_output, const Triangle_t &triangles,
+    const ConstPayload_t &payload, const ConstVec3_t &queries,
     SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
     const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (triangles.device_id() != payload.device_id()) {
@@ -896,9 +978,9 @@ auto brute_force_payload_field_grad_wrt_epsilon_triangle_soup(
 
 // PAYLOAD GRADIENTS WRT QUERIES
 auto brute_force_payload_field_grad_wrt_queries(
-    const Payload_t &grad_output, const Vec3_t &points,
-    const Vec3_t &scaled_normals, const Payload_t &payload,
-    const Vec3_t &queries, Vec3_t &query_gradients, float epsilon = 0.004F,
+    const ConstPayload_t &grad_output, const ConstVec3_t &points,
+    const ConstVec3_t &scaled_normals, const ConstPayload_t &payload,
+    const ConstVec3_t &queries, Vec3_t &query_gradients, float epsilon = 0.004F,
     const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (points.device_id() != scaled_normals.device_id()) {
     throw std::runtime_error(
@@ -950,9 +1032,9 @@ auto brute_force_payload_field_grad_wrt_queries(
 }
 
 auto brute_force_payload_field_grad_wrt_queries(
-    const Payload_t &grad_output, const Vec3_t &vertices,
-    const TriangleIdx_t &triangle_indices, const Payload_t &payload,
-    const Vec3_t &queries, Vec3_t &query_gradients, float epsilon = 0.004F,
+    const ConstPayload_t &grad_output, const ConstVec3_t &vertices,
+    const TriangleIdx_t &triangle_indices, const ConstPayload_t &payload,
+    const ConstVec3_t &queries, Vec3_t &query_gradients, float epsilon = 0.004F,
     const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (vertices.device_id() != triangle_indices.device_id()) {
     throw std::runtime_error(
@@ -1001,8 +1083,8 @@ auto brute_force_payload_field_grad_wrt_queries(
 }
 
 auto brute_force_payload_field_grad_wrt_queries(
-    const Payload_t &grad_output, const Triangle_t &triangles,
-    const Payload_t &payload, const Vec3_t &queries, Vec3_t &query_gradients,
+    const ConstPayload_t &grad_output, const Triangle_t &triangles,
+    const ConstPayload_t &payload, const ConstVec3_t &queries, Vec3_t &query_gradients,
     float epsilon = 0.004F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
   if (triangles.device_id() != payload.device_id()) {
@@ -1057,7 +1139,7 @@ public:
     is_backend_triangle = true;
   }
 
-  WindingField(const Vec3_t &vertices, const TriangleIdx_t &triangle_indices,
+  WindingField(const ConstVec3_t &vertices, const TriangleIdx_t &triangle_indices,
                const uint64_t stream) {
     if (vertices.device_id() != triangle_indices.device_id()) {
       throw std::runtime_error(
@@ -1070,7 +1152,7 @@ public:
   }
 
   // --- Point Cloud Constructor ---
-  WindingField(const Vec3_t &points, const Vec3_t &normals,
+  WindingField(const ConstVec3_t &points, const ConstVec3_t &normals,
                const uint64_t stream) {
     if (points.device_id() != normals.device_id()) {
       throw std::runtime_error(
@@ -1087,7 +1169,7 @@ public:
     is_backend_triangle = false;
   }
 
-  auto evaluate(const Vec3_t &queries, Scalar_t &out_winding_numbers,
+  auto evaluate(const ConstVec3_t &queries, Scalar_t &out_winding_numbers,
                 const float beta = -1.F, const float epsilon = 0.004F,
                 const size_t stream = 0) -> void {
     size_t n = queries.shape(0);
@@ -1101,7 +1183,7 @@ public:
     }
   }
 
-  auto query_gradients(const Scalar_t &grad_output, const Vec3_t &queries,
+  auto query_gradients(const ConstScalar_t &grad_output, const ConstVec3_t &queries,
                        Vec3_t &out_query_gradients, const float beta = -1.F,
                        const float epsilon = 0.004F, const size_t stream = 0)
       -> void {
@@ -1116,7 +1198,7 @@ public:
     }
   }
 
-  auto geometry_gradients(const Scalar_t &grad_output, const Vec3_t &queries,
+  auto geometry_gradients(const ConstScalar_t &grad_output, const ConstVec3_t &queries,
                           GradResult_t &out_gradients,
                           SingleScalar_t &epsilon_gradient,
                           const float beta = -1.F, const float epsilon = 0.004F,
@@ -1196,7 +1278,7 @@ private:
 
 class WindingFieldAdjoint {
 public:
-  WindingFieldAdjoint(const Vec3_t &queries, const Scalar_t &grad_output,
+  WindingFieldAdjoint(const ConstVec3_t &queries, const ConstScalar_t &grad_output,
                       const uint64_t stream = 0)
       : m_impl{WindingFieldAdjointImpl(queries.shape(0), queries.device_id(),
                                        stream)} {
@@ -1214,8 +1296,8 @@ public:
   ~WindingFieldAdjoint() = default;
 
   // PointNormal
-  auto point_normal_gradients(const Vec3_t &points,
-                              const Vec3_t &scaled_normals,
+  auto point_normal_gradients(const ConstVec3_t &points,
+                              const ConstVec3_t &scaled_normals,
                               GradResult_t &output_gradients,
                               SingleScalar_t &epsilon_gradient,
                               float beta = -1.F, float epsilon = 0.004F,
@@ -1254,7 +1336,7 @@ public:
   }
 
   // Mesh
-  auto mesh_gradients(const Vec3_t &vertices,
+  auto mesh_gradients(const ConstVec3_t &vertices,
                       const TriangleIdx_t &triangle_indices,
                       VertexGradResult_t &output_gradients,
                       SingleScalar_t &epsilon_gradient, float beta = -1.F,
@@ -1299,8 +1381,8 @@ public:
   }
 
   // Epsilon-only gradients (no per-primitive output accumulation or scatter)
-  auto point_normal_epsilon_gradient(const Vec3_t &points,
-                                     const Vec3_t &scaled_normals,
+  auto point_normal_epsilon_gradient(const ConstVec3_t &points,
+                                     const ConstVec3_t &scaled_normals,
                                      SingleScalar_t &epsilon_gradient,
                                      float beta = -1.F, float epsilon = 0.004F,
                                      const uint64_t stream = 0) -> void {
@@ -1308,7 +1390,7 @@ public:
         points.data(), scaled_normals.data(), points.shape(0), nullptr,
         epsilon_gradient.data(), beta, epsilon, stream, false);
   }
-  auto mesh_epsilon_gradient(const Vec3_t &vertices,
+  auto mesh_epsilon_gradient(const ConstVec3_t &vertices,
                              const TriangleIdx_t &triangle_indices,
                              SingleScalar_t &epsilon_gradient,
                              float beta = -1.F, float epsilon = 0.004F,
@@ -1489,22 +1571,22 @@ auto dispatch_payload_dim(uint32_t d, F &&f)
 class PayloadField {
 public:
   // --- Triangle soup ---
-  PayloadField(const Triangle_t &triangles, const Payload_t &payload,
+  PayloadField(const Triangle_t &triangles, const ConstPayload_t &payload,
                const uint64_t stream = 0)
       : m_impl{make_triangle_impl(triangles, payload, stream)} {}
 
   // --- Shared-vertex mesh ---
-  PayloadField(const Vec3_t &vertices, const TriangleIdx_t &triangle_indices,
-               const Payload_t &payload, const uint64_t stream = 0)
+  PayloadField(const ConstVec3_t &vertices, const TriangleIdx_t &triangle_indices,
+               const ConstPayload_t &payload, const uint64_t stream = 0)
       : m_impl{make_mesh_impl(vertices, triangle_indices, payload, stream)} {}
 
   // --- Point cloud ---
-  PayloadField(const Vec3_t &points, const Vec3_t &scaled_normals,
-               const Payload_t &payload, const uint64_t stream = 0)
+  PayloadField(const ConstVec3_t &points, const ConstVec3_t &scaled_normals,
+               const ConstPayload_t &payload, const uint64_t stream = 0)
       : m_impl{make_point_impl(points, scaled_normals, payload, stream)} {}
 
   // --- Forward ---
-  auto evaluate(const Vec3_t &queries, Payload_t &out_payload,
+  auto evaluate(const ConstVec3_t &queries, Payload_t &out_payload,
                 float beta = -1.F, float epsilon = 0.004F,
                 const uint64_t stream = 0, const bool use_kahan = false) const
       -> void {
@@ -1522,7 +1604,7 @@ public:
   }
 
   // --- Query gradients ---
-  auto query_gradients(const Payload_t &grad_output, const Vec3_t &queries,
+  auto query_gradients(const ConstPayload_t &grad_output, const ConstVec3_t &queries,
                        Vec3_t &out_query_gradients, float beta = -1.F,
                        float epsilon = 0.004F, const uint64_t stream = 0,
                        bool use_kahan = false) const -> void {
@@ -1548,7 +1630,7 @@ public:
   }
 
   // --- Two-stage payload gradients (point clouds, D <= 8) ---
-  auto payload_gradients(const Payload_t &grad_output, const Vec3_t &queries,
+  auto payload_gradients(const ConstPayload_t &grad_output, const ConstVec3_t &queries,
                          Payload_t &out_gradients, float beta = -1.F,
                          float epsilon = 0.004F,
                          const uint64_t stream = 0) const -> void {
@@ -1603,7 +1685,7 @@ public:
 
 private:
   static auto make_triangle_impl(const Triangle_t &triangles,
-                                 const Payload_t &payload, uint64_t stream)
+                                 const ConstPayload_t &payload, uint64_t stream)
       -> std::unique_ptr<IPayloadBackendBase> {
     const auto d_user = static_cast<uint32_t>(payload.shape(1));
     const uint32_t d_bucket = resolve_payload_bucket(d_user);
@@ -1617,9 +1699,9 @@ private:
         });
   }
 
-  static auto make_mesh_impl(const Vec3_t &vertices,
+  static auto make_mesh_impl(const ConstVec3_t &vertices,
                              const TriangleIdx_t &triangle_indices,
-                             const Payload_t &payload, uint64_t stream)
+                             const ConstPayload_t &payload, uint64_t stream)
       -> std::unique_ptr<IPayloadBackendBase> {
     const auto d_user = static_cast<uint32_t>(payload.shape(1));
     const uint32_t d_bucket = resolve_payload_bucket(d_user);
@@ -1634,9 +1716,9 @@ private:
         });
   }
 
-  static auto make_point_impl(const Vec3_t &points,
-                              const Vec3_t &scaled_normals,
-                              const Payload_t &payload, uint64_t stream)
+  static auto make_point_impl(const ConstVec3_t &points,
+                              const ConstVec3_t &scaled_normals,
+                              const ConstPayload_t &payload, uint64_t stream)
       -> std::unique_ptr<IPayloadBackendBase> {
     const auto d_user = static_cast<uint32_t>(payload.shape(1));
     const uint32_t d_bucket = resolve_payload_bucket(d_user);
@@ -1830,7 +1912,7 @@ private:
 
 class PayloadFieldAdjoint {
 public:
-  PayloadFieldAdjoint(const Vec3_t &queries, const Payload_t &grad_output,
+  PayloadFieldAdjoint(const ConstVec3_t &queries, const ConstPayload_t &grad_output,
                       const uint64_t stream = 0)
       : m_queries{queries}, m_grad_output{grad_output},
         m_d_user{static_cast<uint32_t>(grad_output.shape(1))},
@@ -1850,8 +1932,8 @@ public:
 
   // --- PointNormal ---
   auto
-  point_normal_gradients(const Vec3_t &points, const Vec3_t &scaled_normals,
-                         const Payload_t &payload, GradResult_t &out_gradients,
+  point_normal_gradients(const ConstVec3_t &points, const ConstVec3_t &scaled_normals,
+                         const ConstPayload_t &payload, GradResult_t &out_gradients,
                          SingleScalar_t &epsilon_gradient, float beta = -1.F,
                          float epsilon = 0.004F, const uint64_t stream = 0,
                          bool use_kahan = false) -> void {
@@ -1895,7 +1977,7 @@ public:
   }
 
   // --- Triangle soup ---
-  auto triangle_gradients(const Triangle_t &triangles, const Payload_t &payload,
+  auto triangle_gradients(const Triangle_t &triangles, const ConstPayload_t &payload,
                           GradResult_t &out_gradients,
                           SingleScalar_t &epsilon_gradient, float beta = -1.F,
                           float epsilon = 0.004F, const uint64_t stream = 0,
@@ -1932,9 +2014,9 @@ public:
   }
 
   // --- Mesh ---
-  auto mesh_gradients(const Vec3_t &vertices,
+  auto mesh_gradients(const ConstVec3_t &vertices,
                       const TriangleIdx_t &triangle_indices,
-                      const Payload_t &payload,
+                      const ConstPayload_t &payload,
                       VertexGradResult_t &out_gradients,
                       SingleScalar_t &epsilon_gradient, float beta = -1.F,
                       float epsilon = 0.004F, const uint64_t stream = 0,
@@ -1980,9 +2062,9 @@ public:
   // =======================================================================
 
   // --- PointNormal ---
-  auto point_normal_epsilon_gradient(const Vec3_t &points,
-                                     const Vec3_t &scaled_normals,
-                                     const Payload_t &payload,
+  auto point_normal_epsilon_gradient(const ConstVec3_t &points,
+                                     const ConstVec3_t &scaled_normals,
+                                     const ConstPayload_t &payload,
                                      SingleScalar_t &epsilon_gradient,
                                      float beta = -1.F, float epsilon = 0.004F,
                                      const uint64_t stream = 0,
@@ -2021,7 +2103,7 @@ public:
 
   // --- Triangle soup ---
   auto triangle_epsilon_gradient(const Triangle_t &triangles,
-                                 const Payload_t &payload,
+                                 const ConstPayload_t &payload,
                                  SingleScalar_t &epsilon_gradient,
                                  float beta = -1.F, float epsilon = 0.004F,
                                  const uint64_t stream = 0,
@@ -2051,9 +2133,9 @@ public:
   }
 
   // --- Mesh ---
-  auto mesh_epsilon_gradient(const Vec3_t &vertices,
+  auto mesh_epsilon_gradient(const ConstVec3_t &vertices,
                              const TriangleIdx_t &triangle_indices,
-                             const Payload_t &payload,
+                             const ConstPayload_t &payload,
                              SingleScalar_t &epsilon_gradient,
                              float beta = -1.F, float epsilon = 0.004F,
                              const uint64_t stream = 0, bool use_kahan = false)
@@ -2094,7 +2176,7 @@ public:
 
   // --- PointNormal ---
   auto payload_gradients_point_normal(
-      const Vec3_t &points, const Vec3_t &scaled_normals,
+      const ConstVec3_t &points, const ConstVec3_t &scaled_normals,
       Payload_t &out_gradients, float beta = -1.F, float epsilon = 0.004F,
       const uint64_t stream = 0, bool use_kahan = false,
       const std::string &method = "auto",
@@ -2178,7 +2260,7 @@ public:
   }
 
   // --- Mesh (output is per triangle, not per vertex) ---
-  auto payload_gradients_mesh(const Vec3_t &vertices,
+  auto payload_gradients_mesh(const ConstVec3_t &vertices,
                               const TriangleIdx_t &triangle_indices,
                               Payload_t &out_gradients, float beta = -1.F,
                               float epsilon = 0.004F, const uint64_t stream = 0,
@@ -2290,8 +2372,8 @@ private:
         });
   }
 
-  Vec3_t m_queries;
-  Payload_t m_grad_output;
+  ConstVec3_t m_queries;
+  ConstPayload_t m_grad_output;
   uint32_t m_d_user;
   uint32_t m_d_bucket;
   int m_device_id;
@@ -2389,7 +2471,7 @@ NB_MODULE(winder_module, m) {
 
   // --- Point-normal ---------------------------------------------------------
   m.def("brute_force_winding_numbers_point_normal",
-        nb::overload_cast<const Vec3_t &, const Vec3_t &, const Vec3_t &,
+        nb::overload_cast<const ConstVec3_t &, const ConstVec3_t &, const ConstVec3_t &,
                           Scalar_t &, float, uint64_t, const bool>(
             &brute_force_winding_numbers),
         "points"_a, "scaled_normals"_a, "queries"_a, "out_winding_numbers"_a,
@@ -2440,7 +2522,7 @@ NB_MODULE(winder_module, m) {
 
   // --- Mesh (shared vertices + index array) ---------------------------------
   m.def("brute_force_winding_numbers_mesh",
-        nb::overload_cast<const Vec3_t &, const TriangleIdx_t &, const Vec3_t &,
+        nb::overload_cast<const ConstVec3_t &, const TriangleIdx_t &, const ConstVec3_t &,
                           Scalar_t &, float, const uint64_t, const bool>(
             &brute_force_winding_numbers),
         "vertices"_a, "triangle_indices"_a, "queries"_a,
@@ -2491,7 +2573,7 @@ NB_MODULE(winder_module, m) {
 
   // --- Triangle soup --------------------------------------------------------
   m.def("brute_force_winding_numbers_triangle_soup",
-        nb::overload_cast<const Triangle_t &, const Vec3_t &, Scalar_t &, float,
+        nb::overload_cast<const Triangle_t &, const ConstVec3_t &, Scalar_t &, float,
                           const uint64_t, const bool>(
             &brute_force_winding_numbers),
         "triangles"_a, "queries"_a, "out_winding_numbers"_a,
@@ -2544,8 +2626,8 @@ NB_MODULE(winder_module, m) {
 
   // --- Point-normal ---------------------------------------------------------
   m.def("brute_force_payload_field_point_normal",
-        nb::overload_cast<const Vec3_t &, const Vec3_t &, const Payload_t &,
-                          const Vec3_t &, Payload_t &, float, const uint64_t,
+        nb::overload_cast<const ConstVec3_t &, const ConstVec3_t &, const ConstPayload_t &,
+                          const ConstVec3_t &, Payload_t &, float, const uint64_t,
                           const bool>(&brute_force_payload_field),
         "points"_a, "scaled_normals"_a, "payload"_a, "queries"_a,
         "out_payload"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
@@ -2606,8 +2688,8 @@ NB_MODULE(winder_module, m) {
   // --- Mesh ----------------------------------------------------------------
   m.def(
       "brute_force_payload_field_mesh",
-      nb::overload_cast<const Vec3_t &, const TriangleIdx_t &,
-                        const Payload_t &, const Vec3_t &, Payload_t &, float,
+      nb::overload_cast<const ConstVec3_t &, const TriangleIdx_t &,
+                        const ConstPayload_t &, const ConstVec3_t &, Payload_t &, float,
                         const uint64_t, const bool>(&brute_force_payload_field),
       "vertices"_a, "triangle_indices"_a, "payload"_a, "queries"_a,
       "out_payload"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
@@ -2667,7 +2749,7 @@ NB_MODULE(winder_module, m) {
 
   // --- Triangle soup --------------------------------------------------------
   m.def("brute_force_payload_field_triangle_soup",
-        nb::overload_cast<const Triangle_t &, const Payload_t &, const Vec3_t &,
+        nb::overload_cast<const Triangle_t &, const ConstPayload_t &, const ConstVec3_t &,
                           Payload_t &, float, const uint64_t, const bool>(
             &brute_force_payload_field),
         "triangles"_a, "payload"_a, "queries"_a, "out_payload"_a,
@@ -2857,8 +2939,8 @@ NB_MODULE(winder_module, m) {
 
   m.def(
       "brute_force_winding_number_grad_wrt_geometry_point_normal",
-      nb::overload_cast<const Scalar_t &, const Vec3_t &, const Vec3_t &,
-                        const Vec3_t &, GradResult_t &, SingleScalar_t &, float,
+      nb::overload_cast<const ConstScalar_t &, const ConstVec3_t &, const ConstVec3_t &,
+                        const ConstVec3_t &, GradResult_t &, SingleScalar_t &, float,
                         const uint64_t, bool>(
           &brute_force_winding_number_gradients_wrt_geometry),
       "grad_output"_a, "points"_a, "scaled_normals"_a, "queries"_a,
@@ -2935,8 +3017,8 @@ NB_MODULE(winder_module, m) {
   // --- Mesh ----------------------------------------------------------------
   m.def(
       "brute_force_winding_number_grad_wrt_geometry_mesh",
-      nb::overload_cast<const Scalar_t &, const Vec3_t &, const TriangleIdx_t &,
-                        const Vec3_t &, VertexGradResult_t &, SingleScalar_t &,
+      nb::overload_cast<const ConstScalar_t &, const ConstVec3_t &, const TriangleIdx_t &,
+                        const ConstVec3_t &, VertexGradResult_t &, SingleScalar_t &,
                         float, const uint64_t, const bool>(
           &brute_force_winding_number_gradients_wrt_geometry),
       "grad_output"_a, "vertices"_a, "triangle_indices"_a, "queries"_a,
@@ -3005,7 +3087,7 @@ NB_MODULE(winder_module, m) {
 
   // --- Triangle soup -------------------------------------------------------
   m.def("brute_force_winding_number_grad_wrt_geometry_triangle_soup",
-        nb::overload_cast<const Scalar_t &, const Triangle_t &, const Vec3_t &,
+        nb::overload_cast<const ConstScalar_t &, const Triangle_t &, const ConstVec3_t &,
                           GradResult_t &, SingleScalar_t &, float,
                           const uint64_t, const bool>(
             &brute_force_winding_number_gradients_wrt_geometry),
@@ -3076,8 +3158,8 @@ NB_MODULE(winder_module, m) {
 
   // --- Point-normal ---------------------------------------------------------
   m.def("brute_force_winding_numbers_grad_wrt_queries_point_normal",
-        nb::overload_cast<const Scalar_t &, const Vec3_t &, const Vec3_t &,
-                          const Vec3_t &, Vec3_t &, float, const uint64_t,
+        nb::overload_cast<const ConstScalar_t &, const ConstVec3_t &, const ConstVec3_t &,
+                          const ConstVec3_t &, Vec3_t &, float, const uint64_t,
                           const bool>(
             &brute_force_winding_number_grad_wrt_queries),
         "grad_output"_a, "points"_a, "scaled_normals"_a, "queries"_a,
@@ -3151,7 +3233,7 @@ NB_MODULE(winder_module, m) {
 
   // --- Triangle soup --------------------------------------------------------
   m.def("brute_force_winding_numbers_grad_wrt_queries_triangle_soup",
-        nb::overload_cast<const Scalar_t &, const Triangle_t &, const Vec3_t &,
+        nb::overload_cast<const ConstScalar_t &, const Triangle_t &, const ConstVec3_t &,
                           Vec3_t &, float, const uint64_t, const bool>(
             &brute_force_winding_number_grad_wrt_queries),
         "grad_output"_a, "triangles"_a, "queries"_a, "out_query_gradients"_a,
@@ -3217,8 +3299,8 @@ NB_MODULE(winder_module, m) {
   // --- Mesh ----------------------------------------------------------------
   m.def(
       "brute_force_winding_numbers_grad_wrt_queries_mesh",
-      nb::overload_cast<const Scalar_t &, const Vec3_t &, const TriangleIdx_t &,
-                        const Vec3_t &, Vec3_t &, float, const uint64_t,
+      nb::overload_cast<const ConstScalar_t &, const ConstVec3_t &, const TriangleIdx_t &,
+                        const ConstVec3_t &, Vec3_t &, float, const uint64_t,
                         const bool>(
           &brute_force_winding_number_grad_wrt_queries),
       "grad_output"_a, "vertices"_a, "triangle_indices"_a, "queries"_a,
@@ -3289,8 +3371,8 @@ NB_MODULE(winder_module, m) {
   // PAYLOAD
   // Gradient wrt payload
   m.def("brute_force_payload_field_grad_wrt_payload_point_normal",
-        nb::overload_cast<const Payload_t &, const Vec3_t &, const Vec3_t &,
-                          const Vec3_t &, Payload_t &, float, const uint64_t,
+        nb::overload_cast<const ConstPayload_t &, const ConstVec3_t &, const ConstVec3_t &,
+                          const ConstVec3_t &, Payload_t &, float, const uint64_t,
                           const bool>(
             &brute_force_payload_field_grad_wrt_payload),
         "grad_output"_a, "points"_a, "scaled_normals"_a, "queries"_a,
@@ -3361,8 +3443,8 @@ NB_MODULE(winder_module, m) {
             .c_str());
 
   m.def("brute_force_payload_field_grad_wrt_payload_mesh",
-        nb::overload_cast<const Payload_t &, const Vec3_t &,
-                          const TriangleIdx_t &, const Vec3_t &, Payload_t &,
+        nb::overload_cast<const ConstPayload_t &, const ConstVec3_t &,
+                          const TriangleIdx_t &, const ConstVec3_t &, Payload_t &,
                           float, const uint64_t, const bool>(
             &brute_force_payload_field_grad_wrt_payload),
         "grad_output"_a, "vertices"_a, "triangle_indices"_a, "queries"_a,
@@ -3435,7 +3517,7 @@ NB_MODULE(winder_module, m) {
             .c_str());
 
   m.def("brute_force_payload_field_grad_wrt_payload_triangle_soup",
-        nb::overload_cast<const Payload_t &, const Triangle_t &, const Vec3_t &,
+        nb::overload_cast<const ConstPayload_t &, const Triangle_t &, const ConstVec3_t &,
                           Payload_t &, float, const uint64_t, const bool>(
             &brute_force_payload_field_grad_wrt_payload),
         "grad_output"_a, "triangles"_a, "queries"_a, "out_gradients"_a,
@@ -3718,8 +3800,8 @@ NB_MODULE(winder_module, m) {
             .c_str());
 
   m.def("brute_force_payload_field_grad_wrt_geometry_point_normal",
-        nb::overload_cast<const Payload_t &, const Vec3_t &, const Vec3_t &,
-                          const Payload_t &, const Vec3_t &, GradResult_t &,
+        nb::overload_cast<const ConstPayload_t &, const ConstVec3_t &, const ConstVec3_t &,
+                          const ConstPayload_t &, const ConstVec3_t &, GradResult_t &,
                           SingleScalar_t &, float, const uint64_t, const bool>(
             &brute_force_payload_field_grad_wrt_geometry),
         "grad_output"_a, "points"_a, "scaled_normals"_a, "payload"_a,
@@ -3803,9 +3885,9 @@ NB_MODULE(winder_module, m) {
             .c_str());
 
   m.def("brute_force_payload_field_grad_wrt_geometry_mesh",
-        nb::overload_cast<const Payload_t &, const Vec3_t &,
-                          const TriangleIdx_t &, const Payload_t &,
-                          const Vec3_t &, VertexGradResult_t &,
+        nb::overload_cast<const ConstPayload_t &, const ConstVec3_t &,
+                          const TriangleIdx_t &, const ConstPayload_t &,
+                          const ConstVec3_t &, VertexGradResult_t &,
                           SingleScalar_t &, float, const uint64_t, const bool>(
             &brute_force_payload_field_grad_wrt_geometry),
         "grad_output"_a, "vertices"_a, "triangle_indices"_a, "payload"_a,
@@ -3882,8 +3964,8 @@ NB_MODULE(winder_module, m) {
             .c_str());
 
   m.def("brute_force_payload_field_grad_wrt_geometry_triangle_soup",
-        nb::overload_cast<const Payload_t &, const Triangle_t &,
-                          const Payload_t &, const Vec3_t &, GradResult_t &,
+        nb::overload_cast<const ConstPayload_t &, const Triangle_t &,
+                          const ConstPayload_t &, const ConstVec3_t &, GradResult_t &,
                           SingleScalar_t &, float, const uint64_t, const bool>(
             &brute_force_payload_field_grad_wrt_geometry),
         "grad_output"_a, "triangles"_a, "payload"_a, "queries"_a,
@@ -3958,8 +4040,8 @@ NB_MODULE(winder_module, m) {
 
   // payload field gradients wrt queries
   m.def("brute_force_payload_field_grad_wrt_queries_point_normal",
-        nb::overload_cast<const Payload_t &, const Vec3_t &, const Vec3_t &,
-                          const Payload_t &, const Vec3_t &, Vec3_t &, float,
+        nb::overload_cast<const ConstPayload_t &, const ConstVec3_t &, const ConstVec3_t &,
+                          const ConstPayload_t &, const ConstVec3_t &, Vec3_t &, float,
                           const uint64_t, const bool>(
             &brute_force_payload_field_grad_wrt_queries),
         "grad_output"_a, "points"_a, "scaled_normals"_a, "payload"_a,
@@ -4037,9 +4119,9 @@ NB_MODULE(winder_module, m) {
             .c_str());
 
   m.def("brute_force_payload_field_grad_wrt_queries_mesh",
-        nb::overload_cast<const Payload_t &, const Vec3_t &,
-                          const TriangleIdx_t &, const Payload_t &,
-                          const Vec3_t &, Vec3_t &, float, const uint64_t,
+        nb::overload_cast<const ConstPayload_t &, const ConstVec3_t &,
+                          const TriangleIdx_t &, const ConstPayload_t &,
+                          const ConstVec3_t &, Vec3_t &, float, const uint64_t,
                           const bool>(
             &brute_force_payload_field_grad_wrt_queries),
         "grad_output"_a, "vertices"_a, "triangle_indices"_a, "payload"_a,
@@ -4116,8 +4198,8 @@ NB_MODULE(winder_module, m) {
             .c_str());
 
   m.def("brute_force_payload_field_grad_wrt_queries_triangle_soup",
-        nb::overload_cast<const Payload_t &, const Triangle_t &,
-                          const Payload_t &, const Vec3_t &, Vec3_t &, float,
+        nb::overload_cast<const ConstPayload_t &, const Triangle_t &,
+                          const ConstPayload_t &, const ConstVec3_t &, Vec3_t &, float,
                           const uint64_t, const bool>(
             &brute_force_payload_field_grad_wrt_queries),
         "grad_output"_a, "triangles"_a, "payload"_a, "queries"_a,
@@ -4217,7 +4299,7 @@ NB_MODULE(winder_module, m) {
                     Default is 0 (the default/null stream).
             )doc")
 
-      .def(nb::init<const Vec3_t &, const TriangleIdx_t &, const uint64_t>(),
+      .def(nb::init<const ConstVec3_t &, const TriangleIdx_t &, const uint64_t>(),
            "vertices"_a, "triangle_indices"_a, "stream"_a = 0,
            nb::sig(
                "def __init__(self, vertices: "
@@ -4245,7 +4327,7 @@ NB_MODULE(winder_module, m) {
             )doc")
 
       // --- Point Cloud Constructor ---
-      .def(nb::init<const Vec3_t &, const Vec3_t &, const uint64_t>(),
+      .def(nb::init<const ConstVec3_t &, const ConstVec3_t &, const uint64_t>(),
            "points"_a, "scaled_normals"_a, "stream"_a = 0,
            nb::sig(
                "def __init__(self, points: "
@@ -4459,7 +4541,7 @@ NB_MODULE(winder_module, m) {
   // WindingFieldAdjoint
   // ===========================================================================
   nb::class_<WindingFieldAdjoint>(m, "WindingFieldAdjoint")
-      .def(nb::init<const Vec3_t &, const Scalar_t &, uint64_t>(), "queries"_a,
+      .def(nb::init<const ConstVec3_t &, const ConstScalar_t &, uint64_t>(), "queries"_a,
            "grad_output"_a, "stream"_a = 0,
            nb::sig(
                "def __init__(self, queries: "
@@ -4636,7 +4718,7 @@ NB_MODULE(winder_module, m) {
             )doc")
                .c_str())
       .def("mesh_gradients",
-           nb::overload_cast<const Vec3_t &, const TriangleIdx_t &,
+           nb::overload_cast<const ConstVec3_t &, const TriangleIdx_t &,
                              VertexGradResult_t &, SingleScalar_t &, float,
                              float, const uint64_t>(
                &WindingFieldAdjoint::mesh_gradients),
@@ -4835,7 +4917,7 @@ NB_MODULE(winder_module, m) {
   // ===========================================================================
   nb::class_<PayloadField>(m, "PayloadField")
       // --- Triangle soup ---
-      .def(nb::init<const Triangle_t &, const Payload_t &, const uint64_t>(),
+      .def(nb::init<const Triangle_t &, const ConstPayload_t &, const uint64_t>(),
            "triangles"_a, "payload"_a, "stream"_a = 0,
            nb::sig(
                "def __init__(self, triangles: "
@@ -4862,7 +4944,7 @@ NB_MODULE(winder_module, m) {
           )doc")
 
       // --- Mesh ---
-      .def(nb::init<const Vec3_t &, const TriangleIdx_t &, const Payload_t &,
+      .def(nb::init<const ConstVec3_t &, const TriangleIdx_t &, const ConstPayload_t &,
                     const uint64_t>(),
            "vertices"_a, "triangle_indices"_a, "payload"_a, "stream"_a = 0,
            nb::sig(
@@ -4894,7 +4976,7 @@ NB_MODULE(winder_module, m) {
           )doc")
 
       // --- Point cloud ---
-      .def(nb::init<const Vec3_t &, const Vec3_t &, const Payload_t &,
+      .def(nb::init<const ConstVec3_t &, const ConstVec3_t &, const ConstPayload_t &,
                     const uint64_t>(),
            "points"_a, "scaled_normals"_a, "payload"_a, "stream"_a = 0,
            nb::sig(
@@ -5084,7 +5166,7 @@ NB_MODULE(winder_module, m) {
   // PayloadFieldAdjoint
   // ===========================================================================
   nb::class_<PayloadFieldAdjoint>(m, "PayloadFieldAdjoint")
-      .def(nb::init<const Vec3_t &, const Payload_t &, const uint64_t>(),
+      .def(nb::init<const ConstVec3_t &, const ConstPayload_t &, const uint64_t>(),
            "queries"_a, "grad_output"_a, "stream"_a = 0,
            nb::sig(
                "def __init__(self, queries: "
@@ -5686,4 +5768,10 @@ NB_MODULE(winder_module, m) {
         "has_geometry_tree"_a = false,
         "Internal heuristic matching C++ method='auto' for point-normal "
         "payload gradients.");
+  m.def("_empty_cuda", &empty_cuda_f32, "shape"_a, "device_id"_a = 0,
+        "zero"_a = false,
+        "Allocate a writable contiguous float32 CUDA DLPack buffer owned by "
+        "winder (used by JAX/TensorFlow wrappers without third-party bridges).");
+  m.def("_cuda_synchronize", &cuda_synchronize, "device_id"_a = -1,
+        "Synchronize the CUDA device (used by framework DLPack wrappers).");
 }

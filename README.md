@@ -47,10 +47,10 @@ The core `winder` extension has no heavy ML dependencies. Install the framework 
 
 | Module | Required runtime packages |
 | :--- | :--- |
-| `winder` (low-level DLPack API) | Any CUDA array library supporting DLPack (e.g., `torch`, `cupy`, `jax`) |
+| `winder` (low-level DLPack API) | Any CUDA array library supporting DLPack (e.g., `torch`, `cupy`, `jax`, `tensorflow`) |
 | `winder.torch` | `torch` (CUDA build) — or `pip install "winder[torch]"` |
-| `winder.jax` | `jax` (CUDA build) + `cupy` (for mutable DLPack staging) |
-| `winder.tensorflow` | `tensorflow` (GPU) + `torch` (for DLPack staging) |
+| `winder.jax` | `jax` (CUDA build) — zero-copy DLPack, no CuPy or PyTorch needed |
+| `winder.tensorflow` | `tensorflow` (GPU) — zero-copy DLPack, no PyTorch or CuPy needed |
 
 ### Building from source
 
