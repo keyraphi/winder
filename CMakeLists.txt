@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(winder VERSION 0.2.0 LANGUAGES C CXX CUDA)
+project(winder VERSION 0.1.0 LANGUAGES C CXX CUDA)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,7 +12,12 @@ endif()
 
 # Find required packages
 find_package(CUDAToolkit REQUIRED)
-find_package(Python REQUIRED COMPONENTS Interpreter Development.Module)
+find_package(
+    Python 3.12
+    REQUIRED
+    COMPONENTS Interpreter Development.Module
+    OPTIONAL_COMPONENTS Development.SABIModule
+)
 
 # Enable CUDA
 enable_language(CUDA)

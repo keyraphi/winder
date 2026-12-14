@@ -3,114 +3,163 @@
 **GPU-accelerated, differentiable winding numbers and payload fields.**
 
 [![PyPI](https://img.shields.io/pypi/v/winder.svg?label=PyPI&color=blue)](https://pypi.org/project/winder/)
-[![Python](https://img.shields.io/badge/python-3.12-blue)](https://www.python.org/)
-[![CUDA](https://img.shields.io/badge/CUDA-13.3-green)](https://developer.nvidia.com/cuda-toolkit)
+[![Python](https://img.shields.io/badge/python-3.12%2B-blue)](https://www.python.org/)
+[![CUDA](https://img.shields.io/badge/CUDA-13.3%20(sm__75--sm__121)-green)](https://developer.nvidia.com/cuda-toolkit)
 [![License: MIT](https://img.shields.io/badge/license-MIT-brightgreen)](./LICENSE)
 
-> ⚠️ **Beta.** The API is usable and in active development, so expect additions and the occasional rename.
-
+> **Beta:** `winder` is usable and actively maintained; expect occasional API refinements as it approaches `1.0`.
 
 <div align="center">
   <video src="https://github.com/user-attachments/assets/9b855b1c-bf1f-4957-92f2-1751eb4b12cf" width="100%" alt="winder demo"></video>
 </div>
 
-## What is winder?
+## What is `winder`?
 
-The generalized winding number tells you how much a surface "surrounds" a point. It is a smooth inside/outside indicator that, unlike SDFs or ray casting, **still works on meshes that are not watertight** (scans, CAD exports, broken or partial geometry).
+The generalized winding number measures how much a surface surrounds a 3D query point (~`1` inside, ~`0` outside). Unlike signed distance fields or ray casting, it is **smooth and well-defined even on non-watertight geometry**—raw scans, open CAD surfaces, broken meshes, or oriented point clouds.
 
-`winder` evaluates it on the GPU for triangle meshes, triangle soups and oriented point clouds, using a BVH with Barnes–Hut-style approximation. You get:
+`winder` evaluates generalized winding numbers and per-primitive **payload fields** on the GPU using a BVH8 with Barnes–Hut approximation:
 
-- **Fast winding numbers** for millions of queries against millions of primitives.
-- **Payload fields**: blend any per-primitive D-vector (colors, features, labels, …) into a smooth field with the same robustness.
-- **Gradients** with respect to query positions, geometry, per-primitive payloads and the regularization scale ε.
-- **Zero-copy interop** with PyTorch, Tensorflow, CuPy and anything else that speaks DLPack.
-
-## Installation
-
-**Requirements:** Linux (`x86_64`), Python 3.12+, and an NVIDIA GPU with up-to-date CUDA drivers.
-
-### Option 1: Install a Precompiled Wheel (Recommended)
-
-Precompiled wheels are published on PyPI per GPU architecture (`sm_XX`). Install **only one** package matching your GPU—they all provide the same `winder` module and cannot be installed side-by-side:
-
-| Package | Architecture | Compute Capability | Example GPUs |
-| :--- | :--- | :--- | :--- |
-| `pip install winder-sm75` | Turing | `sm_75` | RTX 20-series, T4 |
-| `pip install winder-sm80` | Ampere | `sm_80` | A100 |
-| `pip install winder-sm86` | Ampere | `sm_86` | RTX 30-series |
-| `pip install winder-sm89` | Ada Lovelace | `sm_89` | RTX 40-series, L4 |
-| `pip install winder-sm90` | Hopper | `sm_90` | H100, H200 |
-| `pip install winder-sm100` | Blackwell | `sm_100` | B200, GB200 |
-| `pip install winder-sm103` | Blackwell Ultra | `sm_103` | B300, GB300 |
-| `pip install winder-sm120` | Blackwell | `sm_120` | RTX 50-series, RTX PRO Blackwell |
-| `pip install winder-sm121` | Blackwell | `sm_121` | DGX Spark / GB10 |
-
-> **Tip:** Not sure which architecture you have? Run:
-> ```bash
-> nvidia-smi --query-gpu=compute_cap --format=csv,noheader
-> ```
-> For example, `8.9` corresponds to `winder-sm89`.
-
-### Option 2: Build from Source
-
-The base `winder` package is distributed as a source package (`sdist`) and compiles locally for your GPU upon installation (requires the CUDA Toolkit / `nvcc` and a C++20 compiler):
-
-```bash
-# Auto-detect all visible local GPUs via nvidia-smi (falls back to sm_89)
-pip install winder
-
-# Target a specific architecture (accepts sm89, sm_89, 89, 8.9, 89-real, 120a, etc.)
-WINDER_SM=sm89 pip install winder
-
-# Target multiple architectures in a single fatbin (comma, space, or semicolon separated)
-WINDER_SM="sm89,sm120" pip install winder
-```
-
-Standard CMake overrides are also supported (resolution priority: `-C cmake.define.CMAKE_CUDA_ARCHITECTURES` → `WINDER_SM` → `CMAKE_CUDA_ARCHITECTURES` → `nvidia-smi` → `89`):
-
-```bash
-CMAKE_CUDA_ARCHITECTURES="89;120" pip install winder
-# or
-pip install winder -C cmake.define.CMAKE_CUDA_ARCHITECTURES="89;120"
-```
-
-## Quick start
-
-### Differentiable framework bindings (`PyTorch`, `JAX`, `TensorFlow`)
-
-Winder provides native autodiff wrappers under `winder.torch`, `winder.jax`, and `winder.tensorflow` that plug directly into standard gradient loops without manual stream management or buffer allocation:
-
-```python
-import torch
-from winder.torch import winding_mesh, payload_mesh
-
-# Tetrahedron mesh: (K, 3) float32 vertices and (N, 3) uint32 faces
-vertices = torch.tensor([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]],
-                        dtype=torch.float32, device="cuda", requires_grad=True)
-faces = torch.tensor([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
-                     dtype=torch.uint32, device="cuda")
-
-queries = torch.rand(10_000, 3, device="cuda", requires_grad=True)
-epsilon = torch.tensor(0.05, device="cuda", requires_grad=True)
-
-# Differentiable scalar winding field (approx. 1 inside, 0 outside)
-w = winding_mesh(vertices, faces, queries, epsilon=epsilon)
-w.sum().backward()
-# Gradients are now populated in vertices.grad, queries.grad, and epsilon.grad
-
-# Differentiable D-dimensional payload field (e.g. per-triangle RGB)
-colors = torch.rand(len(faces), 3, device="cuda", requires_grad=True)
-field_rgb = payload_mesh(vertices, faces, colors, queries, epsilon=epsilon)
-field_rgb.sum().backward()
-```
-
-The same functional API (`winding_mesh`, `winding_triangle_soup`, `winding_point_normal`, and `payload_*` counterparts) is available in `winder.jax` (compatible with `jax.jit` and `jax.grad`) and `winder.tensorflow` (`tf.GradientTape`).
+- **Three geometry formats:** indexed triangle meshes, explicit triangle soups, and oriented point clouds (surfels).
+- **Payload fields (`D = 1..128`):** smoothly interpolate any per-primitive vector (RGB colors, neural features, semantics, …) using the same winding weights.
+- **Full differentiability:** analytic gradients w.r.t. query positions, geometry (vertices or points + normals), per-primitive payloads, and the regularization scale `ε`.
+- **Framework bindings & zero-copy DLPack:** drop-in autodiff wrappers for **PyTorch**, **JAX**, and **TensorFlow**, plus a zero-copy low-level CUDA API usable from any DLPack library (PyTorch, CuPy, JAX, …).
 
 ---
 
-### Low-level CUDA API (zero-copy & persistent BVH)
+## Installation
 
-When you want to build the BVH once and reuse it across many evaluations—or integrate with any DLPack/CUDA array library—use the core C++/CUDA bindings directly. All calls are asynchronous on the CUDA stream you pass in:
+### Prebuilt wheel (recommended)
+
+```bash
+pip install winder
+```
+
+A single universal wheel (`~22 MB`, `cp312-abi3` + free-threaded `3.13t`/`3.14t`) is published on PyPI with precompiled kernels for **Turing through Blackwell** (`sm_75`, `sm_80`, `sm_86`, `sm_89`, `sm_90`, `sm_100`, `sm_103`, `sm_120`, `sm_121`) plus a PTX fallback for newer GPUs. The CUDA runtime is statically linked, so **no local CUDA Toolkit installation is required**.
+
+**Requirements for prebuilt wheels:**
+- Linux `x86_64` (`manylinux_2_28`)
+- Python `3.12+`
+- NVIDIA GPU (`sm_75` / Turing or newer) with NVIDIA Linux driver **`>= 580`** (CUDA 13.3 runtime)
+
+### Framework dependencies
+
+The core `winder` extension has no heavy ML dependencies. Install the framework you plan to use alongside it:
+
+| Module | Required runtime packages |
+| :--- | :--- |
+| `winder` (low-level DLPack API) | Any CUDA array library supporting DLPack (e.g., `torch`, `cupy`, `jax`) |
+| `winder.torch` | `torch` (CUDA build) — or `pip install "winder[torch]"` |
+| `winder.jax` | `jax` (CUDA build) + `cupy` (for mutable DLPack staging) |
+| `winder.tensorflow` | `tensorflow` (GPU) + `torch` (for DLPack staging) |
+
+### Building from source
+
+Build from source if you are on an **older NVIDIA driver (`< 580`, e.g., CUDA 12.x)**, want a minimal binary for one specific GPU, or are developing `winder`. Requires a CUDA Toolkit (`nvcc` ≥ 12.x), CMake ≥ 3.25, and a C++20 compiler:
+
+```bash
+# Auto-detect local GPU compute capability via nvidia-smi (falls back to sm_89)
+pip install --no-binary winder winder
+
+# Target one or more explicit architectures (accepts sm89, sm_89, 89, 8.9, 89-real, 121-virtual)
+WINDER_SM=sm89 pip install --no-binary winder winder
+WINDER_SM="sm89,sm120" pip install --no-binary winder winder
+```
+
+CMake architecture resolution order: `-C cmake.define.CMAKE_CUDA_ARCHITECTURES` → `WINDER_SM` → `CMAKE_CUDA_ARCHITECTURES` → `nvidia-smi` → `89`.
+
+For local development:
+
+```bash
+git clone https://github.com/keyraphi/winder.git
+cd winder
+pip install -e ".[dev]" --no-build-isolation
+```
+
+---
+
+## Quick Start
+
+### PyTorch (`winder.torch`)
+
+Functional autodiff wrappers work directly with `torch.autograd` and automatically reuse the forward BVH in the backward pass:
+
+```python
+import torch
+from winder.torch import winding_mesh, payload_mesh, winding_point_normals
+
+# Tetrahedron mesh: (V, 3) float32 vertices, (N, 3) uint32 CCW faces
+vertices = torch.tensor(
+    [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]],
+    dtype=torch.float32, device="cuda", requires_grad=True,
+)
+faces = torch.tensor(
+    [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
+    dtype=torch.uint32, device="cuda",
+)
+queries = torch.rand(10_000, 3, device="cuda", requires_grad=True)
+epsilon = torch.tensor(0.004, device="cuda", requires_grad=True)
+
+# 1. Differentiable scalar winding field: shape (M,)
+w = winding_mesh(vertices, faces, queries, epsilon=epsilon)
+w.square().mean().backward()
+# Populates vertices.grad, queries.grad, and epsilon.grad
+
+# 2. Differentiable D-dimensional payload field (e.g., per-face RGB): shape (M, D)
+colors = torch.rand(len(faces), 3, device="cuda", requires_grad=True)
+rgb = payload_mesh(vertices, faces, colors, queries, epsilon=epsilon)
+rgb.sum().backward()
+# Populates colors.grad, vertices.grad, queries.grad, and epsilon.grad
+
+# 3. Oriented point cloud (points + area-scaled normals)
+v0, v1, v2 = vertices.detach()[faces[:, 0].long()], vertices.detach()[faces[:, 1].long()], vertices.detach()[faces[:, 2].long()]
+points = ((v0 + v1 + v2) / 3.0).requires_grad_(True)
+scaled_normals = (0.5 * torch.cross(v1 - v0, v2 - v0, dim=-1)).requires_grad_(True)
+w_pc = winding_point_normals(points, scaled_normals, queries)
+w_pc.sum().backward()
+```
+
+Stateful `nn.Module` wrappers are also available for optimization loops:
+
+```python
+from winder.torch import MeshWindingField, PointNormalWindingField
+
+field = MeshWindingField(vertices.detach(), faces)  # registers vertices as nn.Parameter
+optimizer = torch.optim.Adam(field.parameters(), lr=1e-3)
+loss = field(queries).square().mean()
+loss.backward()
+optimizer.step()
+```
+
+### JAX (`winder.jax`) and TensorFlow (`winder.tensorflow`)
+
+Both modules mirror the exact functional API of `winder.torch` (`winding_mesh`, `winding_triangles`, `winding_point_normals`, `payload_*`, and `winding_*_epsilon`):
+
+```python
+# JAX (supports jax.grad)
+import jax, jax.numpy as jnp
+from winder.jax import winding_mesh
+
+def loss_fn(v, q, eps):
+    return jnp.mean(winding_mesh(v, faces, q, epsilon=eps) ** 2)
+
+grad_v, grad_q, grad_eps = jax.grad(loss_fn, argnums=(0, 1, 2))(vertices, queries, 0.004)
+```
+
+```python
+# TensorFlow (supports tf.GradientTape)
+import tensorflow as tf
+from winder.tensorflow import winding_mesh
+
+eps = tf.Variable(0.004)
+with tf.GradientTape() as tape:
+    tape.watch([vertices, queries])
+    loss = tf.reduce_mean(tf.square(winding_mesh(vertices, faces, queries, epsilon=eps)))
+grad_v, grad_q, grad_eps = tape.gradient(loss, [vertices, queries, eps])
+```
+
+### Low-level CUDA API (`winder`)
+
+Use the core C++/CUDA bindings directly when you want to **build the BVH once and evaluate many times**, control exact memory allocations, or integrate with CuPy / custom CUDA streams. All calls execute asynchronously on the provided `stream`:
 
 ```python
 import torch
@@ -118,119 +167,136 @@ import winder
 
 stream = torch.cuda.current_stream().cuda_stream
 
-vertices = torch.tensor([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]],
-                        dtype=torch.float32, device="cuda")
-faces = torch.tensor([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
-                     dtype=torch.uint32, device="cuda")
-queries = torch.rand(1_000_000, 3, device="cuda")
-
-# Build the BVH once, then evaluate as often as you like
+# Build BVH once, evaluate repeatedly into preallocated CUDA arrays
 field = winder.WindingField(vertices, faces, stream)
+out = torch.empty(len(queries), device="cuda")
+field.evaluate(queries, out, stream=stream)
 
-out = torch.empty(len(queries), device="cuda")  # preallocate output in your framework
-field.evaluate(queries, out, stream=stream)     # out[j] = winding number at queries[j]
-```
-
-Triangle soups `(N, 3, 3)` and point clouds (`points`, `scaled_normals`) are constructed the same way. `beta` trades speed for accuracy (Barnes–Hut opening criterion) and `epsilon` sets the regularization scale.
-
-#### Payload fields
-
-Attach a `D`-vector to every primitive and evaluate a smooth `D`-dimensional field:
-
-```python
-payload = torch.rand(len(faces), 3, device="cuda")  # e.g. RGB per triangle
-
+# Payload field (D-vector per primitive)
+payload = torch.rand(len(faces), 3, device="cuda")
 colors = winder.PayloadField(vertices, faces, payload, stream)
-out = torch.empty(len(queries), 3, device="cuda")
-colors.evaluate(queries, out, stream=stream)
-```
+out_rgb = torch.empty((len(queries), 3), device="cuda")
+colors.evaluate(queries, out_rgb, stream=stream)
 
-#### Explicit gradients
-
-For custom backward passes, dedicated engines consume the upstream adjoint `dL/d(output)`:
-
-```python
-grad_out = torch.randn(len(queries), device="cuda")  # dL/d(winding numbers)
-
-# w.r.t. query positions
+# Explicit gradients w.r.t. queries (reuses `field`'s BVH)
+grad_out = torch.randn(len(queries), device="cuda")
 grad_q = torch.empty_like(queries)
 field.query_gradients(grad_out, queries, grad_q, stream=stream)
 
-# w.r.t. geometry (and ε); queries + grad_out are fixed for the adjoint engine
+# Explicit gradients w.r.t. mesh vertices and epsilon
 adjoint = winder.WindingFieldAdjoint(queries, grad_out, stream)
 grad_v = torch.empty_like(vertices)
 grad_eps = torch.empty(1, device="cuda")
 adjoint.mesh_gradients(vertices, faces, grad_v, grad_eps, stream=stream)
 ```
 
-| Gradient w.r.t. | Scalar winding number | Payload field |
+For **oriented point clouds**, you can also compute two-stage geometry or payload gradients directly on an existing `WindingField` or `PayloadField`—reusing its geometry BVH with **no query-BVH build**:
+
+```python
+pc_field = winder.WindingField(points, scaled_normals, stream)
+pc_field.evaluate(queries, out, stream=stream)
+
+grad_pn = torch.empty((len(points), 2, 3), device="cuda")  # [:, 0] = dL/dn, [:, 1] = dL/dp
+grad_eps = torch.empty(1, device="cuda")
+pc_field.geometry_gradients(grad_out, queries, grad_pn, grad_eps, stream=stream)
+```
+
+---
+
+## Geometry & Tensor Conventions
+
+All inputs and outputs must be **contiguous CUDA tensors on the same GPU**:
+
+| Geometry format | Inputs | Shapes & dtypes | Notes |
+| :--- | :--- | :--- | :--- |
+| **Indexed mesh** (`*_mesh`) | `vertices`, `triangle_indices` | `(V, 3)` `float32`, `(N, 3)` `uint32` | Counter-clockwise outward winding |
+| **Triangle soup** (`*_triangles`) | `triangles` | `(N, 3, 3)` `float32` | Independent per-triangle vertices |
+| **Point cloud** (`*_point_normals`) | `points`, `scaled_normals` | `(N, 3)` `float32`, `(N, 3)` `float32` | `scaled_normals = unit_normal * surfel_area` (for a triangle: `0.5 * cross(v1 - v0, v2 - v0)`) |
+
+- **Queries:** `(M, 3)` `float32` → scalar output `(M,)`, payload output `(M, D)`.
+- **Payload:** `(N, D)` `float32` with `1 <= D <= 128` (`N` = number of triangles or points).
+- **Point-cloud geometry gradient layout (low-level API):** `out_gradients` has shape **`(N, 2, 3)`**, where **`[:, 0, :]` is `dL/d(scaled_normals)`** and **`[:, 1, :]` is `dL/d(points)`**. (Framework wrappers in `winder.torch`/`jax`/`tensorflow` unpack this automatically.)
+
+### Key Parameters
+
+| Parameter | Default | Description |
 | :--- | :--- | :--- |
-| **Query positions** | `WindingField.query_gradients` | `PayloadField.query_gradients` |
-| **Geometry and ε** | `WindingFieldAdjoint.mesh_gradients`<br>`.triangle_gradients`<br>`.point_normal_gradients` | `PayloadFieldAdjoint.mesh_gradients`<br>`.triangle_gradients`<br>`.point_normal_gradients` |
-| **Per-primitive payload** | n/a | `PayloadFieldAdjoint.payload_gradients_mesh`<br>`.payload_gradients_triangle`<br>`.payload_gradients_point_normal` |
-| **ε only** *(no per-primitive outputs)* | `WindingFieldAdjoint.mesh_epsilon_gradient`<br>`.triangle_epsilon_gradient`<br>`.point_normal_epsilon_gradient` | `PayloadFieldAdjoint.mesh_epsilon_gradient`<br>`.triangle_epsilon_gradient`<br>`.point_normal_epsilon_gradient` |
+| `beta` / `beta_forward` / `beta_backward` | `-1.0` | Barnes–Hut opening criterion. Larger = more accurate & slower; **`-1.0` selects calibrated per-geometry & per-method defaults** matched across reversed and two-stage adjoints. |
+| `epsilon` | `0.004` (`-1.0` for `*_point_normals`) | Dimensionless regularization scale (fraction of scene diagonal). Smooths the singularity near the surface so gradients stay well-behaved. |
+| `mode` *(frameworks)* | `"fast"` | `"fast"` (BVH8 Barnes–Hut) or `"brute_force"` (exact `O(N·M)` reference). |
+| `adjoint_method` / `method` *(point clouds)* | `"auto"` | `"auto"`, `"reversed"`, or `"twostage"` — see [Point-Cloud Adjoint Methods](#point-cloud-adjoint-methods--performance). |
+| `exact_transpose` *(point clouds)* | `False` | When `True` in two-stage scalar winding adjoints, uses rank-3 `dL/dn` (exact transpose of the order-2 forward pass) instead of default harmonic rank-5 `dL/dn`. |
+| `use_kahan` | `False` (`True` in brute-force adjoints) | Enables Kahan compensated summation for higher floating-point precision on payload and brute-force paths. |
+| `stream` *(low-level)* | `0` | Raw 64-bit CUDA stream handle (e.g., `torch.cuda.current_stream().cuda_stream` or `cp.cuda.get_current_stream().ptr`). |
 
-**Gradient w.r.t. ε only.** When you don't need per-primitive gradients, use the faster epsilon-only entry points—they compute `dL/dε` without accumulating or scattering per-primitive outputs (`grad_eps` shape `(1,)`):
+---
 
-```python
-adjoint = winder.WindingFieldAdjoint(queries, grad_out, stream)
-grad_eps = torch.empty(1, device="cuda")
+## API Reference Summary
 
-adjoint.mesh_epsilon_gradient(vertices, faces, grad_eps, stream=stream)
-# or: adjoint.triangle_epsilon_gradient(triangles, grad_eps, stream=stream)
-# or: adjoint.point_normal_epsilon_gradient(points, scaled_normals, grad_eps, stream=stream)
+### Framework API (`winder.torch`, `winder.jax`, `winder.tensorflow`)
+
+| Category | Functions / Classes |
+| :--- | :--- |
+| **Scalar winding** | `winding_mesh`, `winding_triangles`, `winding_point_normals` |
+| **Payload fields** | `payload_mesh`, `payload_triangles`, `payload_point_normals` |
+| **`ε`-only gradients** *(skips per-primitive outputs)* | `winding_mesh_epsilon`, `winding_triangles_epsilon`, `winding_point_normals_epsilon` |
+| **PyTorch `nn.Module`s** (`winder.torch`) | `MeshWindingField`, `TriangleWindingField`, `PointNormalWindingField` |
+
+### Low-Level CUDA API (`winder`)
+
+| Class | Methods |
+| :--- | :--- |
+| `WindingField` | `evaluate`, `query_gradients`, `geometry_gradients` *(point clouds, two-stage)* |
+| `PayloadField` | `evaluate`, `query_gradients`, `payload_gradients` *(point clouds, two-stage, `D <= 8`)* |
+| `WindingFieldAdjoint` | `mesh_gradients`, `triangle_gradients`, `point_normal_gradients`, `*_epsilon_gradient` |
+| `PayloadFieldAdjoint` | `mesh_gradients`, `triangle_gradients`, `point_normal_gradients`, `payload_gradients_*`, `*_epsilon_gradient` |
+
+Exact `O(N·M)` brute-force reference functions (`winder.brute_force_*`) are also exposed for every forward and gradient operation (using Kahan summation by default for adjoints).
+
+---
+
+## Point-Cloud Adjoint Methods & Performance
+
+For oriented point clouds, `winder` ships two adjoint backends with **calibrated defaults (`beta = -1.0`)** so users get consistent accuracy (`~1e-5–1e-4` relative RMS on both `dL/dn` and `dL/dp`, `~1e-5–3e-4` on `dL/dv`) without manually tuning `beta`:
+
+- **`"reversed"`:** Builds a query BVH (`O(N log M)`) with automatic subtree splitting. Fastest when `N < M` (small/medium clouds or dense grids).
+- **`"twostage"`:** Reuses the geometry BVH (`O(M log N)`, zero query-BVH build) using harmonic rank-5 local expansions for both `dL/dn` and `dL/dp` (and order-2 expansions for payload gradients with `D <= 8`). Fastest on large point clouds and near-surface query regimes.
+- **`"auto"` (default):** Picks the faster backend automatically based on `(N, M, D)` and whether a geometry `field` is provided.
+
+### RTX 4090 Highlights (`beta = -1.0`, `D = 4`, point clouds)
+
+| Mesh | Surfels `N` | Near-surface `400k` `gg` (`auto` vs `rev`) | Dense `128³` grid `gg` (`auto` vs `rev`) | `auto` `dL/dn` / `dL/dp` Rel. RMS |
+| :--- | ---: | :--- | :--- | :--- |
+| `bun_zipper` | 69k | `17.8 ms` (`reversed`, `1.0×`) | `7.6 ms` (`reversed`, `1.0×`) | `1.1e-5` / `1.2e-5` *(near)* |
+| `Armadillo` | 346k | `51.5 ms` vs `68.6 ms` (`twostage`, **1.33×**) | `18.6 ms` (`reversed`, `1.0×`) | `1.7e-5` / `3.9e-5` *(near)* |
+| `dragon_vrip` | 871k | `88.7 ms` vs `184.4 ms` (`twostage`, **2.08×**) | `42.3 ms` (`reversed`, `1.0×`) | `2.4e-5` / `8.8e-5` *(near)* |
+| `happy_vrip` | 1.09M | `89.6 ms` vs `226.0 ms` (`twostage`, **2.52×**) | `51.4 ms` (`reversed`, `1.0×`) | `2.5e-5` / `1.1e-4` *(near)* |
+| `lucy` | 28.1M | `280 ms` vs `5.67 s` (`twostage`, **20.2×**) | `207 ms` vs `1.22 s` (`twostage`, **5.92×**) | `1.9e-5` / `1.1e-4` *(near)* |
+
+On `lucy` payload gradients (`pg`, `D = 4`), `auto` also switches to `twostage` for **4.41×** speedup on near-surface queries (`519 ms` vs `2.29 s`) and **2.18×** on the `128³` grid (`474 ms` vs `1.03 s`).
+
+See [`scripts/bench/README.md`](./scripts/bench/README.md) for full tables, charts, and reproduction commands.
+
+---
+
+## Building Release Wheels (Maintainers)
+
+Universal `manylinux_2_28` wheels (`cp312-abi3` + free-threaded `cp313t`/`cp314t`) and the clean `sdist` are built via Docker (`Dockerfile.dev`):
+
+```bash
+docker build -f Dockerfile.dev -t cuda13_builder .
+docker run --rm -v "$(pwd)":/io cuda13_builder /io/build_wheels.sh
+# Artifacts are written to wheelhouse/ (ready for `twine upload wheelhouse/*`)
 ```
 
-Exact brute-force reference implementations (`winder.brute_force_*`) are also included for epsilon only:
+---
 
-```python
-winder.brute_force_winding_number_grad_wrt_epsilon_mesh(grad_out, vertices, faces, queries, grad_eps, stream=stream)
-winder.brute_force_winding_number_grad_wrt_epsilon_triangle_soup(grad_out, triangles, queries, grad_eps, stream=stream)
-winder.brute_force_winding_number_grad_wrt_epsilon_point_normal(grad_out, points, scaled_normals, queries, grad_eps, stream=stream)
+## Documentation & Resources
 
-# Payload field (grad_out is (M, D); per-primitive payloads; output is dL/dε only)
-payload_adjoint = winder.PayloadFieldAdjoint(queries, grad_out, stream)
-payload_adjoint.mesh_epsilon_gradient(vertices, faces, payload, grad_eps, stream=stream)   # or
-payload_adjoint.triangle_epsilon_gradient(triangles, payload, grad_eps, stream=stream)     # or
-payload_adjoint.point_normal_epsilon_gradient(points, scaled_normals, payload, grad_eps, stream=stream)
-
-winder.brute_force_payload_field_grad_wrt_epsilon_mesh(grad_out, vertices, faces, payload, queries, grad_eps, stream=stream)
-winder.brute_force_payload_field_grad_wrt_epsilon_triangle_soup(grad_out, triangles, payload, queries, grad_eps, stream=stream)
-winder.brute_force_payload_field_grad_wrt_epsilon_point_normal(grad_out, points, scaled_normals, payload, queries, grad_eps, stream=stream)
-```
-
-### Point-cloud adjoint methods (low-level & framework API)
-
-For oriented point clouds, `winder` provides two geometry/payload adjoint algorithms with **calibrated default `beta` values** (`beta=-1.0` matches accuracy across both methods automatically):
-
-- **`method="auto"` (default):** Automatically picks `"reversed"` (query-BVH traversal with automatic subtree splitting) for small/medium point clouds and `"twostage"` (harmonic rank-5 local expansions on the geometry BVH) for large point clouds.
-- **Zero-rebuild two-stage via `WindingField` / `PayloadField`:** If you already built a point-cloud `WindingField` or `PayloadField` for the forward pass, you can compute two-stage gradients directly on it — reusing its geometry BVH with no query-BVH build:
-
-```python
-field = winder.WindingField(points, scaled_normals, stream)
-field.compute(queries, out, stream=stream)
-
-# Reuses `field`'s geometry BVH (no query BVH built, calibrated default beta):
-grad_pn = torch.empty((len(points), 2, 3), device="cuda")
-grad_eps = torch.empty(1, device="cuda")
-field.geometry_gradients(grad_out, queries, grad_pn, grad_eps, stream=stream)
-```
-
-- **Explicit method selection:** Both `WindingFieldAdjoint.point_normal_gradients(..., method="auto", exact_transpose=False, field=None)` and `PayloadFieldAdjoint.payload_gradients_point_normal(..., method="auto", field=None)` accept `method` (`"auto"`, `"reversed"`, or `"twostage"`) and an optional `field` to reuse an existing geometry BVH. Pass `exact_transpose=True` if you specifically need `dL/dn` to match the exact transpose of the order-2 forward pass (rank 3) rather than full harmonic rank-5 accuracy.
-- **Framework wrappers (`winder.torch`, `winder.jax`, `winder.tensorflow`):** `winding_point_normals` and `payload_point_normals` accept `adjoint_method="auto" | "reversed" | "twostage"` (and `exact_transpose=False` for scalar winding) and automatically reuse the forward BVH in PyTorch.
-
-The brute-force adjoints (`brute_force_*_grad_wrt_geometry_*`, `brute_force_*_grad_epsilon_*`, `brute_force_payload_field_grad_wrt_payload_*`) use Kahan summation by default (`use_kahan=True`), so they can serve as the reference for the tree adjoints at large sizes.
-
-
-## Performance
-See ['scripts/bench/README.md'](./scripts/bench) for some numbers.
-
-## Documentation
-
-- 📖 [Website: API reference, benchmarks and technical report](https://keyraphi.github.io/winder/)
-- 📊 [`scripts/bench/`](./scripts/bench): benchmark script
-- ✅ [`scripts/tests/`](./scripts/tests): correctness tests (see its README)
-- 🎨 [`winder_blender_viz/`](./winder_blender_viz): rudimentary Blender plugin used for debugging and visualization
+- [Website: API reference, benchmarks & technical report](https://keyraphi.github.io/winder/)
+- [`scripts/bench/`](./scripts/bench): benchmark suite and RTX 4090 reports
+- [`scripts/tests/`](./scripts/tests): correctness & GPU unit test suite
+- [`winder_blender_viz/`](./winder_blender_viz): Blender plugin for debugging and visualization
 
 ## Citation
 

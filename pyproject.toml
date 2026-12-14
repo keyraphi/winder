@@ -12,20 +12,34 @@ authors = [
 ]
 readme = "README.md"
 requires-python = ">=3.12"
+dependencies = [
+    "typing-extensions>=4.10; python_version < '3.13'",
+]
 classifiers = [
-    "Programming Language :: Python :: 3",
+    "Development Status :: 4 - Beta",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Operating System :: POSIX :: Linux",
-    "Environment :: GPU :: NVIDIA CUDA"
+    "Environment :: GPU :: NVIDIA CUDA",
+    "Topic :: Scientific/Engineering",
 ]
 license = "MIT"
+license-files = ["LICENSE"]
 
 [project.urls]
 Homepage = "https://keyraphi.github.io/winder/"
+Repository = "https://github.com/keyraphi/winder"
 Issues = "https://github.com/keyraphi/winder/issues"
 
 [project.optional-dependencies]
+torch = [
+    "torch",
+]
 dev = [
-    "numpy"
+    "numpy",
+    "pytest",
 ]
 
 [tool.basedpyright]
@@ -40,29 +54,46 @@ src = ["src"]
 target-version = "py312"
 
 [tool.scikit-build]
-cmake.version = ">=3.18"
+cmake.version = ">=3.25"
 wheel.packages = ["src/winder"]
 wheel.install-dir = "winder"
+wheel.py-api = "cp312"
 cmake.build-type = "Release"
-install.strip = false
-cmake.args = ["-DCMAKE_CUDA_FLAGS=-lineinfo"]
+install.strip = true
+sdist.exclude = [
+    "*",
+    "src/winder/*.so",
+    "src/winder/*.pyi",
+]
+sdist.include = [
+    "CMakeLists.txt",
+    "LICENSE",
+    "README.md",
+    "pyproject.toml",
+    "winder_build_backend.py",
+    "src/cpp/**",
+    "src/winder/**/*.py",
+    "src/winder/py.typed",
+]
 
 [tool.cibuildwheel]
-build = "cp312-manylinux_x86_64"
+build = "cp312-manylinux_x86_64 cp313t-manylinux_x86_64 cp314t-manylinux_x86_64"
 manylinux-x86_64-image = "manylinux_2_28"
 
 [tool.cibuildwheel.linux]
 before-all = """
-yum install -y yum-utils gcc-toolset-13-gcc gcc-toolset-13-gcc-c++ && \
+yum install -y yum-utils gcc-toolset-13-gcc gcc-toolset-13-gcc-c++ ninja-build && \
 yum-config-manager --add-repo https://developer.download.nvidia.com/compute/cuda/repos/rhel8/x86_64/cuda-rhel8.repo && \
 yum install -y cuda-nvcc-13-3 cuda-cudart-devel-13-3 cuda-libraries-devel-13-3
 """
 
-
 [tool.cibuildwheel.environment]
-PATH = "$PATH:/usr/local/cuda-13.3/bin"
+PATH = "$PATH:/opt/rh/gcc-toolset-13/root/usr/bin:/usr/local/cuda-13.3/bin"
 LD_LIBRARY_PATH = "$LD_LIBRARY_PATH:/usr/local/cuda-13.3/lib64"
 CUDA_PATH = "/usr/local/cuda-13.3"
 CC = "/opt/rh/gcc-toolset-13/root/usr/bin/gcc"
 CXX = "/opt/rh/gcc-toolset-13/root/usr/bin/g++"
-CMAKE_ARGS = "-DCMAKE_CUDA_HOST_COMPILER=/opt/rh/gcc-toolset-13/root/usr/bin/gcc"
+CUDAHOSTCXX = "/opt/rh/gcc-toolset-13/root/usr/bin/g++"
+CMAKE_GENERATOR = "Ninja"
+CMAKE_CUDA_ARCHITECTURES = "75-real;80-real;86-real;89-real;90-real;100-real;103-real;120-real;121-real;121-virtual"
+CMAKE_ARGS = "-DWINDER_NVCC_THREADS=4"

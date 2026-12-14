@@ -1,6 +1,7 @@
 # Build artifacts
 build/
 dist/
+wheelhouse/
 *.egg-info/
 __pycache__/
 *.so
