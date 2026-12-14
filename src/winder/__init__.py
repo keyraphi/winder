@@ -33,6 +33,8 @@ try:
         brute_force_payload_field_grad_wrt_queries_point_normal,
         brute_force_payload_field_grad_wrt_queries_triangle_soup,
         brute_force_payload_field_grad_wrt_queries_mesh,
+        _should_use_twostage_winding,
+        _should_use_twostage_payload,
     )
 except ImportError as e:
     import warnings
