@@ -1,9 +1,13 @@
 from typing import Literal, override
 import torch
 import torch.nn as nn
-from .functional import winding_mesh, winding_triangles, winding_point_normals
-
-ModeType = Literal["fast", "brute_force"]
+from .functional import (
+    AdjointMethodType,
+    ModeType,
+    winding_mesh,
+    winding_triangles,
+    winding_point_normals,
+)
 
 
 class MeshWindingField(nn.Module):
@@ -87,6 +91,8 @@ class PointNormalWindingField(nn.Module):
         beta_backward: float = -1.0,
         epsilon: float = -1.0,
         mode: ModeType = "fast",
+        adjoint_method: AdjointMethodType = "auto",
+        exact_transpose: bool = False,
     ):
         super().__init__()
         if not isinstance(points, nn.Parameter):
@@ -105,6 +111,8 @@ class PointNormalWindingField(nn.Module):
         self.beta_backward: float = beta_backward
         self.epsilon: float = epsilon
         self.mode: ModeType = mode
+        self.adjoint_method: AdjointMethodType = adjoint_method
+        self.exact_transpose: bool = exact_transpose
 
     @override
     def forward(self, queries: torch.Tensor) -> torch.Tensor:
@@ -116,4 +124,6 @@ class PointNormalWindingField(nn.Module):
             beta_backward=self.beta_backward,
             epsilon=self.epsilon,
             mode=self.mode,
+            adjoint_method=self.adjoint_method,
+            exact_transpose=self.exact_transpose,
         )

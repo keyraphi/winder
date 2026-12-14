@@ -282,11 +282,24 @@ void payload_field_grad_wrt_payload_triangle(
 // ===========================================================================
 // Two-stage (FDS-style) adjoint of the point-normal winding field.
 // Stage 1: query-parallel traversal of the GEOMETRY tree with the forward
-//          opening criterion; accumulates g * d(w)/d(moments) per accepted
-//          node / leaf and exact pair gradients per primitive.
+//          opening criterion; accumulates harmonic local-expansion rows per
+//          accepted node / leaf and exact pair gradients per primitive.
 // Stage 2: every primitive gathers from its leaf and its ancestor nodes.
-// Selected with WINDER_ADJOINT=twostage.
 // ===========================================================================
+struct TwoStageGeometryView {
+  const BVH8Node *bvh8_nodes;
+  const LeafPointers *bvh8_leaf_pointers;
+  const AABB *leaf_aabbs;
+  const uint32_t *node_parents;
+  const uint32_t *leaf_parents;
+  const float *sorted_geometry;
+  const uint32_t *to_internal;
+  uint32_t node_count;
+  size_t count;
+  SceneNormalization norm;
+  cudaEvent_t built;
+};
+
 struct TwoStageAdjointParams {
   // queries, Morton sorted, SoA, normalised with query_norm
   SoAView<Vec3> sorted_queries;
@@ -309,9 +322,10 @@ struct TwoStageAdjointParams {
   float *epsilon_gradients; // (N,), original order
   float beta;
   float epsilon;
-  // near field: 0 = auto (by geometry count), 1 = scattered with atomics
-  // inside the traversal, 2 = recorded and evaluated leaf-parallel afterwards
-  int near_mode;
+  // Harmonic tensor ranks (3..5). Default: rank 5 for both dL/dp and dL/dn;
+  // set harm_rank_n = 3 to keep dL/dn the exact transpose of order-2 forward.
+  uint32_t harm_rank = 5;
+  uint32_t harm_rank_n = 5;
 };
 
 void winding_field_adjoint_twostage_point_normal(

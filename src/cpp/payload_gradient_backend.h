@@ -3,9 +3,11 @@
 #include "aabb.h"
 #include "bvh8.h"
 #include "geometry.h"
+#include "kernels/traversal.cuh"
 #include "scene_normalization.h"
 #include "soa.h"
 #include "taylor_coefficients.h"
+#include "utils.h"
 #include "vec3.h"
 #include <cstddef>
 #include <cstdint>
@@ -53,7 +55,10 @@ public:
   auto payload_gradients(const Vec3 *points, const Vec3 *scaled_normals,
                          size_t geometry_count, float *payload_gradients,
                          float beta, float epsilon, uint64_t stream,
-                         bool use_kahan) const -> void
+                         bool use_kahan,
+                         AdjointMethod method = AdjointMethod::Auto,
+                         const TwoStageGeometryView *geometry_view = nullptr)
+      const -> void
     requires std::is_same_v<Geometry, PointNormal>;
 
   auto payload_gradients(const Triangle *triangles, size_t geometry_count,

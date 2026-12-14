@@ -578,7 +578,8 @@ template <IsGeometry Geometry, uint32_t D>
 auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
     const Vec3 *points, const Vec3 *scaled_normals, size_t geometry_count,
     float *payload_gradients, float beta, float epsilon, uint64_t stream,
-    bool use_kahan) const -> void
+    bool use_kahan, AdjointMethod method,
+    const TwoStageGeometryView *geometry_view) const -> void
   requires std::is_same_v<Geometry, PointNormal>
 {
   ScopedCudaDevice device_scope{m_device};
@@ -595,37 +596,38 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
     return;
   }
 
-  // ---- two-stage adjoint (WINDER_ADJOINT=twostage*), payload dims <= 8 ----
-  if (const char *mode = std::getenv("WINDER_ADJOINT");
-      mode != nullptr && std::strncmp(mode, "twostage", 8) == 0 &&
-      geometry_count > LEAF_SIZE &&
-      m_payload_dim_user <= kTwoStagePayloadMaxDim) {
-    static std::unique_ptr<WindingFieldImpl<PointNormal>> cached;
-    static const Vec3 *cached_points = nullptr;
-    static const Vec3 *cached_normals = nullptr;
-    // unset, empty or "0" = off
-    const char *cache_env = std::getenv("WINDER_TWOSTAGE_CACHE");
-    const bool use_cache = cache_env != nullptr && cache_env[0] != '\0' &&
-                           std::strcmp(cache_env, "0") != 0;
+  if (method == AdjointMethod::TwoStage &&
+      m_payload_dim_user > kTwoStagePayloadMaxDim) {
+    throw std::invalid_argument(
+        "method='twostage' for payload_gradients_point_normal is only "
+        "supported for payload dimension D <= 8; use method='auto' or "
+        "'reversed'.");
+  }
+
+  const bool use_twostage =
+      m_payload_dim_user <= kTwoStagePayloadMaxDim &&
+      (method == AdjointMethod::TwoStage ||
+       (method == AdjointMethod::Auto &&
+        should_use_twostage_payload(geometry_count, m_query_count,
+                                    m_payload_dim_user,
+                                    geometry_view != nullptr)));
+  if (use_twostage) {
     std::unique_ptr<WindingFieldImpl<PointNormal>> local;
-    const WindingFieldImpl<PointNormal> *field = nullptr;
-    if (use_cache && cached && cached_points == points &&
-        cached_normals == scaled_normals &&
-        cached->point_count() == geometry_count) {
-      field = cached.get();
+    TwoStageGeometryView view{};
+    if (geometry_view != nullptr) {
+      view = *geometry_view;
     } else {
       local = WindingFieldImpl<PointNormal>::CreateFromPoints(
           reinterpret_cast<const float *>(points),
           reinterpret_cast<const float *>(scaled_normals), geometry_count,
           m_device, stream);
-      field = local.get();
+      view = local->twostage_view();
     }
-    const auto view = field->twostage_view();
     CUDA_CHECK(cudaStreamWaitEvent(compute_stream, view.built));
     CUDA_CHECK(cudaStreamWaitEvent(compute_stream,
                                    m_tree_construction_finished_event));
     if (beta < 0.F) {
-      beta = GeometryTraits<PointNormal>::default_beta;
+      beta = GeometryTraits<PointNormal>::default_twostage_payload_beta;
     }
     TwoStagePayloadParams ts{
         .sorted_queries = SoAView<Vec3>{.base_ptr = m_sorted_queries,
@@ -650,11 +652,6 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
         .beta = beta,
         .epsilon = std::max(0.F, epsilon)};
     payload_field_adjoint_twostage_point_normal(ts, m_device, compute_stream);
-    if (use_cache && local) {
-      cached = std::move(local);
-      cached_points = points;
-      cached_normals = scaled_normals;
-    }
     return;
   }
 

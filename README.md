@@ -199,18 +199,25 @@ winder.brute_force_payload_field_grad_wrt_epsilon_triangle_soup(grad_out, triang
 winder.brute_force_payload_field_grad_wrt_epsilon_point_normal(grad_out, points, scaled_normals, payload, queries, grad_eps, stream=stream)
 ```
 
-### Adjoint tuning switches (environment variables)
+### Point-cloud adjoint methods (low-level & framework API)
 
-Read at every adjoint call; unset means the default.
+For oriented point clouds, `winder` provides two geometry/payload adjoint algorithms with **calibrated default `beta` values** (`beta=-1.0` matches accuracy across both methods automatically):
 
-| Variable | Values | Effect |
-|---|---|---|
-| `WINDER_SPLIT` | integer ≥ 1 | Number of query subtrees each geometry tile is split over in the point-normal winding adjoint and the payload-w.r.t.-payload adjoint. Default: automatic (1 when there are enough geometry tiles to fill the GPU). `1` = no split. |
-| `WINDER_ADJOINT` | `twostage`, `twostage_scatter`, `twostage_deferred` | Two-stage adjoint for point clouds (`WindingFieldAdjoint.point_normal_gradients`, and payload gradients with payload dimension ≤ 8): queries walk the geometry tree and deposit local expansions, then every point gathers from its ancestors. In our measurements (one GPU, bumpy-sphere test cloud) it was faster than the default reversed adjoint from about 3·10⁵ points and slower below 10⁵. Its error at a given `beta` is not the same as the reversed adjoint's; compare at equal error, not equal `beta`. Default: reversed adjoint. |
-| `WINDER_TS_RANK` | `3`, `4`, `5`, `0` | Two-stage only: highest tensor rank of the far-field rows, stored in harmonic form (2n+1 floats per rank: 15 / 24 / 35 floats). The position gradient has order rank − 1. Default: `5`. `4` is about 0.8× the time with a position gradient one order lower. `0` selects the Cartesian rows used before (34 floats, same errors as rank 4). |
-| `WINDER_TS_DN_RANK` | `1` … rank | Two-stage only: ranks used for the normal gradient. Default: `3`, which makes it the transpose of the order-2 forward field. `5` is more accurate at no extra time but no longer that transpose. |
-| `WINDER_TS_DP_ORDER` | `2`, `3` | Two-stage only: Cartesian rows with a position gradient of order 2 (19 floats) or 3 (34 floats). Kept for comparison; `WINDER_TS_RANK` takes precedence. |
-| `WINDER_TWOSTAGE_CACHE` | any | Two-stage only, benchmarking aid: reuse the geometry tree of the previous call if the geometry pointers and count are unchanged. Only valid if the data behind the pointers did not change. |
+- **`method="auto"` (default):** Automatically picks `"reversed"` (query-BVH traversal with automatic subtree splitting) for small/medium point clouds and `"twostage"` (harmonic rank-5 local expansions on the geometry BVH) for large point clouds.
+- **Zero-rebuild two-stage via `WindingField` / `PayloadField`:** If you already built a point-cloud `WindingField` or `PayloadField` for the forward pass, you can compute two-stage gradients directly on it — reusing its geometry BVH with no query-BVH build:
+
+```python
+field = winder.WindingField(points, scaled_normals, stream)
+field.compute(queries, out, stream=stream)
+
+# Reuses `field`'s geometry BVH (no query BVH built, calibrated default beta):
+grad_pn = torch.empty((len(points), 2, 3), device="cuda")
+grad_eps = torch.empty(1, device="cuda")
+field.geometry_gradients(grad_out, queries, grad_pn, grad_eps, stream=stream)
+```
+
+- **Explicit method selection:** Both `WindingFieldAdjoint.point_normal_gradients(..., method="auto", exact_transpose=False, field=None)` and `PayloadFieldAdjoint.payload_gradients_point_normal(..., method="auto", field=None)` accept `method` (`"auto"`, `"reversed"`, or `"twostage"`) and an optional `field` to reuse an existing geometry BVH. Pass `exact_transpose=True` if you specifically need `dL/dn` to match the exact transpose of the order-2 forward pass (rank 3) rather than full harmonic rank-5 accuracy.
+- **Framework wrappers (`winder.torch`, `winder.jax`, `winder.tensorflow`):** `winding_point_normals` and `payload_point_normals` accept `adjoint_method="auto" | "reversed" | "twostage"` (and `exact_transpose=False` for scalar winding) and automatically reuse the forward BVH in PyTorch.
 
 The brute-force adjoints (`brute_force_*_grad_wrt_geometry_*`, `brute_force_*_grad_epsilon_*`, `brute_force_payload_field_grad_wrt_payload_*`) use Kahan summation by default (`use_kahan=True`), so they can serve as the reference for the tree adjoints at large sizes.
 

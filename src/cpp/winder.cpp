@@ -1048,6 +1048,152 @@ auto brute_force_payload_field_grad_wrt_queries(
 }
 
 // Barnes-Hut Schemes
+class WindingField {
+public:
+  // --- Triangle Mesh Constructor ---
+  WindingField(const Triangle_t &triangles, const uint64_t stream) {
+    m_impl_tri = WindingFieldImpl<Triangle>::CreateFromTriangles(
+        triangles.data(), triangles.shape(0), triangles.device_id(), stream);
+    is_backend_triangle = true;
+  }
+
+  WindingField(const Vec3_t &vertices, const TriangleIdx_t &triangle_indices,
+               const uint64_t stream) {
+    if (vertices.device_id() != triangle_indices.device_id()) {
+      throw std::runtime_error(
+          "Vertices and triangle_indices must be on the same CUDA device.");
+    }
+    m_impl_tri = WindingFieldImpl<Triangle>::CreateFromMesh(
+        vertices.data(), vertices.shape(0), triangle_indices.data(),
+        triangle_indices.shape(0), vertices.device_id(), stream);
+    is_backend_triangle = true;
+  }
+
+  // --- Point Cloud Constructor ---
+  WindingField(const Vec3_t &points, const Vec3_t &normals,
+               const uint64_t stream) {
+    if (points.device_id() != normals.device_id()) {
+      throw std::runtime_error(
+          "Points and Normals must be on the same CUDA device.");
+    }
+    if (points.shape(0) != normals.shape(0)) {
+      throw std::runtime_error(
+          "Shape of points must be equal to shape of normals.");
+    }
+
+    m_impl_pn = WindingFieldImpl<PointNormal>::CreateFromPoints(
+        points.data(), normals.data(), points.shape(0), points.device_id(),
+        stream);
+    is_backend_triangle = false;
+  }
+
+  auto evaluate(const Vec3_t &queries, Scalar_t &out_winding_numbers,
+                const float beta = -1.F, const float epsilon = 0.004F,
+                const size_t stream = 0) -> void {
+    size_t n = queries.shape(0);
+
+    if (is_backend_triangle) {
+      m_impl_tri->evaluate(queries.data(), n, out_winding_numbers.data(), beta,
+                           epsilon, stream);
+    } else {
+      m_impl_pn->evaluate(queries.data(), n, out_winding_numbers.data(), beta,
+                          epsilon, stream);
+    }
+  }
+
+  auto query_gradients(const Scalar_t &grad_output, const Vec3_t &queries,
+                       Vec3_t &out_query_gradients, const float beta = -1.F,
+                       const float epsilon = 0.004F, const size_t stream = 0)
+      -> void {
+    if (is_backend_triangle) {
+      m_impl_tri->query_gradients(grad_output.data(), queries.data(),
+                                  queries.shape(0), out_query_gradients.data(),
+                                  beta, epsilon, stream);
+    } else {
+      m_impl_pn->query_gradients(grad_output.data(), queries.data(),
+                                 queries.shape(0), out_query_gradients.data(),
+                                 beta, epsilon, stream);
+    }
+  }
+
+  auto geometry_gradients(const Scalar_t &grad_output, const Vec3_t &queries,
+                          GradResult_t &out_gradients,
+                          SingleScalar_t &epsilon_gradient,
+                          const float beta = -1.F, const float epsilon = 0.004F,
+                          const uint64_t stream = 0,
+                          const bool exact_transpose = false) const -> void {
+    if (is_backend_triangle || !m_impl_pn) {
+      throw std::runtime_error(
+          "WindingField.geometry_gradients (two-stage adjoint) is supported "
+          "for point clouds only; use WindingFieldAdjoint for meshes and "
+          "triangle soups.");
+    }
+    if (queries.shape(0) != grad_output.shape(0)) {
+      throw std::runtime_error(
+          "Shape[0] of queries must equal shape[0] of grad_output.");
+    }
+    if (queries.device_id() != grad_output.device_id() ||
+        queries.device_id() != m_impl_pn->device_id() ||
+        out_gradients.device_id() != m_impl_pn->device_id() ||
+        epsilon_gradient.device_id() != m_impl_pn->device_id()) {
+      throw std::runtime_error(
+          "All tensors must be on the same CUDA device as the WindingField.");
+    }
+    if (out_gradients.shape(0) != m_impl_pn->point_count()) {
+      throw std::runtime_error(
+          "Shape[0] of out_gradients must equal the WindingField point count.");
+    }
+    if (out_gradients.shape(1) != 2 || out_gradients.shape(2) != 3) {
+      throw std::runtime_error("Shape of out_gradients must be (N, 2, 3).");
+    }
+    m_impl_pn->geometry_gradients(
+        grad_output.data(), queries.data(), queries.shape(0),
+        out_gradients.data(), epsilon_gradient.data(), beta, epsilon, stream,
+        exact_transpose);
+  }
+
+  [[nodiscard]] auto twostage_view_checked(size_t expected_count,
+                                           int expected_device) const
+      -> TwoStageGeometryView {
+    if (is_backend_triangle || !m_impl_pn) {
+      throw std::runtime_error(
+          "field passed for two-stage adjoint must be a point-cloud "
+          "WindingField.");
+    }
+    if (m_impl_pn->device_id() != expected_device) {
+      throw std::runtime_error(
+          "field must be on the same CUDA device as the input geometry.");
+    }
+    if (m_impl_pn->point_count() != expected_count) {
+      throw std::runtime_error(
+          "field point count does not match the input geometry count.");
+    }
+    return m_impl_pn->twostage_view();
+  }
+
+  [[nodiscard]] auto dump() const -> std::string {
+    std::string result;
+    if (is_backend_triangle) {
+      result += m_impl_tri->dump();
+    } else {
+      result += m_impl_pn->dump();
+    }
+    return result;
+  }
+
+private:
+  // flag for used backend
+  bool is_backend_triangle = false;
+  std::unique_ptr<WindingFieldImpl<PointNormal>> m_impl_pn;
+  std::unique_ptr<WindingFieldImpl<Triangle>> m_impl_tri;
+
+  // Internal constructor used by factory methods
+  explicit WindingField(std::unique_ptr<WindingFieldImpl<PointNormal>> backend)
+      : m_impl_pn(std::move(backend)) {}
+  explicit WindingField(std::unique_ptr<WindingFieldImpl<Triangle>> backend)
+      : m_impl_tri(std::move(backend)) {}
+};
+
 class WindingFieldAdjoint {
 public:
   WindingFieldAdjoint(const Vec3_t &queries, const Scalar_t &grad_output,
@@ -1073,7 +1219,10 @@ public:
                               GradResult_t &output_gradients,
                               SingleScalar_t &epsilon_gradient,
                               float beta = -1.F, float epsilon = 0.004F,
-                              const uint64_t stream = 0) -> void {
+                              const uint64_t stream = 0,
+                              const std::string &method = "auto",
+                              const bool exact_transpose = false,
+                              const WindingField *field = nullptr) -> void {
     if (points.device_id() != scaled_normals.device_id()) {
       throw std::runtime_error(
           "points and scaled_normals must be on the same CUDA device.");
@@ -1090,10 +1239,18 @@ public:
       throw std::runtime_error(
           "Shape[0] of points must be equal to shape[0] of output_gradients");
     }
+    const AdjointMethod parsed_method = parse_adjoint_method(method);
+    TwoStageGeometryView view{};
+    const TwoStageGeometryView *view_ptr = nullptr;
+    if (field != nullptr) {
+      view = field->twostage_view_checked(points.shape(0), points.device_id());
+      view_ptr = &view;
+    }
     m_impl.point_normal_gradients(points.data(), scaled_normals.data(),
                                   points.shape(0), output_gradients.data(),
                                   epsilon_gradient.data(), beta, epsilon,
-                                  stream);
+                                  stream, /*compute_geometry=*/true,
+                                  parsed_method, exact_transpose, view_ptr);
   }
 
   // Mesh
@@ -1179,97 +1336,6 @@ private:
   WindingFieldAdjointImpl m_impl;
 };
 
-class WindingField {
-public:
-  // --- Triangle Mesh Constructor ---
-  WindingField(const Triangle_t &triangles, const uint64_t stream) {
-    m_impl_tri = WindingFieldImpl<Triangle>::CreateFromTriangles(
-        triangles.data(), triangles.shape(0), triangles.device_id(), stream);
-    is_backend_triangle = true;
-  }
-
-  WindingField(const Vec3_t &vertices, const TriangleIdx_t &triangle_indices,
-               const uint64_t stream) {
-    if (vertices.device_id() != triangle_indices.device_id()) {
-      throw std::runtime_error(
-          "Vertices and triangle_indices must be on the same CUDA device.");
-    }
-    m_impl_tri = WindingFieldImpl<Triangle>::CreateFromMesh(
-        vertices.data(), vertices.shape(0), triangle_indices.data(),
-        triangle_indices.shape(0), vertices.device_id(), stream);
-    is_backend_triangle = true;
-  }
-
-  // --- Point Cloud Constructor ---
-  WindingField(const Vec3_t &points, const Vec3_t &normals,
-               const uint64_t stream) {
-    if (points.device_id() != normals.device_id()) {
-      throw std::runtime_error(
-          "Points and Normals must be on the same CUDA device.");
-    }
-    if (points.shape(0) != normals.shape(0)) {
-      throw std::runtime_error(
-          "Shape of points must be equal to shape of normals.");
-    }
-
-    m_impl_pn = WindingFieldImpl<PointNormal>::CreateFromPoints(
-        points.data(), normals.data(), points.shape(0), points.device_id(),
-        stream);
-    is_backend_triangle = false;
-  }
-
-  auto evaluate(const Vec3_t &queries, Scalar_t &out_winding_numbers,
-                const float beta = -1.F, const float epsilon = 0.004F,
-                const size_t stream = 0) -> void {
-    size_t n = queries.shape(0);
-
-    if (is_backend_triangle) {
-      m_impl_tri->evaluate(queries.data(), n, out_winding_numbers.data(), beta,
-                           epsilon, stream);
-    } else {
-      m_impl_pn->evaluate(queries.data(), n, out_winding_numbers.data(), beta,
-                          epsilon, stream);
-    }
-  }
-
-  auto query_gradients(const Scalar_t &grad_output, const Vec3_t &queries,
-                       Vec3_t &out_query_gradients, const float beta = -1.F,
-                       const float epsilon = 0.004F, const size_t stream = 0)
-      -> void {
-    if (is_backend_triangle) {
-      m_impl_tri->query_gradients(grad_output.data(), queries.data(),
-                                  queries.shape(0), out_query_gradients.data(),
-                                  beta, epsilon, stream);
-    } else {
-      m_impl_pn->query_gradients(grad_output.data(), queries.data(),
-                                 queries.shape(0), out_query_gradients.data(),
-                                 beta, epsilon, stream);
-    }
-  }
-
-  [[nodiscard]] auto dump() const -> std::string {
-    std::string result;
-    if (is_backend_triangle) {
-      result += m_impl_tri->dump();
-    } else {
-      result += m_impl_pn->dump();
-    }
-    return result;
-  }
-
-private:
-  // flag for used backend
-  bool is_backend_triangle = false;
-  std::unique_ptr<WindingFieldImpl<PointNormal>> m_impl_pn;
-  std::unique_ptr<WindingFieldImpl<Triangle>> m_impl_tri;
-
-  // Internal constructor used by factory methods
-  explicit WindingField(std::unique_ptr<WindingFieldImpl<PointNormal>> backend)
-      : m_impl_pn(std::move(backend)) {}
-  explicit WindingField(std::unique_ptr<WindingFieldImpl<Triangle>> backend)
-      : m_impl_tri(std::move(backend)) {}
-};
-
 // =========================================================================
 // Type-erasure layer for PayloadWindingNumbersBackend.
 //
@@ -1297,6 +1363,15 @@ public:
                                size_t query_count, float *out_query_gradients,
                                float beta, float epsilon, size_t stream,
                                bool use_kahan = false) const -> void = 0;
+
+  virtual auto payload_gradients(const float *grad_output, const float *queries,
+                                 size_t query_count, float *out_gradients,
+                                 float beta, float epsilon, size_t stream) const
+      -> void = 0;
+
+  [[nodiscard]] virtual auto point_count() const -> size_t = 0;
+  [[nodiscard]] virtual auto device_id() const -> int = 0;
+  [[nodiscard]] virtual auto twostage_view() const -> TwoStageGeometryView = 0;
 
   [[nodiscard]] virtual auto dump() const -> std::string = 0;
 };
@@ -1326,6 +1401,38 @@ public:
     m_impl->query_gradients(grad_output, queries, query_count,
                             out_query_gradients, beta, epsilon, stream,
                             use_kahan);
+  }
+
+  auto payload_gradients(const float *grad_output, const float *queries,
+                         size_t query_count, float *out_gradients, float beta,
+                         float epsilon, size_t stream) const -> void override {
+    if constexpr (std::is_same_v<Geometry, PointNormal>) {
+      m_impl->payload_gradients(grad_output, queries, query_count,
+                                out_gradients, beta, epsilon, stream);
+    } else {
+      throw std::runtime_error(
+          "PayloadField.payload_gradients (two-stage adjoint) is supported "
+          "for point clouds only; use PayloadFieldAdjoint for meshes and "
+          "triangle soups.");
+    }
+  }
+
+  [[nodiscard]] auto point_count() const -> size_t override {
+    return m_impl->point_count();
+  }
+
+  [[nodiscard]] auto device_id() const -> int override {
+    return m_impl->device_id();
+  }
+
+  [[nodiscard]] auto twostage_view() const -> TwoStageGeometryView override {
+    if constexpr (std::is_same_v<Geometry, PointNormal>) {
+      return m_impl->twostage_view();
+    } else {
+      throw std::runtime_error(
+          "field passed for two-stage adjoint must be a point-cloud "
+          "WindingField or PayloadField.");
+    }
   }
 
   [[nodiscard]] auto dump() const -> std::string override {
@@ -1440,6 +1547,54 @@ public:
                             epsilon, stream, use_kahan);
   }
 
+  // --- Two-stage payload gradients (point clouds, D <= 8) ---
+  auto payload_gradients(const Payload_t &grad_output, const Vec3_t &queries,
+                         Payload_t &out_gradients, float beta = -1.F,
+                         float epsilon = 0.004F,
+                         const uint64_t stream = 0) const -> void {
+    if (grad_output.shape(0) != queries.shape(0)) {
+      throw std::runtime_error(
+          "Shape[0] of grad_output must equal shape[0] of queries.");
+    }
+    if (grad_output.shape(1) != m_impl->dimension()) {
+      throw std::runtime_error(
+          std::format("Shape[1] of grad_output ({}) must equal payload D ({}).",
+                      grad_output.shape(1), m_impl->dimension()));
+    }
+    if (out_gradients.shape(0) != m_impl->point_count()) {
+      throw std::runtime_error(
+          "Shape[0] of out_gradients must equal the PayloadField point count.");
+    }
+    if (out_gradients.shape(1) != m_impl->dimension()) {
+      throw std::runtime_error(std::format(
+          "Shape[1] of out_gradients ({}) must equal payload D ({}).",
+          out_gradients.shape(1), m_impl->dimension()));
+    }
+    if (queries.device_id() != m_impl->device_id() ||
+        grad_output.device_id() != m_impl->device_id() ||
+        out_gradients.device_id() != m_impl->device_id()) {
+      throw std::runtime_error(
+          "All tensors must be on the same CUDA device as the PayloadField.");
+    }
+    m_impl->payload_gradients(grad_output.data(), queries.data(),
+                              queries.shape(0), out_gradients.data(), beta,
+                              epsilon, stream);
+  }
+
+  [[nodiscard]] auto twostage_view_checked(size_t expected_count,
+                                           int expected_device) const
+      -> TwoStageGeometryView {
+    if (m_impl->device_id() != expected_device) {
+      throw std::runtime_error(
+          "field must be on the same CUDA device as the input geometry.");
+    }
+    if (m_impl->point_count() != expected_count) {
+      throw std::runtime_error(
+          "field point count does not match the input geometry count.");
+    }
+    return m_impl->twostage_view();
+  }
+
   [[nodiscard]] auto dump() const -> std::string { return m_impl->dump(); }
 
   [[nodiscard]] auto dimension() const -> uint32_t {
@@ -1532,7 +1687,8 @@ public:
   virtual auto payload_gradients_point_normal(
       const float *points, const float *scaled_normals, size_t geometry_count,
       float *payload_gradients, float beta, float epsilon, size_t stream,
-      bool use_kahan) const -> void = 0;
+      bool use_kahan, AdjointMethod method,
+      const TwoStageGeometryView *geometry_view) const -> void = 0;
 
   virtual auto payload_gradients_triangle(const float *triangles,
                                           size_t geometry_count,
@@ -1608,17 +1764,17 @@ public:
     }
   }
 
-  auto payload_gradients_point_normal(const float *points,
-                                      const float *scaled_normals,
-                                      size_t geometry_count,
-                                      float *payload_gradients, float beta,
-                                      float epsilon, size_t stream,
-                                      bool use_kahan) const -> void override {
+  auto payload_gradients_point_normal(
+      const float *points, const float *scaled_normals, size_t geometry_count,
+      float *payload_gradients, float beta, float epsilon, size_t stream,
+      bool use_kahan, AdjointMethod method,
+      const TwoStageGeometryView *geometry_view) const -> void override {
     if constexpr (std::is_same_v<Geometry, PointNormal>) {
       m_impl->payload_gradients(reinterpret_cast<const Vec3 *>(points),
                                 reinterpret_cast<const Vec3 *>(scaled_normals),
                                 geometry_count, payload_gradients, beta,
-                                epsilon, stream, use_kahan);
+                                epsilon, stream, use_kahan, method,
+                                geometry_view);
     } else {
       throw std::runtime_error("payload_gradients_point_normal called "
                                "on a triangle-typed backend.");
@@ -1937,12 +2093,12 @@ public:
   // =======================================================================
 
   // --- PointNormal ---
-  auto payload_gradients_point_normal(const Vec3_t &points,
-                                      const Vec3_t &scaled_normals,
-                                      Payload_t &out_gradients,
-                                      float beta = -1.F, float epsilon = 0.004F,
-                                      const uint64_t stream = 0,
-                                      bool use_kahan = false) -> void {
+  auto payload_gradients_point_normal(
+      const Vec3_t &points, const Vec3_t &scaled_normals,
+      Payload_t &out_gradients, float beta = -1.F, float epsilon = 0.004F,
+      const uint64_t stream = 0, bool use_kahan = false,
+      const std::string &method = "auto",
+      const nb::object &field = nb::none()) -> void {
     if (points.device_id() != scaled_normals.device_id()) {
       throw std::runtime_error(
           "points and scaled_normals must be on the same CUDA device.");
@@ -1968,10 +2124,28 @@ public:
           "Shape[1] of out_gradients ({}) does not match engine D ({}).",
           out_gradients.shape(1), m_d_user));
     }
+    const AdjointMethod parsed_method = parse_adjoint_method(method);
+    TwoStageGeometryView view{};
+    const TwoStageGeometryView *view_ptr = nullptr;
+    if (!field.is_none()) {
+      if (nb::isinstance<WindingField>(field)) {
+        view = nb::cast<const WindingField &>(field).twostage_view_checked(
+            points.shape(0), points.device_id());
+      } else if (nb::isinstance<PayloadField>(field)) {
+        view = nb::cast<const PayloadField &>(field).twostage_view_checked(
+            points.shape(0), points.device_id());
+      } else {
+        throw std::invalid_argument(
+            "field must be None, a point-cloud WindingField, or a point-cloud "
+            "PayloadField.");
+      }
+      view_ptr = &view;
+    }
     ensure_pn_backend();
     m_pn_impl->payload_gradients_point_normal(
         points.data(), scaled_normals.data(), points.shape(0),
-        out_gradients.data(), beta, epsilon, stream, use_kahan);
+        out_gradients.data(), beta, epsilon, stream, use_kahan, parsed_method,
+        view_ptr);
   }
 
   // --- Triangle soup ---
@@ -4218,6 +4392,63 @@ NB_MODULE(winder_module, m) {
             )doc")
                .c_str())
 
+      .def("geometry_gradients", &WindingField::geometry_gradients,
+           "grad_output"_a, "queries"_a, "out_gradients"_a,
+           "epsilon_gradient"_a, "beta"_a = -1.F, "epsilon"_a = 0.004F,
+           "stream"_a = 0, "exact_transpose"_a = false,
+           nb::sig("def geometry_gradients(self, grad_output: "
+                   "winder.types.Array[winder.types.Shape[winder.types.M], "
+                   "winder.types.float32, winder.types.cuda], "
+                   "queries: "
+                   "winder.types.Array[winder.types.Shape[winder.types.M, "
+                   "typing.Literal[3]], winder.types.float32, "
+                   "winder.types.cuda], "
+                   "out_gradients: "
+                   "winder.types.Array[winder.types.Shape[winder.types.N, "
+                   "typing.Literal[2], typing.Literal[3]], "
+                   "winder.types.float32, winder.types.cuda], "
+                   "epsilon_gradient: "
+                   "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
+                   "winder.types.float32, winder.types.cuda], "
+                   "beta: float = -1, epsilon: float = 0.004, "
+                   "stream: int = 0, exact_transpose: bool = False) -> None"),
+           (std::string(R"doc(
+                Computes the partial derivatives w.r.t. the point positions,
+                scaled normals, and epsilon using the two-stage (harmonic
+                rank-5) adjoint, directly reusing this `WindingField`'s
+                geometry BVH without building a query BVH.
+
+                Supported for point-cloud `WindingField` instances only. For
+                meshes and triangle soups (or small point clouds where
+                reversed traversal is faster), use `WindingFieldAdjoint`.
+
+                Parameters
+                ----------
+                `grad_output` : Array
+                    (M,) float32 CUDA array of upstream adjoints dL/dw.
+                `queries` : Array
+                    (M, 3) float32 CUDA array of query positions.
+                `out_gradients` : Array
+                    (N, 2, 3) float32 CUDA array: `[i, 0]` receives dL/dn_i
+                    and `[i, 1]` receives dL/dp_i.
+                `epsilon_gradient` : Array
+                    (1,) float32 CUDA array receiving dL/d(epsilon).
+                `beta` : float
+                    Barnes-Hut opening criterion. Use any negative number for
+                    the calibrated two-stage default.
+                `exact_transpose` : bool, optional
+                    When `False` (default), both dL/dp and dL/dn use full
+                    harmonic rank-5 local expansions (higher dL/dn accuracy at
+                    no extra cost). Set `True` to restrict dL/dn to rank 3 so
+                    that it matches the exact transpose of the order-2 forward
+                    approximation.
+            )doc") +
+            EPSILON_DOC + R"doc(
+                `stream` : int, optional
+                    Raw 64-bit CUDA stream handle. Default is 0.
+            )doc")
+               .c_str())
+
       // --- Utilities -------------------------------------------------------
       .def("dump", &WindingField::dump, nb::sig("def dump(self) -> str"),
            R"doc(
@@ -4519,12 +4750,11 @@ NB_MODULE(winder_module, m) {
 
       // --- point_normal_gradients --------------------------------------------
       .def("point_normal_gradients",
-           nb::overload_cast<const Vec3_t &, const Vec3_t &, GradResult_t &,
-                             SingleScalar_t &, float, float, const uint64_t>(
-               &WindingFieldAdjoint::point_normal_gradients),
-           "points"_a, "scaled_normals"_a, "out_gradients"_a,
-           "epsilon_gradient"_a, "beta"_a = -1.F, "epsilon"_a = 0.004F,
-           "stream"_a = 0,
+           &WindingFieldAdjoint::point_normal_gradients, "points"_a,
+           "scaled_normals"_a, "out_gradients"_a, "epsilon_gradient"_a,
+           "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
+           "method"_a = "auto", "exact_transpose"_a = false,
+           nb::arg("field").none() = nb::none(),
            nb::sig(
                "def point_normal_gradients(self, points: "
                "winder.types.Array[winder.types.Shape[winder.types.N, "
@@ -4540,15 +4770,15 @@ NB_MODULE(winder_module, m) {
                "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
                "winder.types.float32, winder.types.cuda], "
                "beta: float = -1, epsilon: float = 0.004, "
-               "stream: int = 0) "
-               "-> None"),
+               "stream: int = 0, method: str = 'auto', "
+               "exact_transpose: bool = False, "
+               "field: WindingField | None = None) -> None"),
            (std::string(R"doc(
                 Compute the partial derivatives w.r.t. the given point positions
                 and scaled normals.
 
                 This method propagates the gradient of a scalar loss function with
                 respect to the computed winding numbers back to the geometry.
-
 
                 Parameters
                 ----------
@@ -4560,21 +4790,36 @@ NB_MODULE(winder_module, m) {
                     winding numbers and loss were computed.
                 `out_gradients`:
                     Array (N, 2, 3) float32 CUDA array, to which the results are written.
-                    output[i, 0] represents the gradient of the loss 
-                      with respect to the input scaled normals at index i (dL/dn). 
+                    output[i, 0] represents the gradient of the loss
+                      with respect to the input scaled normals at index i (dL/dn).
                       Calculated as: dL/dn = (dL/dw)^T * (dw/dn).
-                    output[i, 1] represents the gradient of the loss 
+                    output[i, 1] represents the gradient of the loss
                       with respect to the source positions at index i (dL/dp)
                       Calculated as: dL/dp = (dL/dw)^T * (dw/dp).
                 `beta`    : float
                     Scalar that controls the degree of approximation.
                     Larger beta leads to more precise results, but also slower execution.
-                    Use any negative number to get default values.
-                    Default for point clouds is 2.3.
+                    Use any negative number to get the calibrated per-method default
+                    (matched accuracy across `reversed` and `twostage`).
+                `method`  : {"auto", "reversed", "twostage"}, optional
+                    Adjoint traversal algorithm. `"auto"` (default) chooses
+                    between `"reversed"` (query-BVH traversal with automatic
+                    subtree splitting, fastest for small/medium point clouds)
+                    and `"twostage"` (harmonic rank-5 local expansions on the
+                    geometry BVH, fastest for large point clouds).
+                `exact_transpose` : bool, optional
+                    Two-stage only: when `False` (default), dL/dn uses full
+                    rank-5 harmonic accuracy at no extra cost; when `True`,
+                    dL/dn is restricted to rank 3 (exact transpose of the
+                    order-2 forward approximation).
+                `field`   : WindingField, optional
+                    Optional point-cloud `WindingField` built from the same
+                    `(points, scaled_normals)`. When supplied and two-stage is
+                    selected, its geometry BVH is reused instead of rebuilding.
             )doc") +
             EPSILON_GRADIENT_DOC + EPSILON_DOC + R"doc(
                 `stream` : int, optional
-                    The raw 64-bit identifier (handle) of a CUDA stream. 
+                    The raw 64-bit identifier (handle) of a CUDA stream.
                     Allows enqueuing operations asynchronously within deep learning frameworks.
                     For example, in PyTorch pass: `torch.cuda.current_stream().cuda_stream`.
                     Default is 0 (the default/null stream).
@@ -4773,6 +5018,49 @@ NB_MODULE(winder_module, m) {
               `beta`, `epsilon`, `stream` : as in `compute`.
           )doc") +
             USE_KAHAN_DOC)
+               .c_str())
+
+      // --- Two-stage payload gradients (point clouds, D <= 8) ---
+      .def("payload_gradients", &PayloadField::payload_gradients,
+           "grad_output"_a, "queries"_a, "out_gradients"_a, "beta"_a = -1.F,
+           "epsilon"_a = 0.004F, "stream"_a = 0,
+           nb::sig(
+               "def payload_gradients(self, grad_output: "
+               "winder.types.Array[winder.types.Shape[winder.types.M, "
+               "winder.types.D], winder.types.float32, winder.types.cuda], "
+               "queries: "
+               "winder.types.Array[winder.types.Shape[winder.types.M, "
+               "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
+               "out_gradients: "
+               "winder.types.Array[winder.types.Shape[winder.types.N, "
+               "winder.types.D], winder.types.float32, winder.types.cuda], "
+               "beta: float = -1, epsilon: float = 0.004, "
+               "stream: int = 0) -> None"),
+           (std::string(R"doc(
+              Computes the gradient of the loss with respect to the per-point
+              payloads using the two-stage adjoint, directly reusing this
+              `PayloadField`'s geometry BVH without building a query BVH.
+
+              Supported for point clouds with payload dimension `D <= 8`. For
+              larger `D`, meshes, or small point clouds, use
+              `PayloadFieldAdjoint`.
+
+              Parameters
+              ----------
+              `grad_output` : Array
+                  (M, D) float32 CUDA array of upstream adjoints dL/dW.
+              `queries` : Array
+                  (M, 3) float32 CUDA array of query positions.
+              `out_gradients` : Array
+                  (N, D) float32 CUDA array pre-allocated by the caller.
+              `beta` : float
+                  Barnes-Hut opening criterion. Use any negative number for
+                  the calibrated two-stage default.
+          )doc") +
+            EPSILON_DOC + R"doc(
+              `stream` : int, optional
+                  Raw 64-bit CUDA stream handle. Default is 0.
+          )doc")
                .c_str())
 
       // --- Debug ---
@@ -5225,6 +5513,7 @@ NB_MODULE(winder_module, m) {
            &PayloadFieldAdjoint::payload_gradients_point_normal, "points"_a,
            "scaled_normals"_a, "out_gradients"_a, "beta"_a = -1.F,
            "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+           "method"_a = "auto", nb::arg("field").none() = nb::none(),
            nb::sig(
                "def payload_gradients_point_normal(self, points: "
                "winder.types.Array[winder.types.Shape[winder.types.N, "
@@ -5236,7 +5525,9 @@ NB_MODULE(winder_module, m) {
                "winder.types.Array[winder.types.Shape[winder.types.N, "
                "winder.types.D], winder.types.float32, winder.types.cuda], "
                "beta: float = -1, epsilon: float = 0.004, "
-               "stream: int = 0, use_kahan: bool = False) -> None"),
+               "stream: int = 0, use_kahan: bool = False, "
+               "method: str = 'auto', "
+               "field: WindingField | PayloadField | None = None) -> None"),
            (std::string(R"doc(
                 Computes the gradient of the loss with respect to the
                 per-primitive payloads of a point cloud, using the
@@ -5260,7 +5551,15 @@ NB_MODULE(winder_module, m) {
                     the constructor.
                 `beta` : float
                     Barnes-Hut opening criterion. Use any negative number to
-                    fall back to the default.
+                    fall back to the calibrated per-method default.
+                `method` : {"auto", "reversed", "twostage"}, optional
+                    Adjoint traversal algorithm. `"auto"` (default) selects
+                    `"twostage"` automatically for large point clouds when
+                    `D <= 8` and `"reversed"` otherwise.
+                `field` : WindingField | PayloadField, optional
+                    Optional point-cloud `WindingField` or `PayloadField`
+                    built from the same `(points, scaled_normals)` to reuse
+                    its geometry BVH when two-stage is selected.
             )doc") +
             EPSILON_DOC + R"doc(
                 `stream` : int, optional
@@ -5377,4 +5676,14 @@ NB_MODULE(winder_module, m) {
       .def_prop_ro("dimension", &PayloadFieldAdjoint::dimension,
                    "The payload dimensionality D this engine was constructed "
                    "with.");
+
+  m.def("_should_use_twostage_winding", &should_use_twostage_winding,
+        "geometry_count"_a, "query_count"_a, "has_geometry_tree"_a = false,
+        "Internal heuristic matching C++ method='auto' for point-normal "
+        "winding gradients.");
+  m.def("_should_use_twostage_payload", &should_use_twostage_payload,
+        "geometry_count"_a, "query_count"_a, "payload_dim"_a,
+        "has_geometry_tree"_a = false,
+        "Internal heuristic matching C++ method='auto' for point-normal "
+        "payload gradients.");
 }

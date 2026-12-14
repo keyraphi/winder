@@ -39,6 +39,8 @@ try:
         PayloadFieldAdjoint,
         WindingField,
         WindingFieldAdjoint,
+        _should_use_twostage_payload,
+        _should_use_twostage_winding,
         brute_force_payload_field_grad_wrt_geometry_mesh,
         brute_force_payload_field_grad_wrt_geometry_point_normal,
         brute_force_payload_field_grad_wrt_geometry_triangle_soup,
@@ -70,6 +72,16 @@ except ImportError as e:  # pragma: no cover - allows doc building w/o extension
     ) from e
 
 ModeType = Literal["fast", "brute_force"]
+AdjointMethodType = Literal["auto", "reversed", "twostage"]
+
+
+def _validate_adjoint_method(method: str) -> str:
+    if method not in ("auto", "reversed", "twostage"):
+        raise ValueError(
+            f"Unknown adjoint_method {method!r}. "
+            "Expected one of: 'auto', 'reversed', 'twostage'."
+        )
+    return method
 
 
 # ---------------------------------------------------------------------------
@@ -378,14 +390,25 @@ class _WindingPointNormals(torch.autograd.Function):
 
     @staticmethod
     def forward(
-        ctx, points, scaled_normals, queries, beta_forward, beta_backward, epsilon, mode
+        ctx,
+        points,
+        scaled_normals,
+        queries,
+        beta_forward,
+        beta_backward,
+        epsilon,
+        mode,
+        adjoint_method,
+        exact_transpose,
     ):
         ctx.save_for_backward(points, scaled_normals, queries)
         ctx.beta_backward = beta_backward
         ctx.epsilon_value = _eps_value(epsilon)
         ctx.mode = mode
+        ctx.adjoint_method = adjoint_method
+        ctx.exact_transpose = exact_transpose
+        ctx.engine = None
         stream = _stream()
-        sh = stream
         out = _empty(queries.shape[0], queries)
         if mode == "fast":
             engine = WindingField(_c(points), _c(scaled_normals), stream=stream)
@@ -396,6 +419,11 @@ class _WindingPointNormals(torch.autograd.Function):
                 epsilon=_eps_value(epsilon),
                 stream=stream,
             )
+            if torch.is_grad_enabled() and any(
+                torch.is_tensor(t) and t.requires_grad
+                for t in (points, scaled_normals, queries, epsilon)
+            ):
+                ctx.engine = engine
         else:
             brute_force_winding_numbers_point_normal(
                 _c(points),
@@ -412,9 +440,8 @@ class _WindingPointNormals(torch.autograd.Function):
     def backward(ctx, grad_output):
         points, scaled_normals, queries = ctx.saved_tensors
         stream = _stream()
-        sh = stream
         g = _c(grad_output)
-        epsilon = ctx.epsilon_value
+        eps_val = ctx.epsilon_value
         beta = ctx.beta_backward
         need_p, need_n, need_q, need_eps = (
             _need(ctx, 0),
@@ -423,36 +450,71 @@ class _WindingPointNormals(torch.autograd.Function):
             _need(ctx, 5),
         )
         n = points.shape[0]
+        m = queries.shape[0]
         grad_p = _zeros(points.shape, points) if need_p else None
         grad_n = _zeros(scaled_normals.shape, scaled_normals) if need_n else None
         grad_q = _zeros(queries.shape, queries) if need_q else None
         grad_eps = _zeros((1,), queries) if need_eps else None
         if ctx.mode == "fast":
+            wf = ctx.engine
             if need_p or need_n or need_eps:
-                both = _zeros((n, 2, 3), points)
-                e = grad_eps if need_eps else _zeros((1,), queries)
-                adj = WindingFieldAdjoint(_c(queries), g, stream=stream)
-                adj.point_normal_gradients(
-                    _c(points),
-                    _c(scaled_normals),
-                    both,
-                    e,
-                    beta=beta,
-                    epsilon=_eps_value(epsilon),
-                    stream=stream,
-                )
-                if need_p:
-                    grad_p = both[:, 1, :].contiguous()  # dL/d(point)
-                if need_n:
-                    grad_n = both[:, 0, :].contiguous()  # dL/d(scaled_normal)
+                if not (need_p or need_n) and need_eps:
+                    adj = WindingFieldAdjoint(_c(queries), g, stream=stream)
+                    adj.point_normal_epsilon_gradient(
+                        _c(points),
+                        _c(scaled_normals),
+                        grad_eps,
+                        beta=beta,
+                        epsilon=eps_val,
+                        stream=stream,
+                    )
+                else:
+                    use_ts = ctx.adjoint_method == "twostage" or (
+                        ctx.adjoint_method == "auto"
+                        and _should_use_twostage_winding(n, m, wf is not None)
+                    )
+                    both = _zeros((n, 2, 3), points)
+                    e = grad_eps if need_eps else _zeros((1,), queries)
+                    if use_ts:
+                        if wf is None:
+                            wf = WindingField(
+                                _c(points), _c(scaled_normals), stream=stream
+                            )
+                        wf.geometry_gradients(
+                            g,
+                            _c(queries),
+                            both,
+                            e,
+                            beta=beta,
+                            epsilon=eps_val,
+                            stream=stream,
+                            exact_transpose=ctx.exact_transpose,
+                        )
+                    else:
+                        adj = WindingFieldAdjoint(_c(queries), g, stream=stream)
+                        adj.point_normal_gradients(
+                            _c(points),
+                            _c(scaled_normals),
+                            both,
+                            e,
+                            beta=beta,
+                            epsilon=eps_val,
+                            stream=stream,
+                            method="reversed",
+                        )
+                    if need_p:
+                        grad_p = both[:, 1, :].contiguous()  # dL/d(point)
+                    if need_n:
+                        grad_n = both[:, 0, :].contiguous()  # dL/d(scaled_normal)
             if need_q:
-                wf = WindingField(_c(points), _c(scaled_normals), stream=stream)
+                if wf is None:
+                    wf = WindingField(_c(points), _c(scaled_normals), stream=stream)
                 wf.query_gradients(
                     g,
                     _c(queries),
                     grad_q,
                     beta=beta,
-                    epsilon=_eps_value(epsilon),
+                    epsilon=eps_val,
                     stream=stream,
                 )
         else:
@@ -466,7 +528,7 @@ class _WindingPointNormals(torch.autograd.Function):
                     _c(queries),
                     both,
                     e,
-                    epsilon=_eps_value(epsilon),
+                    epsilon=eps_val,
                     stream=stream,
                 )
                 if need_p:
@@ -480,10 +542,10 @@ class _WindingPointNormals(torch.autograd.Function):
                     _c(scaled_normals),
                     _c(queries),
                     grad_q,
-                    epsilon=_eps_value(epsilon),
+                    epsilon=eps_val,
                     stream=stream,
                 )
-        return grad_p, grad_n, grad_q, None, None, grad_eps, None
+        return grad_p, grad_n, grad_q, None, None, grad_eps, None, None, None
 
 
 def winding_point_normals(
@@ -495,6 +557,8 @@ def winding_point_normals(
     beta_backward: float = -1.0,
     epsilon: float | torch.Tensor = -1.0,
     mode: ModeType = "fast",
+    adjoint_method: AdjointMethodType = "auto",
+    exact_transpose: bool = False,
 ) -> torch.Tensor:
     r"""Differentiable scalar winding number for an oriented point cloud.
 
@@ -508,12 +572,21 @@ def winding_point_normals(
     queries : torch.Tensor
         ``(M, 3)`` float32 CUDA evaluation positions.
     beta_forward, beta_backward : float, optional
-        Barnes-Hut accuracy; ``-1`` = library default. Default ``-1.0``.
+        Barnes-Hut accuracy; ``-1`` = calibrated library default per method.
+        Default ``-1.0``.
     epsilon : float, optional
         Regularization scale; ``<0`` = library default (1/250); ``0`` disables
         regularization. Default ``-1.0``.
     mode : {"fast", "brute_force"}, optional
         Backend. Default ``"fast"``.
+    adjoint_method : {"auto", "reversed", "twostage"}, optional
+        Geometry-gradient traversal algorithm for ``mode="fast"``.
+        ``"auto"`` (default) picks ``"reversed"`` for small/medium clouds and
+        ``"twostage"`` (reusing the forward geometry BVH) for large clouds.
+    exact_transpose : bool, optional
+        Two-stage only: restrict ``dL/d(scaled_normals)`` to rank 3 (exact
+        transpose of order-2 forward) instead of full harmonic rank 5.
+        Default ``False``.
 
     Returns
     -------
@@ -527,8 +600,17 @@ def winding_point_normals(
     ``[i,0]=dL/d(scaled_normal)``, ``[i,1]=dL/d(point)``; this wrapper unpacks
     them correctly.
     """
+    _validate_adjoint_method(adjoint_method)
     return _WindingPointNormals.apply(
-        points, scaled_normals, queries, beta_forward, beta_backward, epsilon, mode
+        points,
+        scaled_normals,
+        queries,
+        beta_forward,
+        beta_backward,
+        epsilon,
+        mode,
+        adjoint_method,
+        exact_transpose,
     )
 
 
@@ -935,14 +1017,16 @@ class _PayloadPointNormals(torch.autograd.Function):
         epsilon,
         mode,
         use_kahan,
+        adjoint_method,
     ):
         ctx.save_for_backward(points, scaled_normals, payload, queries)
         ctx.beta_backward = beta_backward
         ctx.epsilon_value = _eps_value(epsilon)
         ctx.mode = mode
         ctx.use_kahan = use_kahan
+        ctx.adjoint_method = adjoint_method
+        ctx.engine = None
         stream = _stream()
-        sh = stream
         D = payload.shape[1]
         out = _empty((queries.shape[0], D), queries)
         if mode == "fast":
@@ -957,6 +1041,11 @@ class _PayloadPointNormals(torch.autograd.Function):
                 stream=stream,
                 use_kahan=use_kahan,
             )
+            if torch.is_grad_enabled() and any(
+                torch.is_tensor(t) and t.requires_grad
+                for t in (points, scaled_normals, payload, queries, epsilon)
+            ):
+                ctx.engine = engine
         else:
             brute_force_payload_field_point_normal(
                 _c(points),
@@ -964,7 +1053,7 @@ class _PayloadPointNormals(torch.autograd.Function):
                 _c(payload),
                 _c(queries),
                 out,
-                epsilon,
+                ctx.epsilon_value,
                 stream,
                 use_kahan,
             )
@@ -974,9 +1063,8 @@ class _PayloadPointNormals(torch.autograd.Function):
     def backward(ctx, grad_output):
         points, scaled_normals, payload, queries = ctx.saved_tensors
         stream = _stream()
-        sh = stream
         g = _c(grad_output)
-        epsilon = ctx.epsilon_value
+        eps_val = ctx.epsilon_value
         beta = ctx.beta_backward
         kahan = ctx.use_kahan
         need_p, need_n, need_q, need_eps, need_payload_grad = (
@@ -987,12 +1075,16 @@ class _PayloadPointNormals(torch.autograd.Function):
             _need(ctx, 2),
         )
         n = points.shape[0]
+        m = queries.shape[0]
+        D = payload.shape[1]
         grad_points = _zeros(points.shape, points) if need_p else None
         grad_normals = _zeros(scaled_normals.shape, scaled_normals) if need_n else None
         grad_payload = _zeros(payload.shape, payload) if need_payload_grad else None
         grad_q = _zeros(queries.shape, queries) if need_q else None
         grad_eps = _zeros((1,), queries) if need_eps else None
         if ctx.mode == "fast":
+            pf = ctx.engine
+            adj = None
             if need_p or need_n or need_eps:
                 both = _zeros((n, 2, 3), points)
                 e = grad_eps if need_eps else _zeros((1,), queries)
@@ -1004,7 +1096,7 @@ class _PayloadPointNormals(torch.autograd.Function):
                     both,
                     e,
                     beta=beta,
-                    epsilon=_eps_value(epsilon),
+                    epsilon=eps_val,
                     stream=stream,
                     use_kahan=kahan,
                 )
@@ -1013,26 +1105,50 @@ class _PayloadPointNormals(torch.autograd.Function):
                 if need_p:
                     grad_points = both[:, 1, :].contiguous()  # dL/d(point)
             if need_payload_grad:
-                adj = PayloadFieldAdjoint(_c(queries), g, stream=stream)
-                adj.payload_gradients_point_normal(
-                    _c(points),
-                    _c(scaled_normals),
-                    grad_payload,
-                    beta=beta,
-                    epsilon=_eps_value(epsilon),
-                    stream=stream,
-                    use_kahan=kahan,
+                use_ts = (
+                    ctx.adjoint_method == "twostage"
+                    or (
+                        ctx.adjoint_method == "auto"
+                        and _should_use_twostage_payload(n, m, D, pf is not None)
+                    )
                 )
+                if use_ts:
+                    if pf is None:
+                        pf = PayloadField(
+                            _c(points), _c(scaled_normals), _c(payload), stream=stream
+                        )
+                    pf.payload_gradients(
+                        g,
+                        _c(queries),
+                        grad_payload,
+                        beta=beta,
+                        epsilon=eps_val,
+                        stream=stream,
+                    )
+                else:
+                    if adj is None:
+                        adj = PayloadFieldAdjoint(_c(queries), g, stream=stream)
+                    adj.payload_gradients_point_normal(
+                        _c(points),
+                        _c(scaled_normals),
+                        grad_payload,
+                        beta=beta,
+                        epsilon=eps_val,
+                        stream=stream,
+                        use_kahan=kahan,
+                        method="reversed",
+                    )
             if need_q:
-                pf = PayloadField(
-                    _c(points), _c(scaled_normals), _c(payload), stream=stream
-                )
+                if pf is None:
+                    pf = PayloadField(
+                        _c(points), _c(scaled_normals), _c(payload), stream=stream
+                    )
                 pf.query_gradients(
                     g,
                     _c(queries),
                     grad_q,
                     beta=beta,
-                    epsilon=_eps_value(epsilon),
+                    epsilon=eps_val,
                     stream=stream,
                     use_kahan=kahan,
                 )
@@ -1048,7 +1164,7 @@ class _PayloadPointNormals(torch.autograd.Function):
                     _c(queries),
                     both,
                     e,
-                    epsilon,
+                    eps_val,
                     stream,
                     kahan,
                 )
@@ -1063,7 +1179,7 @@ class _PayloadPointNormals(torch.autograd.Function):
                     _c(scaled_normals),
                     _c(queries),
                     grad_payload,
-                    epsilon,
+                    eps_val,
                     stream,
                     kahan,
                 )
@@ -1075,7 +1191,7 @@ class _PayloadPointNormals(torch.autograd.Function):
                     _c(payload),
                     _c(queries),
                     grad_q,
-                    epsilon,
+                    eps_val,
                     stream,
                     kahan,
                 )
@@ -1087,6 +1203,7 @@ class _PayloadPointNormals(torch.autograd.Function):
             None,
             None,
             grad_eps,
+            None,
             None,
             None,
         )
@@ -1103,6 +1220,7 @@ def payload_point_normals(
     epsilon: float | torch.Tensor = 0.004,
     mode: ModeType = "fast",
     use_kahan: bool = False,
+    adjoint_method: AdjointMethodType = "auto",
 ) -> torch.Tensor:
     r"""Differentiable per-primitive payload field on an oriented point cloud.
 
@@ -1118,6 +1236,9 @@ def payload_point_normals(
         ``(M, 3)`` float32 CUDA evaluation positions.
     beta_forward, beta_backward, epsilon, mode, use_kahan
         See :func:`payload_mesh`. ``epsilon < 0`` = library default.
+    adjoint_method : {"auto", "reversed", "twostage"}, optional
+        Payload-gradient traversal algorithm for ``mode="fast"`` (``"twostage"``
+        supports ``D <= 8`` and reuses the forward geometry BVH). Default ``"auto"``.
 
     Returns
     -------
@@ -1130,6 +1251,7 @@ def payload_point_normals(
     ``epsilon``. ``point_normal_gradients`` order: ``[i,0]=dL/d(scaled_normal)``,
     ``[i,1]=dL/d(point)``.
     """
+    _validate_adjoint_method(adjoint_method)
     return _PayloadPointNormals.apply(
         points,
         scaled_normals,
@@ -1140,6 +1262,7 @@ def payload_point_normals(
         epsilon,
         mode,
         use_kahan,
+        adjoint_method,
     )
 
 
@@ -1250,6 +1373,7 @@ def winding_point_normals_epsilon(
 
 
 __all__ = [
+    "AdjointMethodType",
     "ModeType",
     "winding_mesh",
     "winding_triangles",

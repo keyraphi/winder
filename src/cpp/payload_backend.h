@@ -2,6 +2,7 @@
 #include "aabb.h"
 #include "bvh8.h"
 #include "geometry.h"
+#include "kernels/traversal.cuh"
 #include "scene_normalization.h"
 #include "taylor_coefficients.h"
 #include "thrust/system/cuda/detail/execution_policy.h"
@@ -64,8 +65,34 @@ public:
                        float beta = -1.F, float epsilon = 0.004F,
                        size_t stream = 0, bool use_kahan = false) const -> void;
 
+  // Two-stage payload gradient (point-normal only, payload_dim_user <= 8):
+  // reuses this field's geometry BVH without building a query BVH.
+  auto payload_gradients(const float *grad_output, const float *queries,
+                         size_t query_count, float *out_gradients,
+                         float beta = -1.F, float epsilon = 0.004F,
+                         size_t stream = 0) const -> void
+    requires std::is_same_v<Geometry, PointNormal>;
+
   [[nodiscard]] auto point_count() const -> size_t { return m_count; }
   [[nodiscard]] auto device_id() const -> int { return m_device; }
+
+  // Raw view of the forward tree for the two-stage adjoint (point-normal).
+  [[nodiscard]] auto twostage_view() const -> TwoStageGeometryView
+    requires std::is_same_v<Geometry, PointNormal>
+  {
+    const uint32_t leaf_count = (m_count + LEAF_SIZE - 1) / LEAF_SIZE;
+    return TwoStageGeometryView{m_bvh8_nodes,
+                                m_bvh8_leaf_pointers,
+                                m_binary_aabbs + leaf_count - 1,
+                                m_node_parents,
+                                m_leaf_parents,
+                                m_sorted_geometry,
+                                m_to_internal,
+                                m_node_count_host,
+                                m_count,
+                                m_norm,
+                                m_tree_construction_finished_event};
+  }
 
   // Prints component d=0 only — full D-slice dumps would be huge for large D.
   [[nodiscard]] auto dump() const -> std::string;
@@ -90,6 +117,11 @@ private:
   SceneParams m_scene_params;
   SceneNormalization m_norm = SceneNormalization::identity();
   const size_t m_count;
+
+  // kept for the two-stage adjoint (point-normal only; null otherwise)
+  uint32_t *m_node_parents = nullptr;
+  uint32_t *m_leaf_parents = nullptr;
+  uint32_t m_node_count_host = 0;
 
   // --- Geometry + payload permutation --------------------------------
   uint32_t *m_to_internal;  // [N]

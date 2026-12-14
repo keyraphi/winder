@@ -2,6 +2,7 @@
 #include "aabb.h"
 #include "bvh8.h"
 #include "geometry.h"
+#include "kernels/traversal.cuh"
 #include "scene_normalization.h"
 #include "taylor_coefficients.h"
 #include "utils.h"
@@ -49,38 +50,34 @@ public:
                                float beta = -1, float epsilon = 0.004F,
                                size_t stream = 0) const -> void;
 
+  // Two-stage geometry gradient (point-normal only): reuses this field's
+  // geometry BVH without building a query BVH.
+  auto geometry_gradients(const float *grad_output, const float *queries,
+                          size_t query_count, float *out_gradients,
+                          float *epsilon_gradient, float beta = -1.F,
+                          float epsilon = 0.004F, size_t stream = 0,
+                          bool exact_transpose = false) const -> void
+    requires std::is_same_v<Geometry, PointNormal>;
+
   [[nodiscard]] auto point_count() const -> size_t { return m_count; }
   [[nodiscard]] auto device_id() const -> int { return m_device; }
 
   [[nodiscard]] auto dump() const -> std::string;
 
   // Raw view of the forward tree for the two-stage adjoint (point-normal).
-  struct TwoStageView {
-    const BVH8Node *bvh8_nodes;
-    const LeafPointers *bvh8_leaf_pointers;
-    const AABB *leaf_aabbs;
-    const uint32_t *node_parents;
-    const uint32_t *leaf_parents;
-    const float *sorted_geometry;
-    const uint32_t *to_internal;
-    uint32_t node_count;
-    size_t count;
-    SceneNormalization norm;
-    cudaEvent_t built;
-  };
-  [[nodiscard]] auto twostage_view() const -> TwoStageView {
+  [[nodiscard]] auto twostage_view() const -> TwoStageGeometryView {
     const uint32_t leaf_count = (m_count + LEAF_SIZE - 1) / LEAF_SIZE;
-    return TwoStageView{m_bvh8_nodes,
-                        m_bvh8_leaf_pointers,
-                        m_binary_aabbs + leaf_count - 1,
-                        m_node_parents,
-                        m_leaf_parents,
-                        m_sorted_geometry,
-                        m_to_internal,
-                        m_node_count_host,
-                        m_count,
-                        m_norm,
-                        m_tree_construction_finished_event};
+    return TwoStageGeometryView{m_bvh8_nodes,
+                                m_bvh8_leaf_pointers,
+                                m_binary_aabbs + leaf_count - 1,
+                                m_node_parents,
+                                m_leaf_parents,
+                                m_sorted_geometry,
+                                m_to_internal,
+                                m_node_count_host,
+                                m_count,
+                                m_norm,
+                                m_tree_construction_finished_event};
   }
 
   // Used in factories

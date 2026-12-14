@@ -84,6 +84,8 @@ PayloadFieldImpl<Geometry, D>::~PayloadFieldImpl() {
   FREE_IF(m_taylor_coefficients)
   FREE_IF(m_leaf_coefficients)
   FREE_IF(m_bvh8_leaf_pointers)
+  FREE_IF(m_node_parents)
+  FREE_IF(m_leaf_parents)
 #undef FREE_IF
 }
 
@@ -441,8 +443,9 @@ void PayloadFieldImpl<Geometry, D>::initialize_point_data(const float *points,
 
   CUDA_CHECK(cudaFreeAsync(m2m_f32_coefficients, m_build_stream));
   CUDA_CHECK(cudaFreeAsync(atomic_counters, m_build_stream));
-  CUDA_CHECK(cudaFreeAsync(bvh8_internal_parent_map, m_build_stream));
-  CUDA_CHECK(cudaFreeAsync(bvh8_leaf_parents, m_build_stream));
+  m_node_parents = bvh8_internal_parent_map;
+  m_leaf_parents = bvh8_leaf_parents;
+  m_node_count_host = bvh8_node_count;
   CUDA_CHECK(cudaFreeAsync(bvh8_nodes_child_count, m_build_stream));
 
   CUDA_CHECK(
@@ -1056,6 +1059,96 @@ auto PayloadFieldImpl<Geometry, D>::dump() const -> std::string {
 
   result += "}\n";
   return result;
+}
+
+template <IsGeometry Geometry, uint32_t D>
+auto PayloadFieldImpl<Geometry, D>::payload_gradients(
+    const float *grad_output, const float *queries, size_t query_count,
+    float *out_gradients, float beta, float epsilon, size_t stream) const
+    -> void
+  requires std::is_same_v<Geometry, PointNormal>
+{
+  if (m_payload_dim_user > kTwoStagePayloadMaxDim) {
+    throw std::invalid_argument(
+        "PayloadField.payload_gradients (two-stage adjoint) is only supported "
+        "for payload dimension D <= 8; use PayloadFieldAdjoint for larger D.");
+  }
+  ScopedCudaDevice device_scope{m_device};
+  cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
+  if (m_count == 0) {
+    return;
+  }
+  if (query_count == 0) {
+    CUDA_CHECK(cudaMemsetAsync(
+        out_gradients, 0, m_count * m_payload_dim_user * sizeof(float),
+        compute_stream));
+    return;
+  }
+
+  auto compute_stream_policy = thrust::cuda::par.on(compute_stream);
+  const Vec3 *queries_vec3 = reinterpret_cast<const Vec3 *>(queries);
+
+  uint64_t *queries_morton;
+  uint32_t *queries_to_internal;
+  float *sorted_queries;
+  float *sorted_grad_outputs_bucket;
+  CUDA_CHECK(cudaMallocAsync(&queries_morton, query_count * sizeof(uint64_t),
+                             compute_stream));
+  CUDA_CHECK(cudaMallocAsync(&queries_to_internal,
+                             query_count * sizeof(uint32_t), compute_stream));
+  CUDA_CHECK(cudaMallocAsync(&sorted_queries, query_count * 3 * sizeof(float),
+                             compute_stream));
+  CUDA_CHECK(cudaMallocAsync(&sorted_grad_outputs_bucket,
+                             query_count * D * sizeof(float), compute_stream));
+
+  SceneBounds query_bounds;
+  initializeMortonCodes(queries_vec3, queries_morton, query_count,
+                        compute_stream, &query_bounds);
+  thrust::sequence(compute_stream_policy, queries_to_internal,
+                   queries_to_internal + query_count);
+  thrust::stable_sort_by_key(compute_stream_policy, queries_morton,
+                             queries_morton + query_count, queries_to_internal);
+  CUDA_CHECK(cudaFreeAsync(queries_morton, compute_stream));
+
+  CUDA_CHECK(
+      cudaStreamWaitEvent(compute_stream, m_tree_construction_finished_event));
+  gather_queries_and_payload_grad_outputs_soa<D>(
+      queries, grad_output, queries_to_internal, sorted_queries,
+      sorted_grad_outputs_bucket, query_count, m_payload_dim_user,
+      compute_stream, m_norm);
+  CUDA_CHECK(cudaFreeAsync(queries_to_internal, compute_stream));
+
+  if (beta < 0.F) {
+    beta = GeometryTraits<PointNormal>::default_twostage_payload_beta;
+  }
+  epsilon = std::max(0.F, epsilon);
+
+  const auto view = twostage_view();
+  TwoStagePayloadParams ts{
+      .sorted_queries =
+          SoAView<Vec3>{.base_ptr = sorted_queries, .stride = query_count},
+      .sorted_grad_outputs = sorted_grad_outputs_bucket,
+      .bucket = D,
+      .payload_dim_user = m_payload_dim_user,
+      .query_norm = m_norm,
+      .query_count = static_cast<uint32_t>(query_count),
+      .bvh8_nodes = view.bvh8_nodes,
+      .bvh8_leaf_pointers = view.bvh8_leaf_pointers,
+      .leaf_aabbs = view.leaf_aabbs,
+      .node_parents = view.node_parents,
+      .leaf_parents = view.leaf_parents,
+      .sorted_geometry = SoAView<PointNormal>{view.sorted_geometry, view.count},
+      .sort_indirections = view.to_internal,
+      .node_count = view.node_count,
+      .geometry_count = static_cast<uint32_t>(m_count),
+      .norm = view.norm,
+      .payload_gradients = out_gradients,
+      .beta = beta,
+      .epsilon = epsilon};
+  payload_field_adjoint_twostage_point_normal(ts, m_device, compute_stream);
+
+  CUDA_CHECK(cudaFreeAsync(sorted_queries, compute_stream));
+  CUDA_CHECK(cudaFreeAsync(sorted_grad_outputs_bucket, compute_stream));
 }
 
 // ===========================================================================

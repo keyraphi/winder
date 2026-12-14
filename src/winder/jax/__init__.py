@@ -28,6 +28,8 @@ from winder.winder_module import (  # type: ignore
     PayloadFieldAdjoint,
     WindingField,
     WindingFieldAdjoint,
+    _should_use_twostage_payload,
+    _should_use_twostage_winding,
     brute_force_payload_field_grad_wrt_geometry_mesh,
     brute_force_payload_field_grad_wrt_geometry_point_normal,
     brute_force_payload_field_grad_wrt_geometry_triangle_soup,
@@ -55,7 +57,17 @@ from winder.winder_module import (  # type: ignore
 )
 
 ModeType = Literal["fast", "brute_force"]
+AdjointMethodType = Literal["auto", "reversed", "twostage"]
 _STREAM = 0
+
+
+def _validate_adjoint_method(method: str) -> str:
+    if method not in ("auto", "reversed", "twostage"):
+        raise ValueError(
+            f"Unknown adjoint_method {method!r}. "
+            "Expected one of: 'auto', 'reversed', 'twostage'."
+        )
+    return method
 
 
 def _f32(x) -> jnp.ndarray:
@@ -286,6 +298,8 @@ def winding_point_normals(
     beta_backward=-1.0,
     epsilon=-1.0,
     mode="fast",
+    adjoint_method: AdjointMethodType = "auto",
+    exact_transpose: bool = False,
 ):
     r"""Differentiable scalar winding number for an oriented point cloud.
 
@@ -293,13 +307,18 @@ def winding_point_normals(
     (direction=normal, magnitude=area). ``epsilon`` ``<0`` = library default.
     ``queries`` ``(M,3)``. Returns ``(M,)``. Gradients wrt points,
     scaled_normals, queries, epsilon. ``point_normal_gradients`` order
-    ``[i,0]=dL/d(scaled_normal)``, ``[i,1]=dL/d(point)``. See :func:`winding_mesh`.
+    ``[i,0]=dL/d(scaled_normal)``, ``[i,1]=dL/d(point)``.
+    ``adjoint_method`` selects ``"auto"``, ``"reversed"``, or ``"twostage"``.
+    See :func:`winding_mesh`.
     """
+    _validate_adjoint_method(adjoint_method)
     p0 = _f32(points)
     n0 = _f32(scaled_normals)
     q0 = _f32(queries)
     e0 = _f32(epsilon)
     m = mode
+    am = adjoint_method
+    et = bool(exact_transpose)
     bf = float(beta_forward)
     bb = float(beta_backward)
     sh = _STREAM
@@ -333,9 +352,17 @@ def winding_point_normals(
         grad_q_t = _cp_empty(q.shape, qt)
         eps_g_t = _cp_empty((1,), qt)
         if m == "fast":
-            adj = WindingFieldAdjoint(qt, g_t, sh)
-            adj.point_normal_gradients(pt, nt, both_t, eps_g_t, bb, ev, sh)
             wf = WindingField(pt, nt, sh)
+            use_ts = am == "twostage" or (
+                am == "auto" and _should_use_twostage_winding(num, q.shape[0], True)
+            )
+            if use_ts:
+                wf.geometry_gradients(g_t, qt, both_t, eps_g_t, bb, ev, sh, et)
+            else:
+                adj = WindingFieldAdjoint(qt, g_t, sh)
+                adj.point_normal_gradients(
+                    pt, nt, both_t, eps_g_t, bb, ev, sh, "reversed"
+                )
             wf.query_gradients(g_t, qt, grad_q_t, bb, ev, sh)
         else:
             brute_force_winding_number_grad_wrt_geometry_point_normal(
@@ -535,20 +562,24 @@ def payload_point_normals(
     epsilon=0.004,
     mode="fast",
     use_kahan=False,
+    adjoint_method: AdjointMethodType = "auto",
 ):
     r"""Differentiable per-primitive payload field on an oriented point cloud.
 
     ``points``/``scaled_normals`` ``(N,3)``; ``payload`` ``(N,D)``; ``queries``
     ``(M,3)``. Returns ``(M,D)``. Gradients wrt points, scaled_normals,
-    payload, queries, epsilon. ``[i,0]=dL/dn``, ``[i,1]=dL/dp``. See
-    :func:`payload_mesh`.
+    payload, queries, epsilon. ``[i,0]=dL/dn``, ``[i,1]=dL/dp``.
+    ``adjoint_method`` selects ``"auto"``, ``"reversed"``, or ``"twostage"``
+    (for ``dL/dpayload``, ``D <= 8``). See :func:`payload_mesh`.
     """
+    _validate_adjoint_method(adjoint_method)
     p0 = _f32(points)
     n0 = _f32(scaled_normals)
     pl0 = _f32(payload)
     q0 = _f32(queries)
     e0 = _f32(epsilon)
     m = mode
+    am = adjoint_method
     bf = float(beta_forward)
     bb = float(beta_backward)
     kah = bool(use_kahan)
@@ -578,6 +609,7 @@ def payload_point_normals(
         g_t = _j2cp(_f32(g))
         ev = float(e)
         num = p.shape[0]
+        D = pl.shape[1]
         p_t = _j2cp(p)
         n_t = _j2cp(n)
         pl_t = _j2cp(pl)
@@ -589,9 +621,16 @@ def payload_point_normals(
         if m == "fast":
             adj = PayloadFieldAdjoint(qt, g_t, sh)
             adj.point_normal_gradients(p_t, n_t, pl_t, both_t, eps_g_t, bb, ev, sh, kah)
-            a2 = PayloadFieldAdjoint(qt, g_t, sh)
-            a2.payload_gradients_point_normal(p_t, n_t, grad_payload_t, bb, ev, sh, kah)
             pf = PayloadField(p_t, n_t, pl_t, sh)
+            use_ts = am == "twostage" or (
+                am == "auto" and _should_use_twostage_payload(num, q.shape[0], D, True)
+            )
+            if use_ts:
+                pf.payload_gradients(g_t, qt, grad_payload_t, bb, ev, sh)
+            else:
+                adj.payload_gradients_point_normal(
+                    p_t, n_t, grad_payload_t, bb, ev, sh, kah, "reversed"
+                )
             pf.query_gradients(g_t, qt, grad_q_t, bb, ev, sh, kah)
         else:
             brute_force_payload_field_grad_wrt_geometry_point_normal(
@@ -717,6 +756,7 @@ def winding_point_normals_epsilon(
 
 
 __all__ = [
+    "AdjointMethodType",
     "ModeType",
     "winding_mesh",
     "winding_triangles",

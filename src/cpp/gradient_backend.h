@@ -2,8 +2,10 @@
 
 #include "aabb.h"
 #include "bvh8.h"
+#include "kernels/traversal.cuh"
 #include "scene_normalization.h"
 #include "taylor_coefficients.h"
+#include "utils.h"
 #include <cstddef>
 #include <cstdint>
 #include <driver_types.h>
@@ -20,7 +22,11 @@ public:
                               size_t geometry_count, float *output_grdients,
                               float *epsilon_gradient, float beta = -1,
                               float epsilon = 0.005F, uint64_t stream = 0,
-                              bool compute_geometry = true) -> void;
+                              bool compute_geometry = true,
+                              AdjointMethod method = AdjointMethod::Auto,
+                              bool exact_transpose = false,
+                              const TwoStageGeometryView *geometry_view =
+                                  nullptr) -> void;
   auto mesh_gradients(const float *vertices, const uint32_t *triangle_indices,
                       size_t vertex_count, size_t geometry_count,
                       float *output_grdients, float *epsilon_gradient,

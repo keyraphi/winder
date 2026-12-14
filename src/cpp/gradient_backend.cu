@@ -297,49 +297,34 @@ void WindingFieldAdjointImpl::init(const float *queries,
 auto WindingFieldAdjointImpl::point_normal_gradients(
     const float *points, const float *scaled_normals, size_t geometry_count,
     float *gradients, float *epsilon_gradient, float beta, float epsilon,
-    uint64_t stream, bool compute_geometry) -> void {
+    uint64_t stream, bool compute_geometry, AdjointMethod method,
+    bool exact_transpose, const TwoStageGeometryView *geometry_view) -> void {
   ScopedCudaDevice device_scope{m_device};
   // convert stream to cuda stream
   cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
   auto compute_stream_policy = thrust::cuda::par.on(compute_stream);
 
-  // ---- two-stage (FDS-style) adjoint: WINDER_ADJOINT=twostage ------------
-  // Not used for the epsilon-only path (compute_geometry == false, gradients
-  // may be nullptr); that one stays on the reversed kernel below.
-  if (const char *mode = std::getenv("WINDER_ADJOINT");
-      mode != nullptr &&
-      (std::strcmp(mode, "twostage") == 0 ||
-       std::strcmp(mode, "twostage_scatter") == 0 ||
-       std::strcmp(mode, "twostage_deferred") == 0) &&
-      compute_geometry && geometry_count > LEAF_SIZE && m_query_count > 0) {
-    // The forward tree over the geometry. WINDER_TWOSTAGE_CACHE=1 reuses the
-    // tree of the previous call when pointers and count are unchanged
-    // (benchmark aid: models sharing the tree with the forward pass; the
-    // caller must not have changed the data).
-    static std::unique_ptr<WindingFieldImpl<PointNormal>> cached;
-    static const float *cached_points = nullptr;
-    static const float *cached_normals = nullptr;
-    // unset, empty or "0" = off
-    const char *cache_env = std::getenv("WINDER_TWOSTAGE_CACHE");
-    const bool use_cache = cache_env != nullptr && cache_env[0] != '\0' &&
-                           std::strcmp(cache_env, "0") != 0;
+  const bool use_twostage =
+      compute_geometry && geometry_count > 0 && m_query_count > 0 &&
+      (method == AdjointMethod::TwoStage ||
+       (method == AdjointMethod::Auto &&
+        should_use_twostage_winding(geometry_count, m_query_count,
+                                    geometry_view != nullptr)));
+  if (use_twostage) {
     std::unique_ptr<WindingFieldImpl<PointNormal>> local;
-    const WindingFieldImpl<PointNormal> *field = nullptr;
-    if (use_cache && cached && cached_points == points &&
-        cached_normals == scaled_normals &&
-        cached->point_count() == geometry_count) {
-      field = cached.get();
+    TwoStageGeometryView view{};
+    if (geometry_view != nullptr) {
+      view = *geometry_view;
     } else {
       local = WindingFieldImpl<PointNormal>::CreateFromPoints(
           points, scaled_normals, geometry_count, m_device, stream);
-      field = local.get();
+      view = local->twostage_view();
     }
-    const auto view = field->twostage_view();
     CUDA_CHECK(cudaStreamWaitEvent(compute_stream, view.built));
     CUDA_CHECK(cudaStreamWaitEvent(compute_stream,
                                    m_tree_construction_finished_event));
     if (beta < 0.F) {
-      beta = GeometryTraits<PointNormal>::default_beta;
+      beta = GeometryTraits<PointNormal>::default_twostage_gradient_beta;
     }
     epsilon = std::max(0.F, epsilon);
     float *epsilon_gradients;
@@ -366,19 +351,12 @@ auto WindingFieldAdjointImpl::point_normal_gradients(
         .epsilon_gradients = epsilon_gradients,
         .beta = beta,
         .epsilon = epsilon,
-        .near_mode = std::strcmp(mode, "twostage_scatter") == 0
-                         ? 1
-                         : (std::strcmp(mode, "twostage_deferred") == 0 ? 2
-                                                                        : 0)};
+        .harm_rank = 5U,
+        .harm_rank_n = exact_transpose ? 3U : 5U};
     winding_field_adjoint_twostage_point_normal(ts, m_device, compute_stream);
     reduce_async(epsilon_gradients, epsilon_gradient, geometry_count,
                  compute_stream);
     CUDA_CHECK(cudaFreeAsync(epsilon_gradients, compute_stream));
-    if (use_cache && local) {
-      cached = std::move(local);
-      cached_points = points;
-      cached_normals = scaled_normals;
-    }
     return;
   }
 
