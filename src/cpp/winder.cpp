@@ -63,7 +63,7 @@ struct OwnedCudaBuffer {
 
 auto empty_cuda_f32(const std::vector<size_t> &shape, int device_id = 0,
                     bool zero = false)
-    -> nb::ndarray<float, nb::device::cuda, nb::c_contig> {
+    -> nb::ndarray<nb::array_api, float, nb::device::cuda, nb::c_contig> {
   size_t count = 1;
   for (size_t dim : shape) {
     count *= dim;
@@ -99,7 +99,7 @@ auto empty_cuda_f32(const std::vector<size_t> &shape, int device_id = 0,
     }
     delete b;
   });
-  return nb::ndarray<float, nb::device::cuda, nb::c_contig>(
+  return nb::ndarray<nb::array_api, float, nb::device::cuda, nb::c_contig>(
       static_cast<float *>(ptr), shape.size(), shape.data(), owner, nullptr,
       nb::dtype<float>(), nb::device::cuda::value, device_id);
 }
