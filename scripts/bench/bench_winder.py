@@ -8,10 +8,12 @@ For every (mesh, geometry kind, payload dimension D, beta) it measures
     forward          WindingField.compute            PayloadField.compute
     d/d queries      WindingField.query_gradients    PayloadField.query_gradients
     d/d geometry     WindingFieldAdjoint.*_gradients PayloadFieldAdjoint.*_gradients
+                     (or WindingField.geometry_gradients for two-stage pn)
     d/d payload      PayloadFieldAdjoint.payload_gradients_*
+                     (or PayloadField.payload_gradients for two-stage pn)
 
-against the matching brute-force reference (timed on a small grid and
-extrapolated, accuracy compared on that small grid), plus the one-time setup
+against the matching brute-force reference (timed on a small query set and
+extrapolated, accuracy compared on that small query set), plus the one-time setup
 cost (BVH build / query-BVH build).
 
 Geometry kinds (--geometry):
@@ -19,17 +21,23 @@ Geometry kinds (--geometry):
     soup   explicit triangle soup           (N, 3, 3)
     pn     oriented point cloud             (one area-weighted surfel per triangle)
 
+Query modes (--query-mode):
+    grid   regular N^3 lattice over the padded bounding box (default: 128^3 = 2.1M)
+    near   surface-jittered queries around triangle centroids (default: 400k)
+
 Usage:
-    python bench/bench_winder.py MESH_DIR [options]
-    python bench/bench_winder.py --from-json bench/run.json -o bench/run.md
+    python scripts/bench/bench_winder.py MESH_DIR [options]
+    python scripts/bench/bench_winder.py --from-json results/run.json -o results/run.md
 
 Examples:
-    # what the README uses (mesh only, D=3)
-    python bench/bench_winder.py meshes/ -o bench/d3.md --json bench/d3.json
-    # all geometry kinds, several payload sizes
-    python bench/bench_winder.py meshes/ --geometry mesh soup pn --d-payload 3 32
+    # default API across geometry kinds
+    python scripts/bench/bench_winder.py meshes/ --geometry mesh soup pn --d-payload 4
+    # compare auto vs reversed vs twostage on point clouds (grid + near-surface)
+    python scripts/bench/bench_winder.py meshes/ --geometry pn --d-payload 4 \
+        --adjoint-variants auto reversed twostage --query-mode near
     # accuracy-vs-speed curve, stop per mesh once 0.1 % relative RMS is reached
-    python bench/bench_winder.py meshes/ --beta-sweep 1.5 2.0 2.5 3.0 --target-rel-rms 1e-3
+    python scripts/bench/bench_winder.py meshes/ --geometry pn \
+        --adjoint-variants reversed twostage --beta-sweep 2.0 3.0 4.0 5.0 6.0 --target-rel-rms 1e-3
 """
 
 from __future__ import annotations
@@ -44,10 +52,9 @@ import platform
 import re
 import sys
 import time
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Callable, Optional
 
 import numpy as np
 import torch
@@ -215,6 +222,24 @@ def make_grid(verts: np.ndarray, n: int, padding: float = 0.05) -> torch.Tensor:
     return grid.reshape(-1, 3).contiguous().cuda()
 
 
+def make_near_surface_queries(
+    verts: np.ndarray,
+    faces: np.ndarray,
+    count: int,
+    seed: int,
+    sigma_frac: float = 0.02,
+) -> torch.Tensor:
+    """Sample query points near the surface (random face centroids + Gaussian jitter)."""
+    v0, v1, v2 = verts[faces[:, 0]], verts[faces[:, 1]], verts[faces[:, 2]]
+    cents = ((v0 + v1 + v2) / 3.0).astype(np.float32)
+    extent = max(float((verts.max(axis=0) - verts.min(axis=0)).max()), 1e-3)
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, len(cents), size=count)
+    jitter = rng.normal(0.0, sigma_frac * extent, size=(count, 3)).astype(np.float32)
+    pts = np.ascontiguousarray(cents[idx] + jitter, dtype=np.float32)
+    return torch.from_numpy(pts).cuda()
+
+
 def checkerboard_payload(verts: np.ndarray, faces: np.ndarray, cells: int = 8) -> np.ndarray:
     """D=3 RGB checkerboard, matches the demo video."""
     v0, v1, v2 = verts[faces[:, 0]], verts[faces[:, 1]], verts[faces[:, 2]]
@@ -310,6 +335,50 @@ def absdiff_scalar(a: torch.Tensor, b: torch.Tensor) -> float:
 # =============================================================================
 
 
+@dataclass(frozen=True)
+class AdjointVariant:
+    name: str
+    description: str
+    method: str  # "auto", "reversed", "twostage"
+    reuse_field: bool = True
+    exact_transpose: bool = False
+
+
+ADJOINT_VARIANTS: dict[str, AdjointVariant] = {
+    "auto": AdjointVariant(
+        "auto",
+        "Default user API (`method='auto'`): reuses the forward BVH and picks reversed or two-stage automatically with calibrated defaults.",
+        method="auto",
+        reuse_field=True,
+    ),
+    "reversed": AdjointVariant(
+        "reversed",
+        "Explicit reversed query-BVH adjoint (`method='reversed'`).",
+        method="reversed",
+        reuse_field=False,
+    ),
+    "twostage": AdjointVariant(
+        "twostage",
+        "Explicit two-stage adjoint reusing the forward geometry BVH (`WindingField.geometry_gradients` / `PayloadField.payload_gradients`, harmonic rank-5).",
+        method="twostage",
+        reuse_field=True,
+    ),
+    "twostage-cold": AdjointVariant(
+        "twostage-cold",
+        "Explicit two-stage adjoint via `WindingFieldAdjoint` / `PayloadFieldAdjoint` without reusing a forward BVH (`field=None`).",
+        method="twostage",
+        reuse_field=False,
+    ),
+    "twostage-exact": AdjointVariant(
+        "twostage-exact",
+        "Two-stage adjoint reusing the forward geometry BVH with `exact_transpose=True` (exact order-2 forward transpose, rank-3 `dL/dn`).",
+        method="twostage",
+        reuse_field=True,
+        exact_transpose=True,
+    ),
+}
+
+
 @dataclass
 class QuerySet:
     q: torch.Tensor  # (M, 3)
@@ -327,6 +396,39 @@ class Ctx:
     beta: float
     wn: Any  # winder.WindingField
     pf: Any  # winder.PayloadField
+    variant: AdjointVariant = ADJOINT_VARIANTS["auto"]
+    gg_backend: str = "reversed"
+    pg_backend: str = "reversed"
+
+
+def resolve_winding_backend(variant: AdjointVariant, kind: str, n_prim: int, m_queries: int) -> str:
+    if kind != "pn":
+        return "reversed"
+    if variant.method == "reversed":
+        return "reversed"
+    if variant.method == "twostage":
+        return "twostage"
+    return (
+        "twostage"
+        if winder._should_use_twostage_winding(n_prim, m_queries, variant.reuse_field)
+        else "reversed"
+    )
+
+
+def resolve_payload_backend(
+    variant: AdjointVariant, kind: str, n_prim: int, m_queries: int, d: int
+) -> str:
+    if kind != "pn":
+        return "reversed"
+    if variant.method == "reversed":
+        return "reversed"
+    if variant.method == "twostage":
+        return "twostage"
+    return (
+        "twostage"
+        if winder._should_use_twostage_payload(n_prim, m_queries, d, variant.reuse_field)
+        else "reversed"
+    )
 
 
 @dataclass
@@ -411,12 +513,36 @@ def op_qgp(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
 
 def op_gg(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
     geo = ctx.geo
-    adj = _winding_adjoint(ctx, qs)
-    method = getattr(adj, KINDS[geo.kind]["adj"])
     out, eg = _empty(*geo.grad_shape), _empty(1)
-    b = Bound(
-        lambda: method(*geo.args, out, eg, ctx.beta, stream=ctx.stream), out, fast_eps=eg
-    )
+    if geo.kind == "pn":
+        if ctx.gg_backend == "twostage" and ctx.variant.reuse_field:
+            fast_fn = lambda: ctx.wn.geometry_gradients(
+                qs.g_s,
+                qs.q,
+                out,
+                eg,
+                ctx.beta,
+                stream=ctx.stream,
+                exact_transpose=ctx.variant.exact_transpose,
+            )
+        else:
+            adj = _winding_adjoint(ctx, qs)
+            field = ctx.wn if ctx.variant.reuse_field else None
+            fast_fn = lambda: adj.point_normal_gradients(
+                *geo.args,
+                out,
+                eg,
+                ctx.beta,
+                stream=ctx.stream,
+                method=ctx.gg_backend,
+                exact_transpose=ctx.variant.exact_transpose,
+                field=field,
+            )
+    else:
+        adj = _winding_adjoint(ctx, qs)
+        method = getattr(adj, KINDS[geo.kind]["adj"])
+        fast_fn = lambda: method(*geo.args, out, eg, ctx.beta, stream=ctx.stream)
+    b = Bound(fast_fn, out, fast_eps=eg)
     if with_brute:
         bout, beg = _empty(*geo.grad_shape), _empty(1)
         b.brute_out, b.brute_eps = bout, beg
@@ -447,10 +573,28 @@ def op_pgg(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
 
 def op_pg(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
     geo = ctx.geo
-    adj = _payload_adjoint(ctx, qs)
-    method = getattr(adj, KINDS[geo.kind]["pgrad"])
     out = _empty(geo.n_prim, ctx.d)
-    b = Bound(lambda: method(*geo.args, out, ctx.beta, stream=ctx.stream), out)
+    if geo.kind == "pn":
+        if ctx.pg_backend == "twostage" and ctx.variant.reuse_field:
+            fast_fn = lambda: ctx.pf.payload_gradients(
+                qs.g_p, qs.q, out, ctx.beta, stream=ctx.stream
+            )
+        else:
+            adj = _payload_adjoint(ctx, qs)
+            field = ctx.pf if ctx.variant.reuse_field else None
+            fast_fn = lambda: adj.payload_gradients_point_normal(
+                *geo.args,
+                out,
+                ctx.beta,
+                stream=ctx.stream,
+                method=ctx.pg_backend,
+                field=field,
+            )
+    else:
+        adj = _payload_adjoint(ctx, qs)
+        method = getattr(adj, KINDS[geo.kind]["pgrad"])
+        fast_fn = lambda: method(*geo.args, out, ctx.beta, stream=ctx.stream)
+    b = Bound(fast_fn, out)
     if with_brute:
         bout = _empty(geo.n_prim, ctx.d)
         b.brute_out = bout
@@ -477,69 +621,6 @@ OPS = [
     OpSpec("pg", "Payload grad", op_pg),
 ]
 OP_BY_KEY = {o.key: o for o in OPS}
-
-
-# =============================================================================
-# Adjoint variants
-# =============================================================================
-
-
-@dataclass(frozen=True)
-class AdjointVariant:
-    name: str
-    description: str
-    env: dict[str, str]
-
-
-ADJOINT_VARIANTS: dict[str, AdjointVariant] = {
-    "reversed-split": AdjointVariant(
-        "reversed-split",
-        "Reversed adjoint; query splitting unset = automatic; no two-stage variables.",
-        {},
-    ),
-    "twostage-harmonic-5": AdjointVariant(
-        "twostage-harmonic-5",
-        "Two-stage adjoint; harmonic far-field rows, rank 5; Cartesian overrides removed.",
-        {"WINDER_ADJOINT": "twostage", "WINDER_TS_RANK": "5"},
-    ),
-    "twostage-cartesian-3": AdjointVariant(
-        "twostage-cartesian-3",
-        "Two-stage adjoint; Cartesian order-3 rows; harmonic-rank overrides removed.",
-        {"WINDER_ADJOINT": "twostage", "WINDER_TS_DP_ORDER": "3"},
-    ),
-}
-
-# Snapshot + restore every algorithm-selection switch read by the CUDA kernels.
-# Diagnostic/cache switches are cleared per variant for clean, comparable runs.
-WINDER_ENV_KEYS = [
-    "WINDER_ADJOINT",
-    "WINDER_SPLIT",
-    "WINDER_TS_DP_ORDER",
-    "WINDER_TS_RANK",
-    "WINDER_TS_DN_RANK",
-    "WINDER_TS_PROFILE",
-    "WINDER_TS_NEARSPLIT",
-    "WINDER_TS_LISTCAP",
-    "WINDER_TS_STATS",
-    "WINDER_TWOSTAGE_CACHE",
-]
-
-
-@contextmanager
-def adjoint_env(variant: AdjointVariant) -> Iterator[None]:
-    """Apply one variant without leaking environment changes to other runs."""
-    saved = {key: os.environ.get(key) for key in WINDER_ENV_KEYS}
-    try:
-        for key in WINDER_ENV_KEYS:
-            os.environ.pop(key, None)
-        os.environ.update(variant.env)
-        yield
-    finally:
-        for key, value in saved.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
 
 
 # =============================================================================
@@ -711,26 +792,56 @@ def measure_setup(ctx: Ctx, qs: QuerySet, ops: list[OpSpec]) -> dict[str, float]
     out: dict[str, float] = {}
     keys = {o.key for o in ops}
 
-    if keys & {"wn", "qg"}:
+    if keys & {"wn", "qg"} or (
+        geo.kind == "pn" and "gg" in keys and ctx.gg_backend == "twostage" and ctx.variant.reuse_field
+    ):
         out["setup_wn_ms"] = timed_cold(lambda: winder.WindingField(*geo.args, stream), None)
-    if keys & {"pf", "qgp"}:
+    if keys & {"pf", "qgp"} or (
+        geo.kind == "pn" and "pg" in keys and ctx.pg_backend == "twostage" and ctx.variant.reuse_field
+    ):
         out["setup_pf_ms"] = timed_cold(
             lambda: winder.PayloadField(*geo.args, ctx.payload, stream), None
         )
     if "gg" in keys:
-        o, eg = _empty(*geo.grad_shape), _empty(1)
-        meth = KINDS[geo.kind]["adj"]
-        out["setup_gg_ms"] = timed_cold(
-            lambda: winder.WindingFieldAdjoint(qs.q, qs.g_s, stream),
-            lambda a: getattr(a, meth)(*geo.args, o, eg, ctx.beta, stream=stream),
-        )
+        if geo.kind == "pn" and ctx.gg_backend == "twostage" and ctx.variant.reuse_field:
+            # Reuses the forward WindingField geometry BVH; no query BVH is built.
+            out["setup_gg_ms"] = 0.0
+        elif geo.kind == "pn":
+            o, eg = _empty(*geo.grad_shape), _empty(1)
+            out["setup_gg_ms"] = timed_cold(
+                lambda: winder.WindingFieldAdjoint(qs.q, qs.g_s, stream),
+                lambda a: a.point_normal_gradients(
+                    *geo.args,
+                    o,
+                    eg,
+                    ctx.beta,
+                    stream=stream,
+                    method=ctx.gg_backend,
+                    exact_transpose=ctx.variant.exact_transpose,
+                ),
+            )
+        else:
+            o, eg = _empty(*geo.grad_shape), _empty(1)
+            meth = KINDS[geo.kind]["adj"]
+            out["setup_gg_ms"] = timed_cold(
+                lambda: winder.WindingFieldAdjoint(qs.q, qs.g_s, stream),
+                lambda a: getattr(a, meth)(*geo.args, o, eg, ctx.beta, stream=stream),
+            )
     if keys & {"pgg", "pg"}:
-        o, eg = _empty(*geo.grad_shape), _empty(1)
-        meth = KINDS[geo.kind]["adj"]
-        out["setup_pgg_ms"] = timed_cold(
-            lambda: winder.PayloadFieldAdjoint(qs.q, qs.g_p, stream),
-            lambda a: getattr(a, meth)(*geo.args, ctx.payload, o, eg, ctx.beta, stream=stream),
-        )
+        if (
+            "pgg" not in keys
+            and geo.kind == "pn"
+            and ctx.pg_backend == "twostage"
+            and ctx.variant.reuse_field
+        ):
+            out["setup_pgg_ms"] = 0.0
+        else:
+            o, eg = _empty(*geo.grad_shape), _empty(1)
+            meth = KINDS[geo.kind]["adj"]
+            out["setup_pgg_ms"] = timed_cold(
+                lambda: winder.PayloadFieldAdjoint(qs.q, qs.g_p, stream),
+                lambda a: getattr(a, meth)(*geo.args, ctx.payload, o, eg, ctx.beta, stream=stream),
+            )
     return out
 
 
@@ -745,7 +856,7 @@ def benchmark_config(
     ops: list[OpSpec],
     q_fast: torch.Tensor,
     q_brute: Optional[torch.Tensor],
-    variant_name: str = "default",
+    variant: AdjointVariant = ADJOINT_VARIANTS["auto"],
     checkpoint_store: Optional[CheckpointStore] = None,
 ) -> list[dict]:
     stream = torch.cuda.current_stream().cuda_stream
@@ -753,13 +864,17 @@ def benchmark_config(
     n_tris, n_verts = len(faces_np), len(verts_np)
     M_fast = q_fast.shape[0]
     M_brute = q_brute.shape[0] if do_brute else 0
-    upscale = (args.grid / args.brute_grid) ** 3 if do_brute else 0.0
+    upscale = (M_fast / M_brute) if do_brute else 0.0
+    variant_name = variant.name
 
     torch.manual_seed(args.seed)
     geo = make_geo(kind, verts_np, faces_np)
     payload = make_payload(verts_np, faces_np, d, args.seed)
     qs_fast = make_query_set(q_fast, d, args.seed)
     qs_small = make_query_set(q_brute, d, args.seed + 1) if do_brute else None
+
+    gg_backend = resolve_winding_backend(variant, kind, geo.n_prim, M_fast)
+    pg_backend = resolve_payload_backend(variant, kind, geo.n_prim, M_fast, d)
 
     ctx = Ctx(
         geo=geo,
@@ -769,6 +884,9 @@ def benchmark_config(
         beta=betas[0],
         wn=winder.WindingField(*geo.args, stream),
         pf=winder.PayloadField(*geo.args, payload, stream),
+        variant=variant,
+        gg_backend=gg_backend,
+        pg_backend=pg_backend,
     )
 
     base = {
@@ -776,16 +894,21 @@ def benchmark_config(
         "kind": kind,
         "n_tris": n_tris,
         "n_verts": n_verts,
-        "grid_n": args.grid,
-        "brute_grid_n": args.brute_grid,
+        "query_mode": args.query_mode,
+        "grid_n": args.grid if args.query_mode == "grid" else 0,
+        "brute_grid_n": args.brute_grid if args.query_mode == "grid" else 0,
         "M_fast": M_fast,
         "M_brute": M_brute,
         "d_payload": d,
         "broken": args.broken,
         "variant": variant_name,
-        "variant_env": ADJOINT_VARIANTS.get(variant_name).env.copy()
-        if variant_name in ADJOINT_VARIANTS
-        else {},
+        "variant_api": {
+            "method": variant.method,
+            "reuse_field": variant.reuse_field,
+            "exact_transpose": variant.exact_transpose,
+        },
+        "gg_selected_method": gg_backend,
+        "pg_selected_method": pg_backend,
     }
 
     def cache_key(beta: float) -> str:
@@ -864,6 +987,18 @@ def benchmark_config(
                     r[f"{op.key}_rms"], r[f"{op.key}_rms_rel"] = rms_error(
                         small.fast_out, small.brute_out
                     )
+                    if (
+                        kind == "pn"
+                        and op.key in ("gg", "pgg")
+                        and small.fast_out.ndim == 3
+                        and small.fast_out.shape[1] == 2
+                    ):
+                        r[f"{op.key}_dn_rms"], r[f"{op.key}_dn_rms_rel"] = rms_error(
+                            small.fast_out[:, 0, :], small.brute_out[:, 0, :]
+                        )
+                        r[f"{op.key}_dp_rms"], r[f"{op.key}_dp_rms_rel"] = rms_error(
+                            small.fast_out[:, 1, :], small.brute_out[:, 1, :]
+                        )
                     if small.fast_eps is not None:
                         r[f"{op.key}_egrad_abs"] = absdiff_scalar(small.fast_eps, small.brute_eps)
             except Exception as e:
@@ -891,18 +1026,29 @@ def benchmark_config(
     return records
 
 
-def worst_rel_rms(r: dict, ops: list[OpSpec]) -> Optional[float]:
-    vals = [
-        float(r[f"{o.key}_rms_rel"])
-        for o in ops
-        if isinstance(r.get(f"{o.key}_rms_rel"), (int, float))
-        and math.isfinite(float(r[f"{o.key}_rms_rel"]))
+def _op_accuracy_value(r: dict, op_key: str) -> Optional[float]:
+    """Worst relative RMS for an operation; separates dL/dn and dL/dp on point clouds."""
+    candidates = [
+        r.get(f"{op_key}_rms_rel"),
+        r.get(f"{op_key}_dn_rms_rel"),
+        r.get(f"{op_key}_dp_rms_rel"),
     ]
+    vals = [float(v) for v in candidates if isinstance(v, (int, float)) and math.isfinite(float(v))]
+    return max(vals) if vals else None
+
+
+def worst_rel_rms(r: dict, ops: list[OpSpec]) -> Optional[float]:
+    vals = [v for o in ops if (v := _op_accuracy_value(r, o.key)) is not None]
     return max(vals) if vals else None
 
 
 def print_record(r: dict, ops: list[OpSpec]) -> None:
-    print(f"  [{r['kind']} D={r['d_payload']} beta={r['beta']}]", file=sys.stderr)
+    sel = ""
+    if r.get("kind") == "pn" and r.get("gg_selected_method"):
+        sel = f" gg→{r['gg_selected_method']}"
+        if r.get("pg_selected_method"):
+            sel += f" pg→{r['pg_selected_method']}"
+    print(f"  [{r['kind']} D={r['d_payload']} beta={r['beta']}{sel}]", file=sys.stderr)
     for o in ops:
         if f"{o.key}_fast_ms" not in r:
             continue
@@ -911,6 +1057,8 @@ def print_record(r: dict, ops: list[OpSpec]) -> None:
             line += f"  speedup={r[f'{o.key}_speedup']:9.1f}x"
         if f"{o.key}_rms_rel" in r:
             line += f"  rel_rms={r[f'{o.key}_rms_rel']:.2e}"
+        if f"{o.key}_dn_rms_rel" in r and f"{o.key}_dp_rms_rel" in r:
+            line += f"  (dL/dn={r[f'{o.key}_dn_rms_rel']:.2e}, dL/dp={r[f'{o.key}_dp_rms_rel']:.2e})"
         print(line, file=sys.stderr)
 
 
@@ -1075,6 +1223,16 @@ def chart_url(prefix: str, filename: str) -> str:
     return f"{prefix.rstrip('/')}/{filename}" if prefix else filename
 
 
+def _extrap_scale(r: dict) -> float:
+    m_fast = r.get("M_fast")
+    m_brute = r.get("M_brute")
+    if isinstance(m_fast, (int, float)) and isinstance(m_brute, (int, float)) and m_brute > 0:
+        return float(m_fast) / float(m_brute)
+    if r.get("brute_grid_n"):
+        return float((r["grid_n"] / r["brute_grid_n"]) ** 3)
+    return 1.0
+
+
 def render_operation_charts(
     r: dict,
     ops: list[OpSpec],
@@ -1084,17 +1242,18 @@ def render_operation_charts(
 ) -> list[tuple[str, str]]:
     """Create per-table time / speedup / accuracy charts and return Markdown links."""
     d = r["d_payload"]
+    scale = _extrap_scale(r)
     labels = [o.label.format(d=d) for o in ops]
     fast = [float(r[f"{o.key}_fast_ms"]) if f"{o.key}_fast_ms" in r else float("nan") for o in ops]
     speedup = [float(r[f"{o.key}_speedup"]) if f"{o.key}_speedup" in r else float("nan") for o in ops]
     rel = [float(r[f"{o.key}_rms_rel"]) if f"{o.key}_rms_rel" in r else float("nan") for o in ops]
     brute = [
-        float(r[f"{o.key}_brute_ms"]) * (r["grid_n"] / r["brute_grid_n"]) ** 3
+        float(r[f"{o.key}_brute_ms"]) * scale
         if f"{o.key}_brute_ms" in r
         else float("nan")
         for o in ops
     ]
-    base_title = f"{Path(r['path']).name} · {r['kind']} · D={d} · {r.get('variant', 'default')} · β={r['beta']}"
+    base_title = f"{Path(r['path']).name} · {r['kind']} · D={d} · {r.get('variant', 'auto')} · β={r['beta']}"
     outputs: list[tuple[str, str]] = []
 
     chart_specs = [
@@ -1122,29 +1281,44 @@ def format_record(
     r: dict, ops: list[OpSpec], charts: Optional[list[tuple[str, str]]] = None
 ) -> str:
     d = r["d_payload"]
+    query_mode = r.get("query_mode", "grid")
+    if query_mode == "near":
+        query_desc = f"near-surface ({r['M_fast']:,} queries)"
+    else:
+        query_desc = f"{r['grid_n']}³ = {r['M_fast']:,} queries"
     header = (
         f"#### `{Path(r['path']).name}`\n\n"
         f"- **Triangles:** {r['n_tris']:,}  ·  **Vertices:** {r['n_verts']:,}\n"
-        f"- **Fast grid:** {r['grid_n']}³ = {r['M_fast']:,} queries  ·  "
+        f"- **Fast queries:** {query_desc}  ·  "
         f"**Payload:** D = {d}  ·  **β** = {r['beta']}\n"
     )
     if r.get("variant"):
-        header += f"- **Adjoint variant:** `{r['variant']}`\n"
-    if r.get("variant"):
-        env_text = ", ".join(f"`{k}={v}`" for k, v in sorted(r.get("variant_env", {}).items()))
-        env_text = env_text or "algorithm/cache `WINDER_*` variables unset; automatic split"
-        header += f"- **Variant environment:** {env_text}\n"
+        variant_line = f"- **Adjoint variant:** `{r['variant']}`"
+        if r.get("kind") == "pn" and r.get("gg_selected_method"):
+            variant_line += f"  (`gg` → `{r['gg_selected_method']}`"
+            if r.get("pg_selected_method"):
+                variant_line += f", `pg` → `{r['pg_selected_method']}`"
+            variant_line += ")"
+        header += variant_line + "\n"
+    if r.get("variant_api"):
+        api = r["variant_api"]
+        header += (
+            f"- **API settings:** `method={api.get('method')!r}`, "
+            f"`reuse_field={api.get('reuse_field')}`, "
+            f"`exact_transpose={api.get('exact_transpose')}`\n"
+        )
     if r["broken"]:
         header += "- **Mesh state:** 50% of triangles removed\n"
     has_brute = any(f"{o.key}_brute_ms" in r for o in ops)
+    scale = _extrap_scale(r)
     if has_brute:
-        header += (
-            f"- **Brute grid:** {r['brute_grid_n']}³ = {r['M_brute']:,} queries "
-            f"(timings extrapolated ×{r['M_fast'] // r['M_brute']})\n"
-        )
+        if query_mode == "near":
+            brute_desc = f"near-surface ({r['M_brute']:,} queries)"
+        else:
+            brute_desc = f"{r['brute_grid_n']}³ = {r['M_brute']:,} queries"
+        header += f"- **Brute queries:** {brute_desc} (timings extrapolated ×{scale:.1f})\n"
     header += "\n"
 
-    scale = (r["grid_n"] / r["brute_grid_n"]) ** 3
     if has_brute:
         rows = [
             "| Operation | Fast | Brute (extrap.) | Speedup | RMS err | Rel. RMS |",
@@ -1165,6 +1339,15 @@ def format_record(
                 f"{_fmt_speedup(r[f'{o.key}_speedup'])} | {_fmt_err(r[f'{o.key}_rms'])} | "
                 f"{_fmt_err(r[f'{o.key}_rms_rel'])} |"
             )
+            if f"{o.key}_dn_rms_rel" in r and f"{o.key}_dp_rms_rel" in r:
+                rows.append(
+                    f"| &nbsp;&nbsp;↳ `dL/dn` (normals) | — | — | — | "
+                    f"{_fmt_err(r[f'{o.key}_dn_rms'])} | {_fmt_err(r[f'{o.key}_dn_rms_rel'])} |"
+                )
+                rows.append(
+                    f"| &nbsp;&nbsp;↳ `dL/dp` (positions) | — | — | — | "
+                    f"{_fmt_err(r[f'{o.key}_dp_rms'])} | {_fmt_err(r[f'{o.key}_dp_rms_rel'])} |"
+                )
         body = "\n".join(rows) + "\n"
     else:
         rows = ["| Operation | Fast |", "|:--|--:|"]
@@ -1173,7 +1356,26 @@ def format_record(
             rows.append(f"| {o.label.format(d=d)} | {_fmt_time(fast) if fast else 'failed'} |")
         body = "\n".join(rows) + "\n"
 
-    setup_rows = [(lbl, r[k]) for k, lbl in SETUP_ROWS if k in r]
+    setup_rows: list[tuple[str, float]] = []
+    for k, lbl in SETUP_ROWS:
+        if k not in r:
+            continue
+        if (
+            k == "setup_gg_ms"
+            and r.get("kind") == "pn"
+            and r.get("gg_selected_method") == "twostage"
+            and r.get("variant_api", {}).get("reuse_field")
+        ):
+            lbl = "`WindingField.geometry_gradients` extra setup (reuses `WindingField` BVH)"
+        elif (
+            k == "setup_pgg_ms"
+            and r.get("kind") == "pn"
+            and r.get("pg_selected_method") == "twostage"
+            and r.get("variant_api", {}).get("reuse_field")
+            and float(r[k]) == 0.0
+        ):
+            lbl = "`PayloadField.payload_gradients` extra setup (reuses `PayloadField` BVH)"
+        setup_rows.append((lbl, r[k]))
     if setup_rows:
         body += "\n| One-time setup | Time |\n|:--|--:|\n"
         for lbl, ms in setup_rows:
@@ -1207,15 +1409,20 @@ def format_summary(results: list[dict], ops: list[OpSpec]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _select_at_accuracy(recs: list[dict], op_key: str, target: float) -> dict:
-    acc_key = f"{op_key}_rms_rel"
-    accuracy_records = [r for r in recs if isinstance(r.get(acc_key), (int, float))]
+def _select_at_accuracy(
+    recs: list[dict],
+    op_key: str,
+    target: float,
+    acc_key: Optional[str] = None,
+) -> dict:
+    key = acc_key or f"{op_key}_rms_rel"
+    accuracy_records = [r for r in recs if isinstance(r.get(key), (int, float))]
     if not accuracy_records:
         return {}
-    reaching = [r for r in accuracy_records if float(r[acc_key]) <= target]
+    reaching = [r for r in accuracy_records if float(r[key]) <= target]
     if reaching:
         return {"record": min(reaching, key=lambda r: r.get(f"{op_key}_fast_ms", float("inf"))), "reached": True}
-    return {"record": min(accuracy_records, key=lambda r: float(r[acc_key])), "reached": False}
+    return {"record": min(accuracy_records, key=lambda r: float(r[key])), "reached": False}
 
 
 def format_equal_accuracy_cross_variant(
@@ -1489,6 +1696,10 @@ def render_focused_dlp_charts(
     op_key = "gg"
     if not any(_is_finite_number(r.get(f"{op_key}_fast_ms")) for r in kind_recs):
         return outputs
+    # Prefer true dL/dp relative RMS when recorded; fall back to pooled gg_rms_rel for legacy JSONs.
+    has_split_dp = any(_is_finite_number(r.get(f"{op_key}_dp_rms_rel")) for r in kind_recs)
+    acc_key = f"{op_key}_dp_rms_rel" if has_split_dp else f"{op_key}_rms_rel"
+    acc_label = "dL/dp Rel. RMS" if has_split_dp else "Rel. RMS"
 
     # 1) Mesh-many vertical sections; only equal-error runtime; bars per method.
     if len(variants) > 1 and target_rel_rms is not None and beta_sweep:
@@ -1509,10 +1720,10 @@ def render_focused_dlp_charts(
                     for r in kind_recs
                     if _mesh_key(r) == mesh_key
                     and str(r.get("variant", "default")) == variant
-                    and _is_finite_number(r.get(f"{op_key}_rms_rel"))
+                    and _is_finite_number(r.get(acc_key))
                 ]
                 recs.sort(key=lambda r: float(r.get("beta", 0.0)))
-                selected = _select_at_accuracy(recs, op_key, target_rel_rms)
+                selected = _select_at_accuracy(recs, op_key, target_rel_rms, acc_key=acc_key)
                 if selected and selected["reached"]:
                     value = selected["record"].get(f"{op_key}_fast_ms")
                     values.append(float(value) if _is_finite_number(value) and float(value) >= 0.0 else float("nan"))
@@ -1524,7 +1735,7 @@ def render_focused_dlp_charts(
         output = charts_dir / filename
         if render_bar_chart(
             f"{scope}\nPoint-normal `dL/dp`-capable `point_normal_gradients`\n"
-            f"Equal-error runtime · Rel. RMS ≤ {target_rel_rms:g} · one section per mesh\n"
+            f"Equal-error runtime · {acc_label} ≤ {target_rel_rms:g} · one section per mesh\n"
             "`dL/dp` output + `dL/dn`; call-level Fast time; bar per method",
             labels,
             series,
@@ -1536,8 +1747,7 @@ def render_focused_dlp_charts(
             outputs.append((f"{scope} — `dL/dp` equal-error runtime per mesh + method", chart_url(url_prefix, filename), kind, d))
 
     # 2) Beta sweep per method: one joint chart per method + (D, kind),
-    # across all meshes; Rel. RMS y, per-call Fast x. Accuracy + speed per mesh
-    # + β are included; no per-mesh chart output.
+    # across all meshes; dL/dp Rel. RMS y, per-call Fast x.
     if beta_sweep:
         for variant in variants:
             points: list[dict] = []
@@ -1551,7 +1761,7 @@ def render_focused_dlp_charts(
                 mesh_name = _mesh_label(mesh_recs[0]) if mesh_recs else Path(mesh_key).name
                 for r in mesh_recs:
                     x = r.get(f"{op_key}_fast_ms")
-                    y = r.get(f"{op_key}_rms_rel")
+                    y = r.get(acc_key)
                     if not _is_finite_number(x) or not _is_finite_number(y):
                         continue
                     if float(x) <= 0.0 or float(y) <= 0.0:
@@ -1568,16 +1778,99 @@ def render_focused_dlp_charts(
             output = charts_dir / filename
             if render_scatter_chart(
                 f"{scope} · method={variant}\nPoint-normal `dL/dp`-capable `point_normal_gradients`\n"
-                "β sweep; all meshes; Rel. RMS vs per-call time",
+                f"β sweep; all meshes; {acc_label} vs per-call time",
                 points,
                 output,
                 x_label="Time per call (ms)",
-                y_label="Rel. RMS",
+                y_label=acc_label,
                 x_log=True,
                 y_log=True,
             ):
                 outputs.append((f"{scope} `{variant}` — `dL/dp` β sweep", chart_url(url_prefix, filename), kind, d))
     return outputs
+
+
+def format_pn_api_summary(results: list[dict], ops: list[OpSpec]) -> str:
+    """Compact cross-variant overview for point clouds at default β=-1 (or first β)."""
+    pn_recs = [r for r in results if r.get("kind") == "pn"]
+    if not pn_recs:
+        return ""
+    variants = sorted({str(r.get("variant", "auto")) for r in pn_recs})
+    if len(variants) < 2:
+        return ""
+    op_keys = {o.key for o in ops}
+    if not (op_keys & {"gg", "pg"}):
+        return ""
+
+    # Use default beta (-1.0) if present, otherwise lowest beta
+    betas = sorted({float(r.get("beta", -1.0)) for r in pn_recs})
+    ref_beta = -1.0 if -1.0 in betas else betas[0]
+    sel = [r for r in pn_recs if float(r.get("beta", -1.0)) == ref_beta]
+    if not sel:
+        return ""
+
+    lines: list[str] = [f"## Point-cloud adjoint API summary (β = {ref_beta:g})\n"]
+    for d in sorted({int(r["d_payload"]) for r in sel}):
+        d_recs = [r for r in sel if int(r["d_payload"]) == d]
+        meshes = sorted({_mesh_key(r) for r in d_recs}, key=lambda k: next(r["n_tris"] for r in d_recs if _mesh_key(r) == k))
+        if "gg" in op_keys:
+            lines.extend([
+                f"### Scalar geometry gradients (`gg`, D = {d})\n",
+                "| Mesh | N | M | `auto` choice | `auto` | `reversed` | `twostage` | `auto` vs `rev` | `auto` `dL/dn` | `auto` `dL/dp` |",
+                "|:--|--:|--:|:--:|--:|--:|--:|--:|--:|--:|",
+            ])
+            for mk in meshes:
+                mrecs = {str(r.get("variant", "auto")): r for r in d_recs if _mesh_key(r) == mk}
+                sample = next(iter(mrecs.values()))
+                name = _mesh_label(sample)
+                n_pts, m_q = sample["n_tris"], sample["M_fast"]
+                r_auto = mrecs.get("auto")
+                r_rev = mrecs.get("reversed")
+                r_ts = mrecs.get("twostage")
+                choice = f"`{r_auto.get('gg_selected_method', '?')}`" if r_auto else "—"
+                t_auto = r_auto.get("gg_fast_ms") if r_auto else None
+                t_rev = r_rev.get("gg_fast_ms") if r_rev else None
+                t_ts = r_ts.get("gg_fast_ms") if r_ts else None
+                vs_rev = _fmt_speedup(t_rev / t_auto) if (t_auto and t_rev) else "—"
+                dn_err = _fmt_err(r_auto["gg_dn_rms_rel"]) if (r_auto and "gg_dn_rms_rel" in r_auto) else "—"
+                dp_err = _fmt_err(r_auto["gg_dp_rms_rel"]) if (r_auto and "gg_dp_rms_rel" in r_auto) else "—"
+                lines.append(
+                    f"| `{name}` | {n_pts:,} | {m_q:,} | {choice} | "
+                    f"{_fmt_time(t_auto) if t_auto is not None else '—'} | "
+                    f"{_fmt_time(t_rev) if t_rev is not None else '—'} | "
+                    f"{_fmt_time(t_ts) if t_ts is not None else '—'} | "
+                    f"{vs_rev} | {dn_err} | {dp_err} |"
+                )
+            lines.append("")
+        if "pg" in op_keys:
+            lines.extend([
+                f"### Payload gradients (`pg`, D = {d})\n",
+                "| Mesh | N | M | `auto` choice | `auto` | `reversed` | `twostage` | `auto` vs `rev` | `auto` Rel. RMS |",
+                "|:--|--:|--:|:--:|--:|--:|--:|--:|--:|",
+            ])
+            for mk in meshes:
+                mrecs = {str(r.get("variant", "auto")): r for r in d_recs if _mesh_key(r) == mk}
+                sample = next(iter(mrecs.values()))
+                name = _mesh_label(sample)
+                n_pts, m_q = sample["n_tris"], sample["M_fast"]
+                r_auto = mrecs.get("auto")
+                r_rev = mrecs.get("reversed")
+                r_ts = mrecs.get("twostage")
+                choice = f"`{r_auto.get('pg_selected_method', '?')}`" if r_auto else "—"
+                t_auto = r_auto.get("pg_fast_ms") if r_auto else None
+                t_rev = r_rev.get("pg_fast_ms") if r_rev else None
+                t_ts = r_ts.get("pg_fast_ms") if r_ts else None
+                vs_rev = _fmt_speedup(t_rev / t_auto) if (t_auto and t_rev) else "—"
+                err = _fmt_err(r_auto["pg_rms_rel"]) if (r_auto and "pg_rms_rel" in r_auto) else "—"
+                lines.append(
+                    f"| `{name}` | {n_pts:,} | {m_q:,} | {choice} | "
+                    f"{_fmt_time(t_auto) if t_auto is not None else '—'} | "
+                    f"{_fmt_time(t_rev) if t_rev is not None else '—'} | "
+                    f"{_fmt_time(t_ts) if t_ts is not None else '—'} | "
+                    f"{vs_rev} | {err} |"
+                )
+            lines.append("")
+    return "\n".join(lines) + "\n"
 
 
 def render_markdown(
@@ -1667,6 +1960,9 @@ def render_markdown(
     # Numeric tables. Per-mesh + per-kind + per-D + per-variant + per-β.
     # ------------------------------------------------------------------
     md.append("## Tables\n")
+    api_summary = format_pn_api_summary(results, ops)
+    if api_summary:
+        md.append(api_summary)
 
     groups: dict[tuple, list[dict]] = {}
     for r in results:
@@ -1742,26 +2038,27 @@ def render_markdown(
     md.append(
         "\n---\n\n"
         "**Notes**\n\n"
-        "- *Brute* timings are measured on the small grid and extrapolated "
+        "- *Brute* timings are measured on the small query set and extrapolated "
         "linearly in query count; brute force is exactly `O(N·M)`, so the "
         "extrapolation is exact up to constant overhead. Brute-force references "
-        "are independent of the adjoint variant; shared references may be "
-        "re-measured unless cached externally.\n"
+        "are independent of the adjoint variant.\n"
         "- *Fast* timings are the median end-to-end GPU time of one call, "
         "excluding the one-time setup listed under *One-time setup*.\n"
         "- *RMS err* = `||fast − brute||₂ / √M`. *Rel. RMS* = `RMS err / "
-        "RMS(brute)`, i.e. fraction of the reference magnitude.\n"
+        "RMS(brute)`, i.e. fraction of the reference magnitude. For point clouds, "
+        "`dL/dn` (normals) and `dL/dp` (positions) are also reported separately.\n"
         "- `β` is the Barnes–Hut opening criterion: lower β → more "
         "approximation (faster, less accurate), higher β → closer to brute "
-        "force. `β = -1` selects the per-geometry default.\n"
+        "force. `β = -1` selects calibrated defaults matched across reversed and "
+        "two-stage adjoints.\n"
         "- Charts are supplemental SVG renderings of numeric tables. "
         "Cross-variant + joint aggregate charts are shown once per D + kind, "
         "not per mesh. Missing / failed values remain in tables but are omitted "
         "from log-scaled charts; equal-accuracy speed is not inferred at equal β.\n"
-        "- Variant comparisons are fair only at equal accuracy, mesh / kind / "
-        "D / operation / seed / scene, with all unrelated `WINDER_*` settings "
-        "cleared. `reversed-split` uses automatic query splitting; two-stage "
-        "variants remove `WINDER_SPLIT`. `WINDER_TWOSTAGE_CACHE` is disabled.\n"
+        "- Adjoint variants exercise the public Python API (`method='auto'`, "
+        "`'reversed'`, `'twostage'`, `WindingField.geometry_gradients`, "
+        "`PayloadField.payload_gradients`, `exact_transpose=True`) without "
+        "environment variables.\n"
     )
     return "\n".join(md)
 
@@ -1796,8 +2093,26 @@ def collect_environment() -> dict:
 def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("mesh_dir", type=Path, nargs="?", help="directory (or single file) with meshes")
+    ap.add_argument(
+        "--query-mode",
+        choices=["grid", "near"],
+        default="grid",
+        help="query distribution: 'grid' (N^3 lattice) or 'near' (near-surface jittered queries)",
+    )
     ap.add_argument("--grid", type=int, default=128, help="fast-path query grid size (128 -> 2M queries)")
     ap.add_argument("--brute-grid", type=int, default=16, help="brute-force grid size (16 -> 4k queries)")
+    ap.add_argument(
+        "--near-queries",
+        type=int,
+        default=400_000,
+        help="fast-path query count when --query-mode=near",
+    )
+    ap.add_argument(
+        "--brute-near-queries",
+        type=int,
+        default=4096,
+        help="brute-force query count when --query-mode=near",
+    )
     ap.add_argument("--break", dest="broken", action="store_true", help="remove 50%% of the triangles")
     ap.add_argument("--geometry", nargs="+", choices=list(KINDS), default=["mesh"], help="geometry kinds to benchmark")
     ap.add_argument("--d-payload", type=int, nargs="+", default=[3], help="payload dimensions")
@@ -1953,12 +2268,8 @@ def main() -> None:
     ops = [OP_BY_KEY[k] for k in args.ops]
     env = collect_environment()
 
-    requested_variant_names = list(args.adjoint_variants) if args.adjoint_variants else ["default"]
-    if requested_variant_names == ["default"]:
-        variants = [AdjointVariant("default", "Single run; inherited WINDER_* restored afterward.", {})]
-        # Preserve inherited environment for backwards-compatible single runs.
-    else:
-        variants = [ADJOINT_VARIANTS[name] for name in requested_variant_names]
+    requested_variant_names = list(args.adjoint_variants) if args.adjoint_variants else ["auto"]
+    variants = [ADJOINT_VARIANTS[name] for name in requested_variant_names]
     variant_names = [v.name for v in variants]
 
     versioned = args.checkpoint or args.results_root is not None or args.resume is not None
@@ -1969,15 +2280,18 @@ def main() -> None:
             sys.exit("Duplicate adjoint variants are not allowed.")
 
     run_config = {
-        "format": "winder-bench-v1",
+        "format": "winder-bench-v2",
         "mesh_dir": str(args.mesh_dir.resolve()),
         "meshes": [str(p.resolve()) for p in meshes],
         "kinds": sorted(set(args.geometry)),
         "d_payload": sorted(set(args.d_payload)),
         "betas": betas,
         "ops": [o.key for o in ops],
+        "query_mode": args.query_mode,
         "grid": args.grid,
         "brute_grid": args.brute_grid,
+        "near_queries": args.near_queries,
+        "brute_near_queries": args.brute_near_queries,
         "no_brute": args.no_brute,
         "setup": args.setup,
         "warmup": args.warmup,
@@ -2021,9 +2335,14 @@ def main() -> None:
     print(f"Meshes:     {len(meshes)} under {args.mesh_dir}", file=sys.stderr)
     print(f"Geometry:   {args.geometry}   D: {args.d_payload}   betas: {betas}", file=sys.stderr)
     print(f"Variants:   {variant_names}", file=sys.stderr)
-    print(f"Fast grid:  {args.grid}^3 = {args.grid**3:,} queries", file=sys.stderr)
-    if not args.no_brute:
-        print(f"Brute grid: {args.brute_grid}^3 = {args.brute_grid**3:,} queries", file=sys.stderr)
+    if args.query_mode == "near":
+        print(f"Queries:    near-surface = {args.near_queries:,} queries", file=sys.stderr)
+        if not args.no_brute:
+            print(f"Brute:      near-surface = {args.brute_near_queries:,} queries", file=sys.stderr)
+    else:
+        print(f"Fast grid:  {args.grid}^3 = {args.grid**3:,} queries", file=sys.stderr)
+        if not args.no_brute:
+            print(f"Brute grid: {args.brute_grid}^3 = {args.brute_grid**3:,} queries", file=sys.stderr)
 
     results: list[dict] = []
     for mi, path in enumerate(meshes, 1):
@@ -2032,8 +2351,18 @@ def main() -> None:
             verts_np, faces_np = load_mesh_as_arrays(path)
             if args.broken:
                 faces_np = break_mesh_faces(faces_np, 0.5, args.seed)
-            q_fast = make_grid(verts_np, args.grid)
-            q_brute = None if args.no_brute else make_grid(verts_np, args.brute_grid)
+            if args.query_mode == "near":
+                q_fast = make_near_surface_queries(verts_np, faces_np, args.near_queries, args.seed)
+                q_brute = (
+                    None
+                    if args.no_brute
+                    else make_near_surface_queries(
+                        verts_np, faces_np, args.brute_near_queries, args.seed + 1
+                    )
+                )
+            else:
+                q_fast = make_grid(verts_np, args.grid)
+                q_brute = None if args.no_brute else make_grid(verts_np, args.brute_grid)
         except Exception as e:
             print(f"    SKIPPED: {e}", file=sys.stderr)
             continue
@@ -2043,39 +2372,20 @@ def main() -> None:
                 for variant in variants:
                     print(f"    variant: {variant.name}", file=sys.stderr)
                     try:
-                        if requested_variant_names == ["default"] and not versioned:
-                            # No algorithm variables are touched in legacy mode;
-                            # preserve any caller-provided WINDER_* settings.
-                            results += benchmark_config(
-                                path,
-                                verts_np,
-                                faces_np,
-                                kind,
-                                d,
-                                betas,
-                                args,
-                                ops,
-                                q_fast,
-                                q_brute,
-                                variant_name=variant.name,
-                                checkpoint_store=checkpoint_store,
-                            )
-                        else:
-                            with adjoint_env(variant):
-                                results += benchmark_config(
-                                    path,
-                                    verts_np,
-                                    faces_np,
-                                    kind,
-                                    d,
-                                    betas,
-                                    args,
-                                    ops,
-                                    q_fast,
-                                    q_brute,
-                                    variant_name=variant.name,
-                                    checkpoint_store=checkpoint_store,
-                                )
+                        results += benchmark_config(
+                            path,
+                            verts_np,
+                            faces_np,
+                            kind,
+                            d,
+                            betas,
+                            args,
+                            ops,
+                            q_fast,
+                            q_brute,
+                            variant=variant,
+                            checkpoint_store=checkpoint_store,
+                        )
                     except Exception as e:
                         print(
                             f"    SKIPPED {kind} D={d} variant={variant.name}: "
