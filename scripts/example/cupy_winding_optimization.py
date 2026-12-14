@@ -56,13 +56,13 @@ def main():
         # scalar winding number
         out = cp.empty((M,), dtype=cp.float32)
         field = winder.WindingField(v, i, stream=stream_handle)
-        field.compute(q, out, beta, EPS, stream_handle)
+        field.evaluate(q, out, beta, EPS, stream_handle)
 
         # per-triangle payload field (D=3 RGB)
         payload = cp.asarray(np.random.default_rng(0).random((N, D)).astype(np.float32))
         out_payload = cp.empty((M, D), dtype=cp.float32)
         pfield = winder.PayloadField(v, i, payload, stream=stram_handle)
-        pfield.compute(q, out_payload, beta, EPS, stream_handle, True)
+        pfield.evaluate(q, out_payload, beta, EPS, stream_handle, True)
 
         stream.synchronize()  # before host reuse / lifetime end
         print("winding[0:5]:", cp.asnumpy(out)[:5])

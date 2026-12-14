@@ -179,7 +179,7 @@ def winding_mesh(
         qt = _j2cp(q)
         out = _cp_empty((qt.shape[0],), qt)
         if m == "fast":
-            WindingField(vt, it, sh).compute(qt, out, bf, eps_val, sh)
+            WindingField(vt, it, sh).evaluate(qt, out, bf, eps_val, sh)
         else:
             brute_force_winding_numbers_mesh(vt, it, qt, out, eps_val, sh, True)
         _sync()
@@ -251,7 +251,7 @@ def winding_triangles(
         qt = _j2cp(q)
         out = _cp_empty((qt.shape[0],), qt)
         if m == "fast":
-            WindingField(tt, sh).compute(qt, out, bf, ev, sh)
+            WindingField(tt, sh).evaluate(qt, out, bf, ev, sh)
         else:
             brute_force_winding_numbers_triangle_soup(tt, qt, out, ev, sh, True)
         _sync()
@@ -331,7 +331,7 @@ def winding_point_normals(
         qt = _j2cp(q)
         out = _cp_empty((qt.shape[0],), qt)
         if m == "fast":
-            WindingField(pt, nt, sh).compute(qt, out, bf, ev, sh)
+            WindingField(pt, nt, sh).evaluate(qt, out, bf, ev, sh)
         else:
             brute_force_winding_numbers_point_normal(pt, nt, qt, out, ev, sh, True)
         _sync()
@@ -423,7 +423,7 @@ def payload_mesh(
         qt = _j2cp(q)
         out = _cp_empty((qt.shape[0], D), qt)
         if m == "fast":
-            PayloadField(vt, it, pt, sh).compute(qt, out, bf, ev, sh, kah)
+            PayloadField(vt, it, pt, sh).evaluate(qt, out, bf, ev, sh, kah)
         else:
             brute_force_payload_field_mesh(vt, it, pt, qt, out, ev, sh, kah)
         _sync()
@@ -506,7 +506,7 @@ def payload_triangles(
         qt = _j2cp(q)
         out = _cp_empty((qt.shape[0], D), qt)
         if m == "fast":
-            PayloadField(tt, pt, sh).compute(qt, out, bf, ev, sh, kah)
+            PayloadField(tt, pt, sh).evaluate(qt, out, bf, ev, sh, kah)
         else:
             brute_force_payload_field_triangle_soup(tt, pt, qt, out, ev, sh, kah)
         _sync()
@@ -595,7 +595,7 @@ def payload_point_normals(
         qt = _j2cp(q)
         out = _cp_empty((qt.shape[0], D), qt)
         if m == "fast":
-            PayloadField(p_t, n_t, pl_t, sh).compute(qt, out, bf, ev, sh, kah)
+            PayloadField(p_t, n_t, pl_t, sh).evaluate(qt, out, bf, ev, sh, kah)
         else:
             brute_force_payload_field_point_normal(p_t, n_t, pl_t, qt, out, ev, sh, kah)
         _sync()

@@ -4274,10 +4274,10 @@ NB_MODULE(winder_module, m) {
             )doc")
 
       // --- Inference -------------------------------------------------------
-      .def("compute", &WindingField::evaluate, "queries"_a,
+      .def("evaluate", &WindingField::evaluate, "queries"_a,
            "out_winding_numbers"_a, "beta"_a = -1.F, "epsilon"_a = 0.004F,
            "stream"_a = 0,
-           nb::sig("def compute(self, queries: "
+           nb::sig("def evaluate(self, queries: "
                    "winder.types.Array[winder.types.Shape[winder.types.M, "
                    "typing.Literal[3]], winder.types.float32, "
                    "winder.types.cuda], "
@@ -4927,11 +4927,11 @@ NB_MODULE(winder_module, m) {
           )doc")
 
       // --- Forward ---
-      .def("compute", &PayloadField::evaluate, "queries"_a, "out_payload"_a,
+      .def("evaluate", &PayloadField::evaluate, "queries"_a, "out_payload"_a,
            "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
            "use_kahan"_a = false,
            nb::sig(
-               "def compute(self, queries: "
+               "def evaluate(self, queries: "
                "winder.types.Array[winder.types.Shape[winder.types.M, "
                "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
                "out_payload: "
@@ -4992,8 +4992,8 @@ NB_MODULE(winder_module, m) {
 
                   engine = PayloadField(triangles, payload, stream)
                   out = torch.empty(M, D, device="cuda")
-                  engine.compute(queries, out, beta=2.3, epsilon=0.004,
-                                 stream=stream)
+                  engine.evaluate(queries, out, beta=2.3, epsilon=0.004,
+                                  stream=stream)
                   loss = some_loss(out)
                   loss.backward()
                   dL_dW = out.grad

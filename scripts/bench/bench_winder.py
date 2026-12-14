@@ -5,7 +5,7 @@ paste-ready markdown report.
 
 For every (mesh, geometry kind, payload dimension D, beta) it measures
 
-    forward          WindingField.compute            PayloadField.compute
+    forward          WindingField.evaluate           PayloadField.evaluate
     d/d queries      WindingField.query_gradients    PayloadField.query_gradients
     d/d geometry     WindingFieldAdjoint.*_gradients PayloadFieldAdjoint.*_gradients
                      (or WindingField.geometry_gradients for two-stage pn)
@@ -460,7 +460,7 @@ def _payload_adjoint(ctx: Ctx, qs: QuerySet):
 def op_wn(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
     M, geo = qs.q.shape[0], ctx.geo
     out = _empty(M)
-    b = Bound(lambda: ctx.wn.compute(qs.q, out, ctx.beta, stream=ctx.stream), out)
+    b = Bound(lambda: ctx.wn.evaluate(qs.q, out, ctx.beta, stream=ctx.stream), out)
     if with_brute:
         bout = _empty(M)
         b.brute_out = bout
@@ -471,7 +471,7 @@ def op_wn(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
 def op_pf(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
     M, geo = qs.q.shape[0], ctx.geo
     out = _empty(M, ctx.d)
-    b = Bound(lambda: ctx.pf.compute(qs.q, out, ctx.beta, stream=ctx.stream), out)
+    b = Bound(lambda: ctx.pf.evaluate(qs.q, out, ctx.beta, stream=ctx.stream), out)
     if with_brute:
         bout = _empty(M, ctx.d)
         b.brute_out = bout

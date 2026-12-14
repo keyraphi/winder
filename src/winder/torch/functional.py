@@ -140,7 +140,7 @@ class _WindingMesh(torch.autograd.Function):
         out = _empty(queries.shape[0], queries)
         if mode == "fast":
             engine = WindingField(_c(vertices), _c(triangle_indices), stream=stream)
-            engine.compute(
+            engine.evaluate(
                 _c(queries), out, beta=beta_forward, epsilon=eps_val, stream=stream
             )
         else:
@@ -276,7 +276,7 @@ class _WindingTriangles(torch.autograd.Function):
         out = _empty(queries.shape[0], queries)
         if mode == "fast":
             engine = WindingField(_c(triangles), stream=stream)
-            engine.compute(
+            engine.evaluate(
                 _c(queries),
                 out,
                 beta=beta_forward,
@@ -412,7 +412,7 @@ class _WindingPointNormals(torch.autograd.Function):
         out = _empty(queries.shape[0], queries)
         if mode == "fast":
             engine = WindingField(_c(points), _c(scaled_normals), stream=stream)
-            engine.compute(
+            engine.evaluate(
                 _c(queries),
                 out,
                 beta=beta_forward,
@@ -646,7 +646,7 @@ class _PayloadMesh(torch.autograd.Function):
             engine = PayloadField(
                 _c(vertices), _c(triangle_indices), _c(payload), stream=stream
             )
-            engine.compute(
+            engine.evaluate(
                 _c(queries),
                 out,
                 beta=beta_forward,
@@ -852,7 +852,7 @@ class _PayloadTriangles(torch.autograd.Function):
         out = _empty((queries.shape[0], D), queries)
         if mode == "fast":
             engine = PayloadField(_c(triangles), _c(payload), stream=stream)
-            engine.compute(
+            engine.evaluate(
                 _c(queries),
                 out,
                 beta=beta_forward,
@@ -1033,7 +1033,7 @@ class _PayloadPointNormals(torch.autograd.Function):
             engine = PayloadField(
                 _c(points), _c(scaled_normals), _c(payload), stream=stream
             )
-            engine.compute(
+            engine.evaluate(
                 _c(queries),
                 out,
                 beta=beta_forward,

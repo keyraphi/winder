@@ -230,7 +230,7 @@ def run_fast_triangle(triangles, queries, payload, epsilon, beta, use_kahan):
     M, D = q.shape[0], pl.shape[1]
     out = _alloc_out(M, D)
     engine = winder.PayloadField(t, pl, stream=_current_stream())
-    engine.compute(q, out, beta, epsilon, _current_stream())
+    engine.evaluate(q, out, beta, epsilon, _current_stream())
     torch.cuda.synchronize()
     return out
 
@@ -262,7 +262,7 @@ def run_fast_mesh(vertices, indices, queries, payload, epsilon, beta, use_kahan)
     M, D = q.shape[0], pl.shape[1]
     out = _alloc_out(M, D)
     engine = winder.PayloadField(v, idx, pl, stream=_current_stream())
-    engine.compute(q, out, beta, epsilon, _current_stream())
+    engine.evaluate(q, out, beta, epsilon, _current_stream())
     torch.cuda.synchronize()
     return out
 
@@ -296,7 +296,7 @@ def run_fast_point_normal(points, normals, queries, payload, epsilon, beta, use_
     M, D = q.shape[0], pl.shape[1]
     out = _alloc_out(M, D)
     engine = winder.PayloadField(p, n, pl, stream=_current_stream())
-    engine.compute(q, out, beta, epsilon, _current_stream())
+    engine.evaluate(q, out, beta, epsilon, _current_stream())
     torch.cuda.synchronize()
     return out
 
@@ -542,7 +542,7 @@ def test_d1_ones_winding(
     # Scalar winding (fast path) — reference
     t = _to_cuda(triangles)
     scalar_tri = torch.empty(M, device="cuda:0", dtype=torch.float32)
-    winder.WindingField(t, stream=_current_stream()).compute(
+    winder.WindingField(t, stream=_current_stream()).evaluate(
         q,
         scalar_tri,
         -1,
@@ -554,7 +554,7 @@ def test_d1_ones_winding(
     p = _to_cuda(points)
     n = _to_cuda(normals)
     scalar_pn = torch.empty(M, device="cuda:0", dtype=torch.float32)
-    winder.WindingField(p, n, stream=_current_stream()).compute(
+    winder.WindingField(p, n, stream=_current_stream()).evaluate(
         q,
         scalar_pn,
         -1,
@@ -798,7 +798,7 @@ def test_timing(
         engine = winder.PayloadField(t, pl, stream=_current_stream())
 
         def compute_only():
-            engine.compute(q, out, beta, epsilon, _current_stream())
+            engine.evaluate(q, out, beta, epsilon, _current_stream())
 
         compute_ms = _time(compute_only, warmup=1, iters=3)[1] * 1000
         e2e_ms = build_ms + compute_ms
@@ -925,7 +925,7 @@ def test_scale_timing(epsilon, beta, verbose=True, seed=0):
             for kahan in (False, True):
                 compute_ms = (
                     _time(
-                        lambda k=kahan: engine.compute(
+                        lambda k=kahan: engine.evaluate(
                             qc,
                             out,
                             beta,
@@ -1075,7 +1075,7 @@ def test_broken_mesh_timing(
         for kahan in (False, True):
             compute_ms = (
                 _time(
-                    lambda k=kahan: engine.compute(
+                    lambda k=kahan: engine.evaluate(
                         qc,
                         out,
                         beta,

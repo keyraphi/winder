@@ -156,7 +156,7 @@ def winding_mesh(
         it = _u32_torch(i0)
         out = torch.zeros((qt.shape[0],), dtype=torch.float32, device=vt.device)
         if m == "fast":
-            WindingField(vt, it, sh).compute(qt, out, bf, ev, sh)
+            WindingField(vt, it, sh).evaluate(qt, out, bf, ev, sh)
         else:
             brute_force_winding_numbers_mesh(vt, it, qt, out, ev, sh, True)
         _sync()
@@ -222,7 +222,7 @@ def winding_triangles(
         qt = _tf2torch(q)
         out = torch.zeros((qt.shape[0],), dtype=torch.float32, device=tt.device)
         if m == "fast":
-            WindingField(tt, sh).compute(qt, out, bf, ev, sh)
+            WindingField(tt, sh).evaluate(qt, out, bf, ev, sh)
         else:
             brute_force_winding_numbers_triangle_soup(tt, qt, out, ev, sh, True)
         _sync()
@@ -298,7 +298,7 @@ def winding_point_normals(
         qt = _tf2torch(q)
         out = torch.zeros((qt.shape[0],), dtype=torch.float32, device=pt.device)
         if m == "fast":
-            WindingField(pt, nt, sh).compute(qt, out, bf, ev, sh)
+            WindingField(pt, nt, sh).evaluate(qt, out, bf, ev, sh)
         else:
             brute_force_winding_numbers_point_normal(pt, nt, qt, out, ev, sh, True)
         _sync()
@@ -393,7 +393,7 @@ def payload_mesh(
         it = _u32_torch(i0)
         out = torch.zeros((qt.shape[0], D), dtype=torch.float32, device=vt.device)
         if m == "fast":
-            PayloadField(vt, it, pt, sh).compute(qt, out, bf, ev, sh, kah)
+            PayloadField(vt, it, pt, sh).evaluate(qt, out, bf, ev, sh, kah)
         else:
             brute_force_payload_field_mesh(vt, it, pt, qt, out, ev, sh, kah)
         _sync()
@@ -477,7 +477,7 @@ def payload_triangles(
         qt = _tf2torch(q)
         out = torch.zeros((qt.shape[0], D), dtype=torch.float32, device=tt.device)
         if m == "fast":
-            PayloadField(tt, pt, sh).compute(qt, out, bf, ev, sh, kah)
+            PayloadField(tt, pt, sh).evaluate(qt, out, bf, ev, sh, kah)
         else:
             brute_force_payload_field_triangle_soup(tt, pt, qt, out, ev, sh, kah)
         _sync()
@@ -567,7 +567,7 @@ def payload_point_normals(
         qt = _tf2torch(q)
         out = torch.zeros((qt.shape[0], D), dtype=torch.float32, device=pt.device)
         if m == "fast":
-            PayloadField(pt, nt, plt, sh).compute(qt, out, bf, ev, sh, kah)
+            PayloadField(pt, nt, plt, sh).evaluate(qt, out, bf, ev, sh, kah)
         else:
             brute_force_payload_field_point_normal(pt, nt, plt, qt, out, ev, sh, kah)
         _sync()

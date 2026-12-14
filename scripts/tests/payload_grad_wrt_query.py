@@ -928,7 +928,7 @@ def run_fast_forward_payload_point_normal(
     M, D = q.shape[0], pl.shape[1]
     out = torch.empty((M, D), device="cuda:0", dtype=torch.float32)
     eng = winder.PayloadField(p, n, pl, stream)
-    eng.compute(q, out, beta, epsilon, stream, bool(use_kahan))
+    eng.evaluate(q, out, beta, epsilon, stream, bool(use_kahan))
     torch.cuda.synchronize()
     return out
 
@@ -965,7 +965,7 @@ def run_fast_forward_payload_triangle(
     M, D = q.shape[0], pl.shape[1]
     out = torch.empty((M, D), device="cuda:0", dtype=torch.float32)
     eng = winder.PayloadField(t, pl, stream)
-    eng.compute(q, out, beta, epsilon, stream, bool(use_kahan))
+    eng.evaluate(q, out, beta, epsilon, stream, bool(use_kahan))
     torch.cuda.synchronize()
     return out
 
@@ -1001,7 +1001,7 @@ def run_fast_forward_payload_mesh(
     M, D = q.shape[0], pl.shape[1]
     out = torch.empty((M, D), device="cuda:0", dtype=torch.float32)
     eng = winder.PayloadField(v, idx, pl, stream)
-    eng.compute(q, out, beta, epsilon, stream, bool(use_kahan))
+    eng.evaluate(q, out, beta, epsilon, stream, bool(use_kahan))
     torch.cuda.synchronize()
     return out
 

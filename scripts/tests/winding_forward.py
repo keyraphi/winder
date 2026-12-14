@@ -336,7 +336,7 @@ def run_fast_triangle(triangles, queries, beta, epsilon=DEFAULT_EPSILON, out=Non
     engine = winder.WindingField(
         t, stream=torch.cuda.current_stream().cuda_stream
     )
-    engine.compute(
+    engine.evaluate(
         q,
         out,
         beta=-1.0 if beta is None else beta,
@@ -372,7 +372,7 @@ def run_fast_mesh(vertices, indices, queries, beta, epsilon=DEFAULT_EPSILON, out
     engine = winder.WindingField(
         v, idx, stream=torch.cuda.current_stream().cuda_stream
     )
-    engine.compute(
+    engine.evaluate(
         q,
         out,
         beta=-1.0 if beta is None else beta,
@@ -406,7 +406,7 @@ def run_fast_point_normal(points, scaled_normals, queries, beta, epsilon, out=No
     engine = winder.WindingField(
         p, n, stream=torch.cuda.current_stream().cuda_stream
     )
-    engine.compute(
+    engine.evaluate(
         q,
         out,
         beta=-1.0 if beta is None else beta,
