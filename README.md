@@ -26,6 +26,7 @@ The generalized winding number `W(q)` measures how much a surface surrounds a 3D
 - **Three geometry formats:** indexed triangle meshes, explicit triangle soups, and oriented point clouds (surfels).
 - **Payload fields (`D = 1..128`):** smoothly blend any per-primitive vector `vᵢ ∈ ℝᴰ` (RGB colors, neural features, labels, …) via the winding-weighted sum `W_V(q) = Σᵢ wᵢ(q) · vᵢ` (approaches `0` outside the surface; divide by `W(q)` for normalized interpolation).
 - **Full differentiability:** analytic gradients w.r.t. query positions, geometry (vertices or points + normals), per-primitive payloads, and the regularization scale `ε`.
+- **Fast BVH8 + exact GPU brute-force kernels:** every forward and gradient operation is available both via the Barnes–Hut BVH8 (`mode="fast"`) and as a dedicated, optimized exact `O(N·M)` CUDA brute-force kernel (`mode="brute_force"` / `winder.brute_force_*`)—handy for small geometries, exact ground truth, or accuracy verification.
 - **Framework bindings & zero-copy DLPack:** drop-in autodiff wrappers for **PyTorch**, **JAX**, and **TensorFlow**, plus a zero-copy low-level CUDA API usable with any DLPack array library.
 
 ---
@@ -58,8 +59,8 @@ The core `winder` extension has no heavy ML dependencies. Install whichever fram
 | :--- | :--- | :--- |
 | `winder` *(low-level)* | Any DLPack CUDA library (`torch`, `cupy`, `jax`, `tensorflow`) | Async on caller-supplied `stream`; persistent reusable BVH |
 | `winder.torch` | `torch` (CUDA) — or `pip install "winder[torch]"` | **Async** on PyTorch's current CUDA stream (zero host sync; reuses forward BVH in point-cloud backward passes) |
-| `winder.jax` | `jax` (CUDA) *(no CuPy or PyTorch needed)* | **Eager mode** (`jax.grad` via zero-copy DLPack; syncs device around calls; no `jax.jit` yet) |
-| `winder.tensorflow` | `tensorflow` (GPU) *(no PyTorch or CuPy needed)* | **Eager mode** (`tf.GradientTape` via zero-copy DLPack; syncs device around calls; no `tf.function(jit_compile=True)` yet) |
+| `winder.jax` | `jax` (CUDA) | **Eager mode** (`jax.grad` via zero-copy DLPack; syncs device around calls; no `jax.jit` yet) |
+| `winder.tensorflow` | `tensorflow` (GPU) | **Eager mode** (`tf.GradientTape` via zero-copy DLPack; syncs device around calls; no `tf.function(jit_compile=True)` yet) |
 
 ### Building from Source
 
@@ -282,7 +283,26 @@ All inputs and outputs must be **contiguous CUDA tensors on the same GPU**:
 | `WindingFieldAdjoint` | `mesh_gradients`, `triangle_gradients`, `point_normal_gradients`, `*_epsilon_gradient` |
 | `PayloadFieldAdjoint` | `mesh_gradients`, `triangle_gradients`, `point_normal_gradients`, `payload_gradients_*`, `*_epsilon_gradient` |
 
-Exact `O(N·M)` brute-force reference functions (`winder.brute_force_*`) are also exposed for every forward and gradient operation (using Kahan summation by default for adjoints).
+### Optimized GPU Brute-Force Kernels
+
+Every forward and gradient operation in `winder` also has a dedicated, optimized exact `O(N·M)` CUDA brute-force implementation (no BVH build overhead; useful for small scenes, exact evaluation, or validating Barnes–Hut accuracy):
+
+- **In `winder.torch` / `winder.jax` / `winder.tensorflow`:** pass `mode="brute_force"` to any `winding_*`, `payload_*`, or `MeshWindingField` / `TriangleWindingField` / `PointNormalWindingField` call.
+- **In the low-level `winder` API:** call `winder.brute_force_*` directly for all three geometry suffixes (`mesh`, `triangle_soup`, `point_normal`):
+
+| Operation | Function naming pattern |
+| :--- | :--- |
+| **Forward (scalar / payload)** | `brute_force_winding_numbers_<geom>`, `brute_force_payload_field_<geom>` |
+| **Query gradients** | `brute_force_{winding_numbers,payload_field}_grad_wrt_queries_<geom>` |
+| **Geometry + `ε` gradients** | `brute_force_{winding_number,payload_field}_grad_wrt_geometry_<geom>` |
+| **Payload gradients** | `brute_force_payload_field_grad_wrt_payload_<geom>` |
+| **`ε`-only gradients** | `brute_force_{winding_number,payload_field}_grad_wrt_epsilon_<geom>` |
+
+```python
+# Exact GPU evaluation without building a BVH (Kahan summation enabled by default for adjoints)
+out = torch.empty(len(queries), device="cuda")
+winder.brute_force_winding_numbers_mesh(vertices.detach(), faces, queries.detach(), out, stream=stream)
+```
 
 ---
 
