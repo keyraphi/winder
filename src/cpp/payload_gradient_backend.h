@@ -37,7 +37,9 @@ public:
                 float *epsilon_gradient, float beta, float epsilon,
                 uint64_t stream, bool use_kahan,
                 const float *per_prim_eps = nullptr,
-                float eps_area_scale = 0.F) const -> void
+                float eps_area_scale = 0.F,
+                DipoleKernel dipole_kernel = DipoleKernel::Gaussian) const
+      -> void
     requires std::is_same_v<Geometry, PointNormal>;
 
   auto evaluate(const Triangle *triangles, const float *payload,
@@ -65,7 +67,9 @@ public:
                     AdjointMethod method = AdjointMethod::Auto,
                     const TwoStageGeometryView *geometry_view = nullptr,
                     const float *per_prim_eps = nullptr,
-                    float eps_area_scale = 0.F) const -> void
+                    float eps_area_scale = 0.F,
+                    DipoleKernel dipole_kernel = DipoleKernel::Gaussian) const
+      -> void
     requires std::is_same_v<Geometry, PointNormal>;
 
   auto payload_gradients(const Triangle *triangles, size_t geometry_count,

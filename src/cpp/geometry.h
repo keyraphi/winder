@@ -92,6 +92,20 @@ __host__ __device__ __forceinline__ auto S_regularization(const float t)
 // =============================================================================
 // Triangle contexts -- precompute everything once per launch
 // =============================================================================
+// =============================================================================
+// Dipole regularization kernel selector for PointNormal (Option 6B)
+//
+// - Gaussian (default): K_eps(r) = pi^(-3/2) eps^(-3) exp(-r^2/eps^2), C^inf,
+//   BVH exclusion band R + 4 * eps.
+// - Compact (opt-in):   K_eps(r) = (105 / (32 pi eps^3)) (1 - r^2/eps^2)_+^2,
+//   C^2 with exact compact support r <= eps, BVH exclusion band R + eps (4x
+//   tighter at equal eps, ~1.9x tighter at matched RMS width), zero erff/expf.
+// =============================================================================
+enum class DipoleKernel : uint8_t {
+  Gaussian = 0,
+  Compact = 1,
+};
+
 template <> struct TriangleContext<RegPlummer> {
   float eps_length;
   float eps_length2;
@@ -103,7 +117,9 @@ template <> struct TriangleContext<RegPlummer> {
   float norm_scale;
 
   __host__ __device__ __forceinline__ static auto
-  reg_band_from_eps_length(float eps_len) -> float {
+  reg_band_from_eps_length(float eps_len,
+                           DipoleKernel /*kernel*/ = DipoleKernel::Gaussian)
+      -> float {
     return 4.F * eps_len;
   }
 
@@ -137,7 +153,9 @@ template <> struct TriangleContext<RegCompactConv> {
   float norm_scale;
 
   __host__ __device__ __forceinline__ static auto
-  reg_band_from_eps_length(float eps_len) -> float {
+  reg_band_from_eps_length(float eps_len,
+                           DipoleKernel /*kernel*/ = DipoleKernel::Gaussian)
+      -> float {
     // Exact compact support on ball r <= eps (4x tighter than Gaussian).
     return eps_len;
   }
@@ -146,9 +164,9 @@ template <> struct TriangleContext<RegCompactConv> {
     return reg_band_from_eps_length(eps_length);
   }
 
-  __host__ __device__ __forceinline__ static auto make(float eps_world,
-                                                       float norm_scale = 1.F)
-      -> TriangleContext {
+  __host__ __device__ __forceinline__ static auto
+  make(float eps_world, float norm_scale = 1.F,
+       DipoleKernel /*kernel*/ = DipoleKernel::Gaussian) -> TriangleContext {
     TriangleContext ctx{};
     ctx.eps_length = fmaxf(eps_world, 0.F) * norm_scale;
     ctx.eps_length2 = ctx.eps_length * ctx.eps_length;
@@ -174,19 +192,22 @@ struct PointNormalContext {
   float reg_term_const;
   float near_field_g_denum;
   float norm_scale;
+  DipoleKernel kernel;
 
   __host__ __device__ __forceinline__ static auto
-  reg_band_from_eps_length(float eps_len) -> float {
-    return 4.F * eps_len;
+  reg_band_from_eps_length(float eps_len,
+                           DipoleKernel kernel = DipoleKernel::Gaussian)
+      -> float {
+    return (kernel == DipoleKernel::Compact) ? eps_len : (4.F * eps_len);
   }
 
   __host__ __device__ __forceinline__ auto reg_band() const -> float {
-    return reg_band_from_eps_length(eps_length);
+    return reg_band_from_eps_length(eps_length, kernel);
   }
 
-  __host__ __device__ __forceinline__ static auto make(float eps_world,
-                                                       float norm_scale = 1.F)
-      -> PointNormalContext {
+  __host__ __device__ __forceinline__ static auto
+  make(float eps_world, float norm_scale = 1.F,
+       DipoleKernel kernel = DipoleKernel::Gaussian) -> PointNormalContext {
     constexpr float INV_PI_1_5 = 0.179587122F; // 1/(pi*sqrt(pi))
     const float eps_length = eps_world * norm_scale;
     if (eps_length <= 0.F) {
@@ -197,6 +218,7 @@ struct PointNormalContext {
           .reg_term_const = 0.F,
           .near_field_g_denum = 0.F,
           .norm_scale = norm_scale,
+          .kernel = kernel,
       };
     }
     const float inv_eps = 1.F / eps_length;
@@ -208,20 +230,24 @@ struct PointNormalContext {
         .reg_term_const = inv_eps3 * INV_PI_1_5,
         .near_field_g_denum = (INV_PI_1_5 / 3.F) * inv_eps3,
         .norm_scale = norm_scale,
+        .kernel = kernel,
     };
   }
 };
 
 template <> struct TriangleContext<RegSharp> {
   __host__ __device__ __forceinline__ static auto
-  reg_band_from_eps_length(float /*eps_len*/) -> float {
+  reg_band_from_eps_length(float /*eps_len*/,
+                           DipoleKernel /*kernel*/ = DipoleKernel::Gaussian)
+      -> float {
     return 0.F;
   }
   __host__ __device__ __forceinline__ auto reg_band() const -> float {
     return 0.F;
   }
   __host__ __device__ __forceinline__ static auto
-  make(float /*eps*/, float /*norm_scale*/ = 1.F) -> TriangleContext {
+  make(float /*eps*/, float /*norm_scale*/ = 1.F,
+       DipoleKernel /*kernel*/ = DipoleKernel::Gaussian) -> TriangleContext {
     return {};
   }
 };
@@ -2055,6 +2081,16 @@ struct PointNormal {
     float s_over_dist3;
     if (ctx.inv_eps_length <= 0.F) {
       s_over_dist3 = inv_dist3;
+    } else if (ctx.kernel == DipoleKernel::Compact) {
+      const float inv_eps2 = ctx.inv_eps_length * ctx.inv_eps_length;
+      const float u = dist2 * inv_eps2;
+      if (u < 1.F) {
+        const float inv_eps3 = inv_eps2 * ctx.inv_eps_length;
+        // S_K(t)/t^3 = 35/8 - 21/4 u + 15/8 u^2 (exact dyadic FP32 constants).
+        s_over_dist3 = inv_eps3 * (4.375F + u * (-5.25F + 1.875F * u));
+      } else {
+        s_over_dist3 = inv_dist3;
+      }
     } else if (t < 0.1F) {
       const float inv_eps2 = ctx.inv_eps_length * ctx.inv_eps_length;
       const float t2 = dist2 * inv_eps2;
@@ -2096,6 +2132,24 @@ struct PointNormal {
       scale_n = g * g_denum;
       scale_d = g * n_dot_d * inv_dist2 * (-3.F * g_denum);
       eps_grad = 0.F;
+    } else if (ctx.kernel == DipoleKernel::Compact) {
+      const float inv_eps2 = ctx.inv_eps_length * ctx.inv_eps_length;
+      const float u = dist2 * inv_eps2;
+      if (u < 1.F) {
+        const float inv_eps3 = inv_eps2 * ctx.inv_eps_length;
+        const float inv_eps5 = inv_eps3 * inv_eps2;
+        const float psi = inv_eps3 * (4.375F + u * (-5.25F + 1.875F * u));
+        const float one_m_u = 1.F - u;
+        scale_n = g * INV_FOUR_PI * psi;
+        scale_d = g * n_dot_d * INV_FOUR_PI * inv_eps5 * (-10.5F + 7.5F * u);
+        eps_grad = -g * n_dot_d * INV_FOUR_PI * 13.125F * inv_eps3 *
+                   ctx.inv_eps_world * one_m_u * one_m_u;
+      } else {
+        const float g_denum = INV_FOUR_PI * inv_dist3;
+        scale_n = g * g_denum;
+        scale_d = g * n_dot_d * inv_dist2 * (-3.F * g_denum);
+        eps_grad = 0.F;
+      }
     } else if (t < 0.1F) {
       // Near field: S(t)/t^3 = c0 * (1 - 3/5 t^2 + 3/14 t^4 + O(t^6))
       const float inv_eps2 = ctx.inv_eps_length * ctx.inv_eps_length;
@@ -2176,6 +2230,20 @@ struct PointNormal {
       const float g_denum = INV_FOUR_PI * inv_dist3;
       scale_n = g * g_denum;
       scale_d = g * n_dot_d * inv_dist2 * (-3.F * g_denum);
+    } else if (ctx.kernel == DipoleKernel::Compact) {
+      const float inv_eps2 = ctx.inv_eps_length * ctx.inv_eps_length;
+      const float u = dist2 * inv_eps2;
+      if (u < 1.F) {
+        const float inv_eps3 = inv_eps2 * ctx.inv_eps_length;
+        const float inv_eps5 = inv_eps3 * inv_eps2;
+        const float psi = inv_eps3 * (4.375F + u * (-5.25F + 1.875F * u));
+        scale_n = g * INV_FOUR_PI * psi;
+        scale_d = g * n_dot_d * INV_FOUR_PI * inv_eps5 * (-10.5F + 7.5F * u);
+      } else {
+        const float g_denum = INV_FOUR_PI * inv_dist3;
+        scale_n = g * g_denum;
+        scale_d = g * n_dot_d * inv_dist2 * (-3.F * g_denum);
+      }
     } else if (t < 0.1F) {
       const float inv_eps2 = ctx.inv_eps_length * ctx.inv_eps_length;
       const float t2 = dist2 * inv_eps2;
@@ -2234,7 +2302,22 @@ struct PointNormal {
     float A;         // f'(r) / r
     float C_over_r2; // (f''(r) - f'(r)/r) / r^2
 
-    if (ctx.inv_eps_length <= 0.F || t >= 4.F) {
+    if (ctx.inv_eps_length <= 0.F) {
+      A = -3.F * inv_dist5;
+      C_over_r2 = 15.F * inv_dist5 * inv_dist2;
+    } else if (ctx.kernel == DipoleKernel::Compact) {
+      const float inv_eps2 = ctx.inv_eps_length * ctx.inv_eps_length;
+      const float u = dist2 * inv_eps2;
+      if (u < 1.F) {
+        const float inv_eps5 = inv_eps2 * inv_eps2 * ctx.inv_eps_length;
+        const float inv_eps7 = inv_eps5 * inv_eps2;
+        A = inv_eps5 * (-10.5F + 7.5F * u);
+        C_over_r2 = 15.F * inv_eps7;
+      } else {
+        A = -3.F * inv_dist5;
+        C_over_r2 = 15.F * inv_dist5 * inv_dist2;
+      }
+    } else if (t >= 4.F) {
       A = -3.F * inv_dist5;
       C_over_r2 = 15.F * inv_dist5 * inv_dist2;
     } else if (t < 0.1F) {
@@ -2282,14 +2365,15 @@ struct PointNormal {
   resolve_context(uint32_t prim_idx, const Context &scalar_ctx,
                   const PerPrimEpsConfig &cfg) const -> Context {
     if (cfg.prim_eps != nullptr) {
-      return Context::make(cfg.prim_eps[prim_idx], scalar_ctx.norm_scale);
+      return Context::make(cfg.prim_eps[prim_idx], scalar_ctx.norm_scale,
+                           scalar_ctx.kernel);
     }
     if (cfg.area_scale > 0.F) {
       const float eps_len = cfg.area_scale * sqrt_area_norm();
       const float eps_world =
           (scalar_ctx.norm_scale > 0.F) ? (eps_len / scalar_ctx.norm_scale)
                                         : eps_len;
-      return Context::make(eps_world, scalar_ctx.norm_scale);
+      return Context::make(eps_world, scalar_ctx.norm_scale, scalar_ctx.kernel);
     }
     return scalar_ctx;
   }

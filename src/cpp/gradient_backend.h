@@ -24,7 +24,8 @@ public:
       float epsilon = 0.F, uint64_t stream = 0, bool compute_geometry = true,
       AdjointMethod method = AdjointMethod::Auto, bool exact_transpose = false,
       const TwoStageGeometryView *geometry_view = nullptr,
-      const float *per_prim_eps = nullptr, float eps_area_scale = 0.F) -> void;
+      const float *per_prim_eps = nullptr, float eps_area_scale = 0.F,
+      DipoleKernel dipole_kernel = DipoleKernel::Gaussian) -> void;
   auto mesh_gradients(const float *vertices, const uint32_t *triangle_indices,
                       size_t vertex_count, size_t geometry_count,
                       float *output_grdients, float *epsilon_gradient,

@@ -204,6 +204,17 @@ auto validate_epsilon_gradient(const Scalar_t &eps_grad,
   }
 }
 
+auto parse_dipole_kernel(const std::string &name) -> DipoleKernel {
+  if (name == "gaussian") {
+    return DipoleKernel::Gaussian;
+  }
+  if (name == "compact") {
+    return DipoleKernel::Compact;
+  }
+  throw std::invalid_argument(std::format(
+      "Unknown dipole_kernel '{}'. Expected 'gaussian' or 'compact'.", name));
+}
+
 } // namespace
 
 auto brute_force_winding_numbers(const ConstVec3_t &points,
@@ -213,7 +224,7 @@ auto brute_force_winding_numbers(const ConstVec3_t &points,
                                  const nb::object &epsilon = nb::float_(0.0),
                                  const uint64_t stream = 0,
                                  const bool use_kahan = true,
-                                 float epsilon_area_scale = 0.F) -> void {
+                                 float epsilon_area_scale = 0.F, const std::string &dipole_kernel = "gaussian") -> void {
   if (points.device_id() != scaled_normals.device_id()) {
     throw std::runtime_error(
         "Points and Normals must be on the same CUDA device.");
@@ -236,7 +247,7 @@ auto brute_force_winding_numbers(const ConstVec3_t &points,
                                 queries.data(), points.shape(0),
                                 queries.shape(0), out_winding_numbers.data(),
                                 eps.scalar, points.device_id(), stream,
-                                use_kahan, eps.per_prim, eps.area_scale);
+                                use_kahan, eps.per_prim, eps.area_scale, parse_dipole_kernel(dipole_kernel));
 }
 
 auto brute_force_winding_numbers(const ConstVec3_t &vertices,
@@ -307,7 +318,7 @@ auto brute_force_payload_field(const ConstVec3_t &points,
                                const nb::object &epsilon = nb::float_(0.0),
                                const uint64_t stream = 0,
                                const bool use_kahan = false,
-                               float epsilon_area_scale = 0.F) -> void {
+                               float epsilon_area_scale = 0.F, const std::string &dipole_kernel = "gaussian") -> void {
   if (points.device_id() != scaled_normals.device_id()) {
     throw std::runtime_error(
         "Points and Normals must be on the same CUDA device.");
@@ -346,7 +357,7 @@ auto brute_force_payload_field(const ConstVec3_t &points,
       points.data(), scaled_normals.data(), payload.data(), queries.data(),
       points.shape(0), queries.shape(0), payload.shape(1), out_payload.data(),
       eps.scalar, points.device_id(), stream, use_kahan, eps.per_prim,
-      eps.area_scale);
+      eps.area_scale, parse_dipole_kernel(dipole_kernel));
 }
 
 auto brute_force_payload_field(const ConstVec3_t &vertices,
@@ -428,7 +439,7 @@ auto brute_force_winding_number_gradients_wrt_geometry(
     const ConstVec3_t &scaled_normals, const ConstVec3_t &queries,
     GradResult_t &output_gradients, Scalar_t &epsilon_gradient,
     const nb::object &epsilon = nb::float_(0.0), const uint64_t stream = 0,
-    const bool use_kahan = true, float epsilon_area_scale = 0.F) -> void {
+    const bool use_kahan = true, float epsilon_area_scale = 0.F, const std::string &dipole_kernel = "gaussian") -> void {
   if (points.device_id() != grad_output.device_id()) {
     throw std::runtime_error(
         "points and grad_output must be on the same CUDA device.");
@@ -467,7 +478,7 @@ auto brute_force_winding_number_gradients_wrt_geometry(
       grad_output.data(), points.data(), scaled_normals.data(), queries.data(),
       points.shape(0), queries.shape(0), output_gradients.data(),
       epsilon_gradient.data(), eps.scalar, points.device_id(), stream,
-      use_kahan, true, eps.per_prim, eps.area_scale);
+      use_kahan, true, eps.per_prim, eps.area_scale, parse_dipole_kernel(dipole_kernel));
 }
 
 auto brute_force_winding_number_gradients_wrt_geometry(
@@ -555,7 +566,7 @@ auto brute_force_winding_number_grad_wrt_epsilon_point_normal(
     const ConstVec3_t &scaled_normals, const ConstVec3_t &queries,
     Scalar_t &epsilon_gradient, const nb::object &epsilon = nb::float_(0.0),
     const uint64_t stream = 0, const bool use_kahan = true,
-    float epsilon_area_scale = 0.F) -> void {
+    float epsilon_area_scale = 0.F, const std::string &dipole_kernel = "gaussian") -> void {
   auto eps = parse_epsilon_arg(epsilon, epsilon_area_scale, points.shape(0),
                                points.device_id());
   validate_epsilon_gradient(epsilon_gradient, eps, points.shape(0),
@@ -564,7 +575,7 @@ auto brute_force_winding_number_grad_wrt_epsilon_point_normal(
       grad_output.data(), points.data(), scaled_normals.data(), queries.data(),
       points.shape(0), queries.shape(0), nullptr, epsilon_gradient.data(),
       eps.scalar, points.device_id(), stream, use_kahan, false, eps.per_prim,
-      eps.area_scale);
+      eps.area_scale, parse_dipole_kernel(dipole_kernel));
 }
 
 auto brute_force_winding_number_grad_wrt_epsilon_mesh(
@@ -606,7 +617,7 @@ auto brute_force_winding_number_grad_wrt_queries(
     const ConstVec3_t &scaled_normals, const ConstVec3_t &queries,
     Vec3_t &query_gradients, const nb::object &epsilon = nb::float_(0.0),
     const uint64_t stream = 0, const bool use_kahan = true,
-    float epsilon_area_scale = 0.F) -> void {
+    float epsilon_area_scale = 0.F, const std::string &dipole_kernel = "gaussian") -> void {
   if (points.device_id() != grad_output.device_id()) {
     throw std::runtime_error(
         "points and grad_output must be on the same CUDA device.");
@@ -643,7 +654,7 @@ auto brute_force_winding_number_grad_wrt_queries(
   brute_force_winding_number_gradients_wrt_queries_point_normal_impl(
       grad_output.data(), points.data(), scaled_normals.data(), queries.data(),
       points.shape(0), queries.shape(0), query_gradients.data(), eps.scalar,
-      points.device_id(), stream, use_kahan, eps.per_prim, eps.area_scale);
+      points.device_id(), stream, use_kahan, eps.per_prim, eps.area_scale, parse_dipole_kernel(dipole_kernel));
 }
 
 auto brute_force_winding_number_grad_wrt_queries(
@@ -726,7 +737,7 @@ auto brute_force_payload_field_grad_wrt_payload(
     const ConstVec3_t &scaled_normals, const ConstVec3_t &queries,
     Payload_t &out_gradients, const nb::object &epsilon = nb::float_(0.0),
     const uint64_t stream = 0, const bool use_kahan = true,
-    float epsilon_area_scale = 0.F) -> void {
+    float epsilon_area_scale = 0.F, const std::string &dipole_kernel = "gaussian") -> void {
   if (points.device_id() != scaled_normals.device_id()) {
     throw std::runtime_error(
         "points and scaled_normals must be on the same CUDA device.");
@@ -765,7 +776,7 @@ auto brute_force_payload_field_grad_wrt_payload(
       grad_output.data(), points.data(), scaled_normals.data(), queries.data(),
       points.shape(0), queries.shape(0), grad_output.shape(1),
       out_gradients.data(), eps.scalar, points.device_id(), stream, use_kahan,
-      eps.per_prim, eps.area_scale);
+      eps.per_prim, eps.area_scale, parse_dipole_kernel(dipole_kernel));
 }
 
 auto brute_force_payload_field_grad_wrt_payload(
@@ -855,7 +866,7 @@ auto brute_force_payload_field_grad_wrt_geometry(
     const ConstVec3_t &queries, GradResult_t &output_gradients,
     Scalar_t &epsilon_gradient, const nb::object &epsilon = nb::float_(0.0),
     const uint64_t stream = 0, const bool use_kahan = true,
-    float epsilon_area_scale = 0.F) -> void {
+    float epsilon_area_scale = 0.F, const std::string &dipole_kernel = "gaussian") -> void {
   if (points.device_id() != scaled_normals.device_id()) {
     throw std::runtime_error(
         "points and scaled_normals must be on the same CUDA device.");
@@ -907,7 +918,7 @@ auto brute_force_payload_field_grad_wrt_geometry(
       grad_output.data(), points.data(), scaled_normals.data(), payload.data(),
       queries.data(), points.shape(0), queries.shape(0), payload.shape(1),
       output_gradients.data(), epsilon_gradient.data(), eps.scalar,
-      points.device_id(), stream, use_kahan, eps.per_prim, eps.area_scale);
+      points.device_id(), stream, use_kahan, eps.per_prim, eps.area_scale, parse_dipole_kernel(dipole_kernel));
 }
 
 auto brute_force_payload_field_grad_wrt_geometry(
@@ -1026,7 +1037,7 @@ auto brute_force_payload_field_grad_wrt_epsilon_point_normal(
     const ConstVec3_t &scaled_normals, const ConstPayload_t &payload,
     const ConstVec3_t &queries, Scalar_t &epsilon_gradient,
     const nb::object &epsilon = nb::float_(0.0), const uint64_t stream = 0,
-    const bool use_kahan = true, float epsilon_area_scale = 0.F) -> void {
+    const bool use_kahan = true, float epsilon_area_scale = 0.F, const std::string &dipole_kernel = "gaussian") -> void {
   if (points.device_id() != scaled_normals.device_id()) {
     throw std::runtime_error(
         "points and scaled_normals must be on the same CUDA device.");
@@ -1071,7 +1082,7 @@ auto brute_force_payload_field_grad_wrt_epsilon_point_normal(
       grad_output.data(), points.data(), scaled_normals.data(), payload.data(),
       queries.data(), points.shape(0), queries.shape(0), payload.shape(1),
       /*gradients=*/nullptr, epsilon_gradient.data(), eps.scalar,
-      points.device_id(), stream, use_kahan, eps.per_prim, eps.area_scale);
+      points.device_id(), stream, use_kahan, eps.per_prim, eps.area_scale, parse_dipole_kernel(dipole_kernel));
 }
 
 auto brute_force_payload_field_grad_wrt_epsilon_mesh(
@@ -1175,7 +1186,7 @@ auto brute_force_payload_field_grad_wrt_queries(
     const ConstVec3_t &scaled_normals, const ConstPayload_t &payload,
     const ConstVec3_t &queries, Vec3_t &query_gradients,
     const nb::object &epsilon = nb::float_(0.0), const uint64_t stream = 0,
-    const bool use_kahan = true, float epsilon_area_scale = 0.F) -> void {
+    const bool use_kahan = true, float epsilon_area_scale = 0.F, const std::string &dipole_kernel = "gaussian") -> void {
   if (points.device_id() != scaled_normals.device_id()) {
     throw std::runtime_error(
         "points and scaled_normals must be on the same CUDA device.");
@@ -1225,7 +1236,7 @@ auto brute_force_payload_field_grad_wrt_queries(
       grad_output.data(), points.data(), scaled_normals.data(), payload.data(),
       queries.data(), points.shape(0), queries.shape(0), payload.shape(1),
       query_gradients.data(), eps.scalar, points.device_id(), stream, use_kahan,
-      eps.per_prim, eps.area_scale);
+      eps.per_prim, eps.area_scale, parse_dipole_kernel(dipole_kernel));
 }
 
 auto brute_force_payload_field_grad_wrt_queries(
@@ -1376,8 +1387,8 @@ public:
   auto evaluate(const ConstVec3_t &queries, Scalar_t &out_winding_numbers,
                 const float beta = -1.F,
                 const nb::object &epsilon = nb::float_(0.0),
-                const size_t stream = 0, float epsilon_area_scale = 0.F)
-      -> void {
+                const size_t stream = 0, float epsilon_area_scale = 0.F,
+                const std::string &dipole_kernel = "gaussian") -> void {
     size_t n = queries.shape(0);
     const size_t geom_count =
         is_backend_triangle ? m_impl_tri->point_count()
@@ -1392,7 +1403,8 @@ public:
                            eps.scalar, stream, eps.per_prim, eps.area_scale);
     } else {
       m_impl_pn->evaluate(queries.data(), n, out_winding_numbers.data(), beta,
-                          eps.scalar, stream, eps.per_prim, eps.area_scale);
+                          eps.scalar, stream, eps.per_prim, eps.area_scale,
+                          parse_dipole_kernel(dipole_kernel));
     }
   }
 
@@ -1400,8 +1412,8 @@ public:
                        const ConstVec3_t &queries, Vec3_t &out_query_gradients,
                        const float beta = -1.F,
                        const nb::object &epsilon = nb::float_(0.0),
-                       const size_t stream = 0, float epsilon_area_scale = 0.F)
-      -> void {
+                       const size_t stream = 0, float epsilon_area_scale = 0.F,
+                       const std::string &dipole_kernel = "gaussian") -> void {
     const size_t geom_count =
         is_backend_triangle ? m_impl_tri->point_count()
                             : m_impl_pn->point_count();
@@ -1418,7 +1430,8 @@ public:
       m_impl_pn->query_gradients(grad_output.data(), queries.data(),
                                  queries.shape(0), out_query_gradients.data(),
                                  beta, eps.scalar, stream, eps.per_prim,
-                                 eps.area_scale);
+                                 eps.area_scale,
+                                 parse_dipole_kernel(dipole_kernel));
     }
   }
 
@@ -1429,7 +1442,9 @@ public:
                           const nb::object &epsilon = nb::float_(0.0),
                           const uint64_t stream = 0,
                           const bool exact_transpose = false,
-                          float epsilon_area_scale = 0.F) const -> void {
+                          float epsilon_area_scale = 0.F,
+                          const std::string &dipole_kernel = "gaussian") const
+      -> void {
     if (is_backend_triangle || !m_impl_pn) {
       throw std::runtime_error(
           "WindingField.geometry_gradients (two-stage adjoint) is supported "
@@ -1462,7 +1477,8 @@ public:
     m_impl_pn->geometry_gradients(
         grad_output.data(), queries.data(), queries.shape(0),
         out_gradients.data(), epsilon_gradient.data(), beta, eps.scalar, stream,
-        exact_transpose, eps.per_prim, eps.area_scale);
+        exact_transpose, eps.per_prim, eps.area_scale,
+        parse_dipole_kernel(dipole_kernel));
   }
 
   [[nodiscard]] auto twostage_view_checked(size_t expected_count,
@@ -1534,7 +1550,8 @@ public:
       float beta = -1.F, const nb::object &epsilon = nb::float_(0.0),
       const uint64_t stream = 0, const std::string &method = "auto",
       const bool exact_transpose = false, const WindingField *field = nullptr,
-      float epsilon_area_scale = 0.F) -> void {
+      float epsilon_area_scale = 0.F,
+      const std::string &dipole_kernel = "gaussian") -> void {
     if (points.device_id() != scaled_normals.device_id()) {
       throw std::runtime_error(
           "points and scaled_normals must be on the same CUDA device.");
@@ -1566,7 +1583,8 @@ public:
         points.data(), scaled_normals.data(), points.shape(0),
         output_gradients.data(), epsilon_gradient.data(), beta, eps.scalar,
         stream, /*compute_geometry=*/true, parsed_method, exact_transpose,
-        view_ptr, eps.per_prim, eps.area_scale);
+        view_ptr, eps.per_prim, eps.area_scale,
+        parse_dipole_kernel(dipole_kernel));
   }
 
   // Mesh
@@ -1632,7 +1650,8 @@ public:
       const ConstVec3_t &points, const ConstVec3_t &scaled_normals,
       Scalar_t &epsilon_gradient, float beta = -1.F,
       const nb::object &epsilon = nb::float_(0.0), const uint64_t stream = 0,
-      float epsilon_area_scale = 0.F) -> void {
+      float epsilon_area_scale = 0.F,
+      const std::string &dipole_kernel = "gaussian") -> void {
     auto eps = parse_epsilon_arg(epsilon, epsilon_area_scale, points.shape(0),
                                  points.device_id());
     validate_epsilon_gradient(epsilon_gradient, eps, points.shape(0),
@@ -1640,7 +1659,8 @@ public:
     m_impl.point_normal_gradients(
         points.data(), scaled_normals.data(), points.shape(0), nullptr,
         epsilon_gradient.data(), beta, eps.scalar, stream, false,
-        AdjointMethod::Auto, false, nullptr, eps.per_prim, eps.area_scale);
+        AdjointMethod::Auto, false, nullptr, eps.per_prim, eps.area_scale,
+        parse_dipole_kernel(dipole_kernel));
   }
   auto mesh_epsilon_gradient(const ConstVec3_t &vertices,
                              const TriangleIdx_t &triangle_indices,
@@ -1699,24 +1719,24 @@ public:
 
   [[nodiscard]] virtual auto dimension() const -> uint32_t = 0;
 
-  virtual auto evaluate(const float *queries, size_t query_count,
-                        float *out_payload, float beta, float epsilon,
-                        size_t stream, bool use_kahan = false,
-                        const float *per_prim_eps = nullptr,
-                        float eps_area_scale = 0.F) const -> void = 0;
+  virtual auto evaluate(
+      const float *queries, size_t query_count, float *out_payload, float beta,
+      float epsilon, size_t stream, bool use_kahan = false,
+      const float *per_prim_eps = nullptr, float eps_area_scale = 0.F,
+      DipoleKernel dipole_kernel = DipoleKernel::Gaussian) const -> void = 0;
 
-  virtual auto query_gradients(const float *grad_output, const float *queries,
-                               size_t query_count, float *out_query_gradients,
-                               float beta, float epsilon, size_t stream,
-                               bool use_kahan = false,
-                               const float *per_prim_eps = nullptr,
-                               float eps_area_scale = 0.F) const -> void = 0;
+  virtual auto query_gradients(
+      const float *grad_output, const float *queries, size_t query_count,
+      float *out_query_gradients, float beta, float epsilon, size_t stream,
+      bool use_kahan = false, const float *per_prim_eps = nullptr,
+      float eps_area_scale = 0.F,
+      DipoleKernel dipole_kernel = DipoleKernel::Gaussian) const -> void = 0;
 
-  virtual auto payload_gradients(const float *grad_output, const float *queries,
-                                 size_t query_count, float *out_gradients,
-                                 float beta, float epsilon, size_t stream,
-                                 const float *per_prim_eps = nullptr,
-                                 float eps_area_scale = 0.F) const -> void = 0;
+  virtual auto payload_gradients(
+      const float *grad_output, const float *queries, size_t query_count,
+      float *out_gradients, float beta, float epsilon, size_t stream,
+      const float *per_prim_eps = nullptr, float eps_area_scale = 0.F,
+      DipoleKernel dipole_kernel = DipoleKernel::Gaussian) const -> void = 0;
 
   [[nodiscard]] virtual auto point_count() const -> size_t = 0;
   [[nodiscard]] virtual auto device_id() const -> int = 0;
@@ -1739,31 +1759,36 @@ public:
   auto evaluate(const float *queries, size_t query_count, float *out_payload,
                 float beta, float epsilon, size_t stream,
                 bool use_kahan = false, const float *per_prim_eps = nullptr,
-                float eps_area_scale = 0.F) const -> void override {
+                float eps_area_scale = 0.F,
+                DipoleKernel dipole_kernel = DipoleKernel::Gaussian) const
+      -> void override {
     m_impl->evaluate(queries, query_count, out_payload, beta, epsilon, stream,
-                     use_kahan, per_prim_eps, eps_area_scale);
+                     use_kahan, per_prim_eps, eps_area_scale, dipole_kernel);
   }
 
-  auto query_gradients(const float *grad_output, const float *queries,
-                       size_t query_count, float *out_query_gradients,
-                       float beta, float epsilon, size_t stream,
-                       bool use_kahan = false,
-                       const float *per_prim_eps = nullptr,
-                       float eps_area_scale = 0.F) const -> void override {
+  auto query_gradients(
+      const float *grad_output, const float *queries, size_t query_count,
+      float *out_query_gradients, float beta, float epsilon, size_t stream,
+      bool use_kahan = false, const float *per_prim_eps = nullptr,
+      float eps_area_scale = 0.F,
+      DipoleKernel dipole_kernel = DipoleKernel::Gaussian) const
+      -> void override {
     m_impl->query_gradients(grad_output, queries, query_count,
                             out_query_gradients, beta, epsilon, stream,
-                            use_kahan, per_prim_eps, eps_area_scale);
+                            use_kahan, per_prim_eps, eps_area_scale,
+                            dipole_kernel);
   }
 
-  auto payload_gradients(const float *grad_output, const float *queries,
-                         size_t query_count, float *out_gradients, float beta,
-                         float epsilon, size_t stream,
-                         const float *per_prim_eps = nullptr,
-                         float eps_area_scale = 0.F) const -> void override {
+  auto payload_gradients(
+      const float *grad_output, const float *queries, size_t query_count,
+      float *out_gradients, float beta, float epsilon, size_t stream,
+      const float *per_prim_eps = nullptr, float eps_area_scale = 0.F,
+      DipoleKernel dipole_kernel = DipoleKernel::Gaussian) const
+      -> void override {
     if constexpr (std::is_same_v<Geometry, PointNormal>) {
       m_impl->payload_gradients(grad_output, queries, query_count,
                                 out_gradients, beta, epsilon, stream,
-                                per_prim_eps, eps_area_scale);
+                                per_prim_eps, eps_area_scale, dipole_kernel);
     } else {
       throw std::runtime_error(
           "PayloadField.payload_gradients (two-stage adjoint) is supported "
@@ -1863,7 +1888,8 @@ public:
   auto evaluate(const ConstVec3_t &queries, Payload_t &out_payload,
                 float beta = -1.F, const nb::object &epsilon = nb::float_(0.0),
                 const uint64_t stream = 0, const bool use_kahan = false,
-                float epsilon_area_scale = 0.F) const -> void {
+                float epsilon_area_scale = 0.F,
+                const std::string &dipole_kernel = "gaussian") const -> void {
     if (out_payload.shape(0) != queries.shape(0)) {
       throw std::runtime_error(
           "Shape[0] of queries must equal shape[0] of out_payload.");
@@ -1877,7 +1903,7 @@ public:
                                  m_impl->point_count(), m_impl->device_id());
     m_impl->evaluate(queries.data(), queries.shape(0), out_payload.data(), beta,
                      eps.scalar, stream, use_kahan, eps.per_prim,
-                     eps.area_scale);
+                     eps.area_scale, parse_dipole_kernel(dipole_kernel));
   }
 
   // --- Query gradients ---
@@ -1886,7 +1912,9 @@ public:
                        float beta = -1.F,
                        const nb::object &epsilon = nb::float_(0.0),
                        const uint64_t stream = 0, bool use_kahan = false,
-                       float epsilon_area_scale = 0.F) const -> void {
+                       float epsilon_area_scale = 0.F,
+                       const std::string &dipole_kernel = "gaussian") const
+      -> void {
     if (grad_output.shape(0) != queries.shape(0)) {
       throw std::runtime_error(
           "Shape[0] of grad_output must equal shape[0] of queries.");
@@ -1908,7 +1936,7 @@ public:
     m_impl->query_gradients(grad_output.data(), queries.data(),
                             queries.shape(0), out_query_gradients.data(), beta,
                             eps.scalar, stream, use_kahan, eps.per_prim,
-                            eps.area_scale);
+                            eps.area_scale, parse_dipole_kernel(dipole_kernel));
   }
 
   // --- Two-stage payload gradients (point clouds, D <= 8) ---
@@ -1917,7 +1945,9 @@ public:
                          float beta = -1.F,
                          const nb::object &epsilon = nb::float_(0.0),
                          const uint64_t stream = 0,
-                         float epsilon_area_scale = 0.F) const -> void {
+                         float epsilon_area_scale = 0.F,
+                         const std::string &dipole_kernel = "gaussian") const
+      -> void {
     if (grad_output.shape(0) != queries.shape(0)) {
       throw std::runtime_error(
           "Shape[0] of grad_output must equal shape[0] of queries.");
@@ -1946,7 +1976,8 @@ public:
                                  m_impl->point_count(), m_impl->device_id());
     m_impl->payload_gradients(grad_output.data(), queries.data(),
                               queries.shape(0), out_gradients.data(), beta,
-                              eps.scalar, stream, eps.per_prim, eps.area_scale);
+                              eps.scalar, stream, eps.per_prim, eps.area_scale,
+                              parse_dipole_kernel(dipole_kernel));
   }
 
   [[nodiscard]] auto twostage_view_checked(size_t expected_count,
@@ -2036,7 +2067,9 @@ public:
                          float *gradients, float *epsilon_gradient, float beta,
                          float epsilon, size_t stream, bool use_kahan,
                          const float *per_prim_eps = nullptr,
-                         float eps_area_scale = 0.F) const -> void = 0;
+                         float eps_area_scale = 0.F,
+                         DipoleKernel dipole_kernel = DipoleKernel::Gaussian)
+      const -> void = 0;
 
   virtual auto triangle_gradients(const float *triangles, const float *payload,
                                   size_t geometry_count, float *gradients,
@@ -2060,8 +2093,8 @@ public:
       float *payload_gradients, float beta, float epsilon, size_t stream,
       bool use_kahan, AdjointMethod method,
       const TwoStageGeometryView *geometry_view,
-      const float *per_prim_eps = nullptr, float eps_area_scale = 0.F) const
-      -> void = 0;
+      const float *per_prim_eps = nullptr, float eps_area_scale = 0.F,
+      DipoleKernel dipole_kernel = DipoleKernel::Gaussian) const -> void = 0;
 
   virtual auto payload_gradients_triangle(const float *triangles,
                                           size_t geometry_count,
@@ -2097,20 +2130,19 @@ public:
     return m_dim_user;
   }
 
-  auto point_normal_gradients(const float *points, const float *scaled_normals,
-                              const float *payload, size_t geometry_count,
-                              float *gradients, float *epsilon_gradient,
-                              float beta, float epsilon, size_t stream,
-                              bool use_kahan,
-                              const float *per_prim_eps = nullptr,
-                              float eps_area_scale = 0.F) const
+  auto point_normal_gradients(
+      const float *points, const float *scaled_normals, const float *payload,
+      size_t geometry_count, float *gradients, float *epsilon_gradient,
+      float beta, float epsilon, size_t stream, bool use_kahan,
+      const float *per_prim_eps = nullptr, float eps_area_scale = 0.F,
+      DipoleKernel dipole_kernel = DipoleKernel::Gaussian) const
       -> void override {
     if constexpr (std::is_same_v<Geometry, PointNormal>) {
       m_impl->evaluate(reinterpret_cast<const Vec3 *>(points),
                        reinterpret_cast<const Vec3 *>(scaled_normals), payload,
                        geometry_count, gradients, epsilon_gradient, beta,
                        epsilon, stream, use_kahan, per_prim_eps,
-                       eps_area_scale);
+                       eps_area_scale, dipole_kernel);
     } else {
       throw std::runtime_error(
           "point_normal_gradients called on a triangle-typed backend.");
@@ -2157,14 +2189,16 @@ public:
       float *payload_gradients, float beta, float epsilon, size_t stream,
       bool use_kahan, AdjointMethod method,
       const TwoStageGeometryView *geometry_view,
-      const float *per_prim_eps = nullptr, float eps_area_scale = 0.F) const
+      const float *per_prim_eps = nullptr, float eps_area_scale = 0.F,
+      DipoleKernel dipole_kernel = DipoleKernel::Gaussian) const
       -> void override {
     if constexpr (std::is_same_v<Geometry, PointNormal>) {
       m_impl->payload_gradients(reinterpret_cast<const Vec3 *>(points),
                                 reinterpret_cast<const Vec3 *>(scaled_normals),
                                 geometry_count, payload_gradients, beta,
                                 epsilon, stream, use_kahan, method,
-                                geometry_view, per_prim_eps, eps_area_scale);
+                                geometry_view, per_prim_eps, eps_area_scale,
+                                dipole_kernel);
     } else {
       throw std::runtime_error("payload_gradients_point_normal called "
                                "on a triangle-typed backend.");
@@ -2246,14 +2280,13 @@ public:
   ~PayloadFieldAdjoint() = default;
 
   // --- PointNormal ---
-  auto point_normal_gradients(const ConstVec3_t &points,
-                              const ConstVec3_t &scaled_normals,
-                              const ConstPayload_t &payload,
-                              GradResult_t &out_gradients,
-                              Scalar_t &epsilon_gradient, float beta = -1.F,
-                              const nb::object &epsilon = nb::float_(0.0),
-                              const uint64_t stream = 0, bool use_kahan = false,
-                              float epsilon_area_scale = 0.F) -> void {
+  auto point_normal_gradients(
+      const ConstVec3_t &points, const ConstVec3_t &scaled_normals,
+      const ConstPayload_t &payload, GradResult_t &out_gradients,
+      Scalar_t &epsilon_gradient, float beta = -1.F,
+      const nb::object &epsilon = nb::float_(0.0), const uint64_t stream = 0,
+      bool use_kahan = false, float epsilon_area_scale = 0.F,
+      const std::string &dipole_kernel = "gaussian") -> void {
     if (points.device_id() != scaled_normals.device_id()) {
       throw std::runtime_error(
           "points and scaled_normals must be on the same CUDA device.");
@@ -2294,7 +2327,8 @@ public:
     m_pn_impl->point_normal_gradients(
         points.data(), scaled_normals.data(), payload.data(), points.shape(0),
         out_gradients.data(), epsilon_gradient.data(), beta, eps.scalar, stream,
-        use_kahan, eps.per_prim, eps.area_scale);
+        use_kahan, eps.per_prim, eps.area_scale,
+        parse_dipole_kernel(dipole_kernel));
   }
 
   // --- Triangle soup ---
@@ -2402,7 +2436,8 @@ public:
       const ConstPayload_t &payload, Scalar_t &epsilon_gradient,
       float beta = -1.F, const nb::object &epsilon = nb::float_(0.0),
       const uint64_t stream = 0, bool use_kahan = false,
-      float epsilon_area_scale = 0.F) -> void {
+      float epsilon_area_scale = 0.F,
+      const std::string &dipole_kernel = "gaussian") -> void {
     if (points.device_id() != scaled_normals.device_id()) {
       throw std::runtime_error(
           "points and scaled_normals must be on the same CUDA device.");
@@ -2436,7 +2471,8 @@ public:
     m_pn_impl->point_normal_gradients(
         points.data(), scaled_normals.data(), payload.data(), points.shape(0),
         /*gradients=*/nullptr, epsilon_gradient.data(), beta, eps.scalar,
-        stream, use_kahan, eps.per_prim, eps.area_scale);
+        stream, use_kahan, eps.per_prim, eps.area_scale,
+        parse_dipole_kernel(dipole_kernel));
   }
 
   // --- Triangle soup ---
@@ -2526,8 +2562,8 @@ public:
       Payload_t &out_gradients, float beta = -1.F,
       const nb::object &epsilon = nb::float_(0.0), const uint64_t stream = 0,
       bool use_kahan = false, const std::string &method = "auto",
-      const nb::object &field = nb::none(), float epsilon_area_scale = 0.F)
-      -> void {
+      const nb::object &field = nb::none(), float epsilon_area_scale = 0.F,
+      const std::string &dipole_kernel = "gaussian") -> void {
     if (points.device_id() != scaled_normals.device_id()) {
       throw std::runtime_error(
           "points and scaled_normals must be on the same CUDA device.");
@@ -2576,7 +2612,8 @@ public:
     m_pn_impl->payload_gradients_point_normal(
         points.data(), scaled_normals.data(), points.shape(0),
         out_gradients.data(), beta, eps.scalar, stream, use_kahan,
-        parsed_method, view_ptr, eps.per_prim, eps.area_scale);
+        parsed_method, view_ptr, eps.per_prim, eps.area_scale,
+        parse_dipole_kernel(dipole_kernel));
   }
 
   // --- Triangle soup ---
@@ -2833,11 +2870,11 @@ NB_MODULE(winder_module, m) {
   m.def("brute_force_winding_numbers_point_normal",
         nb::overload_cast<const ConstVec3_t &, const ConstVec3_t &,
                           const ConstVec3_t &, Scalar_t &, const nb::object &, uint64_t,
-                          const bool, float>(&brute_force_winding_numbers),
+                          const bool, float, const std::string &>(&brute_force_winding_numbers),
         "points"_a, "scaled_normals"_a, "queries"_a, "out_winding_numbers"_a,
         "epsilon"_a = nb::float_(0.0), "stream"_a = 0, "use_kahan"_a = true,
-        "epsilon_area_scale"_a = 0.F,
-        nb::sig("def brute_force_winding_numbers_point_normal(points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_winding_numbers: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = True, epsilon_area_scale: float = 0.0) -> None"),
+        "epsilon_area_scale"_a = 0.F, "dipole_kernel"_a = "gaussian",
+        nb::sig("def brute_force_winding_numbers_point_normal(points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_winding_numbers: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = True, epsilon_area_scale: float = 0.0, dipole_kernel: str = 'gaussian') -> None"),
         (std::string(R"doc(
                 Computes the winding number at the given query locations on GPU
                 for a point cloud with scaled normals.
@@ -2952,13 +2989,13 @@ NB_MODULE(winder_module, m) {
   m.def("brute_force_payload_field_point_normal",
         nb::overload_cast<const ConstVec3_t &, const ConstVec3_t &,
                           const ConstPayload_t &, const ConstVec3_t &,
-                          Payload_t &, const nb::object &, const uint64_t, const bool, float>(
+                          Payload_t &, const nb::object &, const uint64_t, const bool, float, const std::string &>(
             &brute_force_payload_field),
         "points"_a, "scaled_normals"_a, "payload"_a, "queries"_a,
         "out_payload"_a, "epsilon"_a = nb::float_(0.0), "stream"_a = 0,
         "use_kahan"_a = false,
-        "epsilon_area_scale"_a = 0.F,
-        nb::sig("def brute_force_payload_field_point_normal(points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_payload: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = False, epsilon_area_scale: float = 0.0) -> None"),
+        "epsilon_area_scale"_a = 0.F, "dipole_kernel"_a = "gaussian",
+        nb::sig("def brute_force_payload_field_point_normal(points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_payload: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = False, epsilon_area_scale: float = 0.0, dipole_kernel: str = 'gaussian') -> None"),
         (std::string(R"doc(
                 Computes the payload field at the given query locations on GPU
                 for a point cloud with scaled normals.
@@ -3096,7 +3133,7 @@ NB_MODULE(winder_module, m) {
         "grad_output"_a, "points"_a, "scaled_normals"_a, "queries"_a,
         "epsilon_gradient"_a, "epsilon"_a = nb::float_(0.0), "stream"_a = 0,
         "use_kahan"_a = true,
-        "epsilon_area_scale"_a = 0.F,
+        "epsilon_area_scale"_a = 0.F, "dipole_kernel"_a = "gaussian",
         (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
                 respect to the regularization scale `epsilon`, for an oriented
@@ -3226,13 +3263,13 @@ NB_MODULE(winder_module, m) {
       nb::overload_cast<const ConstScalar_t &, const ConstVec3_t &,
                         const ConstVec3_t &, const ConstVec3_t &,
                         GradResult_t &, Scalar_t &, const nb::object &, const uint64_t,
-                        bool, float>(
+                        bool, float, const std::string &>(
           &brute_force_winding_number_gradients_wrt_geometry),
       "grad_output"_a, "points"_a, "scaled_normals"_a, "queries"_a,
       "out_gradients"_a, "epsilon_gradient"_a, "epsilon"_a = nb::float_(0.0),
       "stream"_a = 0, "use_kahan"_a = true,
-      "epsilon_area_scale"_a = 0.F,
-        nb::sig("def brute_force_winding_number_grad_wrt_geometry_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[2], typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda] | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda], epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = False, epsilon_area_scale: float = 0.0) -> None"),
+      "epsilon_area_scale"_a = 0.F, "dipole_kernel"_a = "gaussian",
+        nb::sig("def brute_force_winding_number_grad_wrt_geometry_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[2], typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda] | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda], epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = False, epsilon_area_scale: float = 0.0, dipole_kernel: str = 'gaussian') -> None"),
       (std::string(R"doc(
                 Compute the partial derivatives of the winding number field w.r.t.
                 the given point positions and scaled normals.
@@ -3387,13 +3424,13 @@ NB_MODULE(winder_module, m) {
   m.def("brute_force_winding_numbers_grad_wrt_queries_point_normal",
         nb::overload_cast<const ConstScalar_t &, const ConstVec3_t &,
                           const ConstVec3_t &, const ConstVec3_t &, Vec3_t &,
-                          const nb::object &, const uint64_t, const bool, float>(
+                          const nb::object &, const uint64_t, const bool, float, const std::string &>(
             &brute_force_winding_number_grad_wrt_queries),
         "grad_output"_a, "points"_a, "scaled_normals"_a, "queries"_a,
         "out_query_gradients"_a, "epsilon"_a = nb::float_(0.0), "stream"_a = 0,
         "use_kahan"_a = true,
-        "epsilon_area_scale"_a = 0.F,
-        nb::sig("def brute_force_winding_numbers_grad_wrt_queries_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = True, epsilon_area_scale: float = 0.0) -> None"),
+        "epsilon_area_scale"_a = 0.F, "dipole_kernel"_a = "gaussian",
+        nb::sig("def brute_force_winding_numbers_grad_wrt_queries_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = True, epsilon_area_scale: float = 0.0, dipole_kernel: str = 'gaussian') -> None"),
         (std::string(R"doc(
                 Computes the gradient of the loss with respect to the query
                 positions for a point cloud with scaled normals.
@@ -3552,13 +3589,13 @@ NB_MODULE(winder_module, m) {
   m.def("brute_force_payload_field_grad_wrt_payload_point_normal",
         nb::overload_cast<const ConstPayload_t &, const ConstVec3_t &,
                           const ConstVec3_t &, const ConstVec3_t &, Payload_t &,
-                          const nb::object &, const uint64_t, const bool, float>(
+                          const nb::object &, const uint64_t, const bool, float, const std::string &>(
             &brute_force_payload_field_grad_wrt_payload),
         "grad_output"_a, "points"_a, "scaled_normals"_a, "queries"_a,
         "out_gradients"_a, "epsilon"_a = nb::float_(0.0), "stream"_a = 0,
         "use_kahan"_a = true,
-        "epsilon_area_scale"_a = 0.F,
-        nb::sig("def brute_force_payload_field_grad_wrt_payload_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = False, epsilon_area_scale: float = 0.0) -> None"),
+        "epsilon_area_scale"_a = 0.F, "dipole_kernel"_a = "gaussian",
+        nb::sig("def brute_force_payload_field_grad_wrt_payload_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = False, epsilon_area_scale: float = 0.0, dipole_kernel: str = 'gaussian') -> None"),
         (std::string(R"doc(
                 Computes the gradient of the loss with respect to the
                 per-primitive payloads of a point cloud.
@@ -3718,8 +3755,8 @@ NB_MODULE(winder_module, m) {
         "grad_output"_a, "points"_a, "scaled_normals"_a, "payload"_a,
         "queries"_a, "epsilon_gradient"_a, "epsilon"_a = nb::float_(0.0), "stream"_a = 0,
         "use_kahan"_a = true,
-        "epsilon_area_scale"_a = 0.F,
-        nb::sig("def brute_force_payload_field_grad_wrt_epsilon_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda] | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda], epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = True, epsilon_area_scale: float = 0.0) -> None"),
+        "epsilon_area_scale"_a = 0.F, "dipole_kernel"_a = "gaussian",
+        nb::sig("def brute_force_payload_field_grad_wrt_epsilon_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda] | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda], epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = True, epsilon_area_scale: float = 0.0, dipole_kernel: str = 'gaussian') -> None"),
         (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
                 respect to the regularization scale `epsilon`, for an oriented
@@ -3875,13 +3912,13 @@ NB_MODULE(winder_module, m) {
         nb::overload_cast<const ConstPayload_t &, const ConstVec3_t &,
                           const ConstVec3_t &, const ConstPayload_t &,
                           const ConstVec3_t &, GradResult_t &, Scalar_t &,
-                          const nb::object &, const uint64_t, const bool, float>(
+                          const nb::object &, const uint64_t, const bool, float, const std::string &>(
             &brute_force_payload_field_grad_wrt_geometry),
         "grad_output"_a, "points"_a, "scaled_normals"_a, "payload"_a,
         "queries"_a, "out_gradients"_a, "epsilon_gradient"_a,
         "epsilon"_a = nb::float_(0.0), "stream"_a = 0, "use_kahan"_a = true,
-        "epsilon_area_scale"_a = 0.F,
-        nb::sig("def brute_force_payload_field_grad_wrt_geometry_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[2], typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda] | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda], epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = False, epsilon_area_scale: float = 0.0) -> None"),
+        "epsilon_area_scale"_a = 0.F, "dipole_kernel"_a = "gaussian",
+        nb::sig("def brute_force_payload_field_grad_wrt_geometry_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[2], typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda] | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda], epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = False, epsilon_area_scale: float = 0.0, dipole_kernel: str = 'gaussian') -> None"),
         (std::string(R"doc(
                 Computes the partial derivatives of the payload field loss
                 with respect to the source geometry (point positions and
@@ -4049,13 +4086,13 @@ NB_MODULE(winder_module, m) {
         nb::overload_cast<const ConstPayload_t &, const ConstVec3_t &,
                           const ConstVec3_t &, const ConstPayload_t &,
                           const ConstVec3_t &, Vec3_t &, const nb::object &, const uint64_t,
-                          const bool, float>(
+                          const bool, float, const std::string &>(
             &brute_force_payload_field_grad_wrt_queries),
         "grad_output"_a, "points"_a, "scaled_normals"_a, "payload"_a,
         "queries"_a, "out_query_gradients"_a, "epsilon"_a = nb::float_(0.0),
         "stream"_a = 0, "use_kahan"_a = true,
-        "epsilon_area_scale"_a = 0.F,
-        nb::sig("def brute_force_payload_field_grad_wrt_queries_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = True, epsilon_area_scale: float = 0.0) -> None"),
+        "epsilon_area_scale"_a = 0.F, "dipole_kernel"_a = "gaussian",
+        nb::sig("def brute_force_payload_field_grad_wrt_queries_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = True, epsilon_area_scale: float = 0.0, dipole_kernel: str = 'gaussian') -> None"),
         (std::string(R"doc(
                 Computes the gradient of the payload field loss with respect
                 to the query positions for a point cloud.
@@ -4310,8 +4347,8 @@ NB_MODULE(winder_module, m) {
       .def("evaluate", &WindingField::evaluate, "queries"_a,
            "out_winding_numbers"_a, "beta"_a = -1.F, "epsilon"_a = nb::float_(0.0),
            "stream"_a = 0,
-           "epsilon_area_scale"_a = 0.F,
-        nb::sig("def evaluate(self, queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_winding_numbers: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, epsilon_area_scale: float = 0.0) -> None"),
+           "epsilon_area_scale"_a = 0.F, "dipole_kernel"_a = "gaussian",
+        nb::sig("def evaluate(self, queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_winding_numbers: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, epsilon_area_scale: float = 0.0, dipole_kernel: str = 'gaussian') -> None"),
            (std::string(R"doc(
                 Computes the winding number at the given query locations.
 
@@ -4340,8 +4377,8 @@ NB_MODULE(winder_module, m) {
       .def("query_gradients", &WindingField::query_gradients, "grad_output"_a,
            "queries"_a, "out_query_gradients"_a, "beta"_a = -1.F,
            "epsilon"_a = nb::float_(0.0), "stream"_a = 0,
-           "epsilon_area_scale"_a = 0.F,
-        nb::sig("def query_gradients(self, grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, epsilon_area_scale: float = 0.0) -> None"),
+           "epsilon_area_scale"_a = 0.F, "dipole_kernel"_a = "gaussian",
+        nb::sig("def query_gradients(self, grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, epsilon_area_scale: float = 0.0, dipole_kernel: str = 'gaussian') -> None"),
            (std::string(R"doc(
                 Computes the gradient of a scalar loss with respect to the query
                 positions, using the same acceleration structure that this engine
@@ -4410,8 +4447,8 @@ NB_MODULE(winder_module, m) {
            "grad_output"_a, "queries"_a, "out_gradients"_a,
            "epsilon_gradient"_a, "beta"_a = -1.F, "epsilon"_a = nb::float_(0.0),
            "stream"_a = 0, "exact_transpose"_a = false,
-           "epsilon_area_scale"_a = 0.F,
-        nb::sig("def geometry_gradients(self, grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[2], typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda] | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, exact_transpose: bool = False, epsilon_area_scale: float = 0.0) -> None"),
+           "epsilon_area_scale"_a = 0.F, "dipole_kernel"_a = "gaussian",
+        nb::sig("def geometry_gradients(self, grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[2], typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda] | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, exact_transpose: bool = False, epsilon_area_scale: float = 0.0, dipole_kernel: str = 'gaussian') -> None"),
            (std::string(R"doc(
                 Computes the partial derivatives w.r.t. the point positions,
                 scaled normals, and epsilon using the two-stage (harmonic
@@ -4576,8 +4613,8 @@ NB_MODULE(winder_module, m) {
            &WindingFieldAdjoint::point_normal_epsilon_gradient, "points"_a,
            "scaled_normals"_a, "epsilon_gradient"_a, "beta"_a = -1.F,
            "epsilon"_a = nb::float_(0.0), "stream"_a = 0,
-           "epsilon_area_scale"_a = 0.F,
-        nb::sig("def point_normal_epsilon_gradient(self, points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda] | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, epsilon_area_scale: float = 0.0) -> None"),
+           "epsilon_area_scale"_a = 0.F, "dipole_kernel"_a = "gaussian",
+        nb::sig("def point_normal_epsilon_gradient(self, points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda] | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, epsilon_area_scale: float = 0.0, dipole_kernel: str = 'gaussian') -> None"),
            (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
                 respect to the regularization scale `epsilon`, for an oriented
@@ -4707,8 +4744,8 @@ NB_MODULE(winder_module, m) {
            "beta"_a = -1.F, "epsilon"_a = nb::float_(0.0), "stream"_a = 0,
            "method"_a = "auto", "exact_transpose"_a = false,
            nb::arg("field").none() = nb::none(),
-           "epsilon_area_scale"_a = 0.F,
-        nb::sig("def point_normal_gradients(self, points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[2], typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda] | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, method: str = 'auto', exact_transpose: bool = False, field: WindingField | None = None, epsilon_area_scale: float = 0.0) -> None"),
+           "epsilon_area_scale"_a = 0.F, "dipole_kernel"_a = "gaussian",
+        nb::sig("def point_normal_gradients(self, points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[2], typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda] | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, method: str = 'auto', exact_transpose: bool = False, field: WindingField | None = None, epsilon_area_scale: float = 0.0, dipole_kernel: str = 'gaussian') -> None"),
            (std::string(R"doc(
                 Compute the partial derivatives w.r.t. the given point positions
                 and scaled normals.
@@ -4867,8 +4904,8 @@ NB_MODULE(winder_module, m) {
       .def("evaluate", &PayloadField::evaluate, "queries"_a, "out_payload"_a,
            "beta"_a = -1.F, "epsilon"_a = nb::float_(0.0), "stream"_a = 0,
            "use_kahan"_a = false,
-           "epsilon_area_scale"_a = 0.F,
-        nb::sig("def evaluate(self, queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_payload: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = False, epsilon_area_scale: float = 0.0) -> None"),
+           "epsilon_area_scale"_a = 0.F, "dipole_kernel"_a = "gaussian",
+        nb::sig("def evaluate(self, queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_payload: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = False, epsilon_area_scale: float = 0.0, dipole_kernel: str = 'gaussian') -> None"),
            (std::string(R"doc(
               Computes the payload field at the given query locations.
 
@@ -4902,8 +4939,8 @@ NB_MODULE(winder_module, m) {
       .def("query_gradients", &PayloadField::query_gradients, "grad_output"_a,
            "queries"_a, "out_query_gradients"_a, "beta"_a = -1.F,
            "epsilon"_a = nb::float_(0.0), "stream"_a = 0, "use_kahan"_a = false,
-           "epsilon_area_scale"_a = 0.F,
-        nb::sig("def query_gradients(self, grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = False, epsilon_area_scale: float = 0.0) -> None"),
+           "epsilon_area_scale"_a = 0.F, "dipole_kernel"_a = "gaussian",
+        nb::sig("def query_gradients(self, grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = False, epsilon_area_scale: float = 0.0, dipole_kernel: str = 'gaussian') -> None"),
            (std::string(R"doc(
               Computes the gradient of the loss with respect to the query
               positions.
@@ -4944,8 +4981,8 @@ NB_MODULE(winder_module, m) {
       .def("payload_gradients", &PayloadField::payload_gradients,
            "grad_output"_a, "queries"_a, "out_gradients"_a, "beta"_a = -1.F,
            "epsilon"_a = nb::float_(0.0), "stream"_a = 0,
-           "epsilon_area_scale"_a = 0.F,
-        nb::sig("def payload_gradients(self, grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, epsilon_area_scale: float = 0.0) -> None"),
+           "epsilon_area_scale"_a = 0.F, "dipole_kernel"_a = "gaussian",
+        nb::sig("def payload_gradients(self, grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, epsilon_area_scale: float = 0.0, dipole_kernel: str = 'gaussian') -> None"),
            (std::string(R"doc(
               Computes the gradient of the loss with respect to the per-point
               payloads using the two-stage adjoint, directly reusing this
@@ -5038,8 +5075,8 @@ NB_MODULE(winder_module, m) {
            "scaled_normals"_a, "payload"_a, "out_gradients"_a,
            "epsilon_gradient"_a, "beta"_a = -1.F, "epsilon"_a = nb::float_(0.0),
            "stream"_a = 0, "use_kahan"_a = false,
-           "epsilon_area_scale"_a = 0.F,
-        nb::sig("def point_normal_gradients(self, points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[2], typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda] | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = False, epsilon_area_scale: float = 0.0) -> None"),
+           "epsilon_area_scale"_a = 0.F, "dipole_kernel"_a = "gaussian",
+        nb::sig("def point_normal_gradients(self, points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[2], typing.Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda] | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = False, epsilon_area_scale: float = 0.0, dipole_kernel: str = 'gaussian') -> None"),
            (std::string(R"doc(
                 Computes the partial derivatives of the payload field loss
                 with respect to the source point positions and scaled normals,
@@ -5187,8 +5224,8 @@ NB_MODULE(winder_module, m) {
            "scaled_normals"_a, "payload"_a, "epsilon_gradient"_a,
            "beta"_a = -1.F, "epsilon"_a = nb::float_(0.0), "stream"_a = 0,
            "use_kahan"_a = false,
-           "epsilon_area_scale"_a = 0.F,
-        nb::sig("def point_normal_epsilon_gradient(self, points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda] | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = False, epsilon_area_scale: float = 0.0) -> None"),
+           "epsilon_area_scale"_a = 0.F, "dipole_kernel"_a = "gaussian",
+        nb::sig("def point_normal_epsilon_gradient(self, points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[typing.Literal[1]], winder.types.float32, winder.types.cuda] | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = False, epsilon_area_scale: float = 0.0, dipole_kernel: str = 'gaussian') -> None"),
            (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the payload
                 field loss with respect to the regularization scale `epsilon`,
@@ -5342,8 +5379,8 @@ NB_MODULE(winder_module, m) {
            "scaled_normals"_a, "out_gradients"_a, "beta"_a = -1.F,
            "epsilon"_a = nb::float_(0.0), "stream"_a = 0, "use_kahan"_a = false,
            "method"_a = "auto", nb::arg("field").none() = nb::none(),
-           "epsilon_area_scale"_a = 0.F,
-        nb::sig("def payload_gradients_point_normal(self, points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = False, method: str = 'auto', field: WindingField | PayloadField | None = None, epsilon_area_scale: float = 0.0) -> None"),
+           "epsilon_area_scale"_a = 0.F, "dipole_kernel"_a = "gaussian",
+        nb::sig("def payload_gradients_point_normal(self, points: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, typing.Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float | winder.types.Array[winder.types.Shape[winder.types.N], winder.types.float32, winder.types.cuda] = 0.0, stream: int = 0, use_kahan: bool = False, method: str = 'auto', field: WindingField | PayloadField | None = None, epsilon_area_scale: float = 0.0, dipole_kernel: str = 'gaussian') -> None"),
            (std::string(R"doc(
                 Computes the gradient of the loss with respect to the
                 per-primitive payloads of a point cloud, using the

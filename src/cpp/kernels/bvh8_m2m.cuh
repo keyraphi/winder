@@ -38,7 +38,8 @@ void build_bvh8_max_reg_band(
     const uint32_t *to_internal, uint32_t geometry_count, uint32_t leaf_count,
     uint32_t max_bvh8_nodes, float norm_scale, const float *per_prim_eps,
     float area_scale, float *sorted_eps, float *leaf_max_band,
-    float *node_max_band, uint32_t *atomic_counters, cudaStream_t stream = 0);
+    float *node_max_band, uint32_t *atomic_counters, cudaStream_t stream = 0,
+    DipoleKernel dipole_kernel = DipoleKernel::Gaussian);
 
 template <uint32_t D>
 void compute_internal_tailor_coefficients_m2m_payload(
@@ -80,7 +81,8 @@ template <IsGeometry Geometry> struct ScopedPerPrimEps {
                    const uint32_t *to_internal, uint32_t geometry_count,
                    uint32_t leaf_count, uint32_t max_bvh8_nodes,
                    float norm_scale, const float *per_prim_eps,
-                   float area_scale, cudaStream_t compute_stream)
+                   float area_scale, cudaStream_t compute_stream,
+                   DipoleKernel dipole_kernel = DipoleKernel::Gaussian)
       : stream(compute_stream) {
     const float clamped_scale = area_scale > 0.F ? area_scale : 0.F;
     if (geometry_count == 0 ||
@@ -112,7 +114,7 @@ template <IsGeometry Geometry> struct ScopedPerPrimEps {
           nodes_child_count, sorted_geometry, to_internal, geometry_count,
           leaf_count, max_bvh8_nodes, norm_scale, per_prim_eps,
           config.area_scale, sorted_eps, leaf_max_band, node_max_band,
-          atomic_counters, stream);
+          atomic_counters, stream, dipole_kernel);
       if (atomic_counters != nullptr) {
         CUDA_CHECK(cudaFreeAsync(atomic_counters, stream));
         atomic_counters = nullptr;

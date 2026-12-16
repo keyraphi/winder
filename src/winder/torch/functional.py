@@ -73,6 +73,7 @@ except ImportError as e:  # pragma: no cover - allows doc building w/o extension
 
 ModeType = Literal["fast", "brute_force"]
 AdjointMethodType = Literal["auto", "reversed", "twostage"]
+DipoleKernelType = Literal["gaussian", "compact"]
 
 
 def _validate_adjoint_method(method: str) -> str:
@@ -82,6 +83,15 @@ def _validate_adjoint_method(method: str) -> str:
             "Expected one of: 'auto', 'reversed', 'twostage'."
         )
     return method
+
+
+def _validate_dipole_kernel(kernel: str) -> str:
+    if kernel not in ("gaussian", "compact"):
+        raise ValueError(
+            f"Unknown dipole_kernel {kernel!r}. "
+            "Expected one of: 'gaussian', 'compact'."
+        )
+    return kernel
 
 
 # ---------------------------------------------------------------------------
@@ -607,6 +617,7 @@ class _WindingPointNormals(torch.autograd.Function):
         adjoint_method,
         exact_transpose,
         epsilon_area_scale,
+        dipole_kernel,
     ):
         ctx.save_for_backward(points, scaled_normals, queries)
         ctx.beta_backward = beta_backward
@@ -626,6 +637,7 @@ class _WindingPointNormals(torch.autograd.Function):
         ctx.mode = mode
         ctx.adjoint_method = adjoint_method
         ctx.exact_transpose = exact_transpose
+        ctx.dipole_kernel = dipole_kernel
         ctx.engine = None
         stream = _stream()
         out = _empty(queries.shape[0], queries)
@@ -638,6 +650,7 @@ class _WindingPointNormals(torch.autograd.Function):
                 epsilon=eps_arg,
                 stream=stream,
                 epsilon_area_scale=area_scale_val,
+                dipole_kernel=dipole_kernel,
             )
             if torch.is_grad_enabled() and any(
                 torch.is_tensor(t) and t.requires_grad
@@ -660,6 +673,7 @@ class _WindingPointNormals(torch.autograd.Function):
                 stream,
                 True,
                 area_scale_val,
+                dipole_kernel,
             )
         return out
 
@@ -671,6 +685,7 @@ class _WindingPointNormals(torch.autograd.Function):
         eps_arg = ctx.eps_arg
         area_scale = ctx.area_scale_val
         beta = ctx.beta_backward
+        dk = ctx.dipole_kernel
         need_p, need_n, need_q, need_eps, need_as = (
             _need(ctx, 0),
             _need(ctx, 1),
@@ -699,6 +714,7 @@ class _WindingPointNormals(torch.autograd.Function):
                         epsilon=eps_arg,
                         stream=stream,
                         epsilon_area_scale=area_scale,
+                        dipole_kernel=dk,
                     )
                 else:
                     use_ts = ctx.adjoint_method == "twostage" or (
@@ -721,6 +737,7 @@ class _WindingPointNormals(torch.autograd.Function):
                             stream=stream,
                             exact_transpose=ctx.exact_transpose,
                             epsilon_area_scale=area_scale,
+                            dipole_kernel=dk,
                         )
                     else:
                         adj = WindingFieldAdjoint(_c(queries), g, stream=stream)
@@ -734,6 +751,7 @@ class _WindingPointNormals(torch.autograd.Function):
                             stream=stream,
                             method="reversed",
                             epsilon_area_scale=area_scale,
+                            dipole_kernel=dk,
                         )
                     if need_p:
                         grad_p = both[:, 1, :].contiguous()  # dL/d(point)
@@ -762,6 +780,7 @@ class _WindingPointNormals(torch.autograd.Function):
                     epsilon=eps_arg,
                     stream=stream,
                     epsilon_area_scale=area_scale,
+                    dipole_kernel=dk,
                 )
         else:
             if need_p or need_n or need_eps or need_as:
@@ -777,6 +796,7 @@ class _WindingPointNormals(torch.autograd.Function):
                     epsilon=eps_arg,
                     stream=stream,
                     epsilon_area_scale=area_scale,
+                    dipole_kernel=dk,
                 )
                 if need_p:
                     grad_p = both[:, 1, :].contiguous()
@@ -804,6 +824,7 @@ class _WindingPointNormals(torch.autograd.Function):
                     epsilon=eps_arg,
                     stream=stream,
                     epsilon_area_scale=area_scale,
+                    dipole_kernel=dk,
                 )
         return (
             grad_p,
@@ -816,6 +837,7 @@ class _WindingPointNormals(torch.autograd.Function):
             None,
             None,
             grad_as,
+            None,
         )
 
 
@@ -831,6 +853,7 @@ def winding_point_normals(
     adjoint_method: AdjointMethodType = "auto",
     exact_transpose: bool = False,
     epsilon_area_scale: float | torch.Tensor = 0.0,
+    dipole_kernel: DipoleKernelType = "gaussian",
 ) -> torch.Tensor:
     r"""Differentiable scalar winding number for an oriented point cloud.
 
@@ -866,6 +889,22 @@ def winding_point_normals(
         chain-rule gradients flowing into ``scaled_normals`` and scalar
         ``epsilon_area_scale``. Mutually exclusive with ``epsilon > 0`` or a
         per-point ``epsilon`` tensor. Default ``0.0``.
+    dipole_kernel : {"gaussian", "compact"}, optional
+        Radial dipole mollifier used when ``epsilon > 0`` or
+        ``epsilon_area_scale > 0``:
+
+        * ``"gaussian"`` (default): :math:`C^\infty` Gaussian mollifier
+          :math:`K_\varepsilon(r) = \pi^{-3/2}\varepsilon^{-3}e^{-r^2/\varepsilon^2}`,
+          with BVH exclusion band ``R + 4 * eps`` and RMS radius
+          :math:`\sqrt{3/2}\,\varepsilon`.
+        * ``"compact"``: :math:`C^2` compactly supported polynomial mollifier
+          :math:`K_\varepsilon(r) = \frac{105}{32\pi\varepsilon^3}(1 - r^2/\varepsilon^2)_+^2`
+          (matching the triangle-mesh ``RegCompactConv`` kernel), with exact
+          compact support :math:`r \le \varepsilon`, zero ``erff``/``expf``
+          calls, RMS radius :math:`\varepsilon/\sqrt{3}`, and a 4x tighter BVH
+          exclusion band ``R + eps`` (significantly faster at moderate/large
+          ``epsilon``; set ``eps_compact ≈ 2.12 * eps_gaussian`` to match RMS
+          smoothing width, which still yields an ~1.9x tighter BVH band).
 
     Returns
     -------
@@ -881,6 +920,7 @@ def winding_point_normals(
     them correctly.
     """
     _validate_adjoint_method(adjoint_method)
+    _validate_dipole_kernel(dipole_kernel)
     return _WindingPointNormals.apply(
         points,
         scaled_normals,
@@ -892,6 +932,7 @@ def winding_point_normals(
         adjoint_method,
         exact_transpose,
         epsilon_area_scale,
+        dipole_kernel,
     )
 
 
@@ -1417,6 +1458,7 @@ class _PayloadPointNormals(torch.autograd.Function):
         use_kahan,
         adjoint_method,
         epsilon_area_scale,
+        dipole_kernel,
     ):
         ctx.save_for_backward(points, scaled_normals, payload, queries)
         ctx.beta_backward = beta_backward
@@ -1436,6 +1478,7 @@ class _PayloadPointNormals(torch.autograd.Function):
         ctx.mode = mode
         ctx.use_kahan = use_kahan
         ctx.adjoint_method = adjoint_method
+        ctx.dipole_kernel = dipole_kernel
         ctx.engine = None
         stream = _stream()
         D = payload.shape[1]
@@ -1452,6 +1495,7 @@ class _PayloadPointNormals(torch.autograd.Function):
                 stream=stream,
                 use_kahan=use_kahan,
                 epsilon_area_scale=area_scale_val,
+                dipole_kernel=dipole_kernel,
             )
             if torch.is_grad_enabled() and any(
                 torch.is_tensor(t) and t.requires_grad
@@ -1476,6 +1520,7 @@ class _PayloadPointNormals(torch.autograd.Function):
                 stream,
                 use_kahan,
                 area_scale_val,
+                dipole_kernel,
             )
         return out
 
@@ -1488,6 +1533,7 @@ class _PayloadPointNormals(torch.autograd.Function):
         area_scale = ctx.area_scale_val
         beta = ctx.beta_backward
         kahan = ctx.use_kahan
+        dk = ctx.dipole_kernel
         need_p, need_n, need_q, need_eps, need_payload_grad, need_as = (
             _need(ctx, 0),
             _need(ctx, 1),
@@ -1523,6 +1569,7 @@ class _PayloadPointNormals(torch.autograd.Function):
                     stream=stream,
                     use_kahan=kahan,
                     epsilon_area_scale=area_scale,
+                    dipole_kernel=dk,
                 )
                 if need_n:
                     grad_normals = both[:, 0, :].contiguous()  # dL/d(scaled_normal)
@@ -1558,6 +1605,7 @@ class _PayloadPointNormals(torch.autograd.Function):
                         epsilon=eps_arg,
                         stream=stream,
                         epsilon_area_scale=area_scale,
+                        dipole_kernel=dk,
                     )
                 else:
                     if adj is None:
@@ -1572,6 +1620,7 @@ class _PayloadPointNormals(torch.autograd.Function):
                         use_kahan=kahan,
                         method="reversed",
                         epsilon_area_scale=area_scale,
+                        dipole_kernel=dk,
                     )
             if need_q:
                 if pf is None:
@@ -1587,6 +1636,7 @@ class _PayloadPointNormals(torch.autograd.Function):
                     stream=stream,
                     use_kahan=kahan,
                     epsilon_area_scale=area_scale,
+                    dipole_kernel=dk,
                 )
         else:
             if need_p or need_n or need_eps or need_as:
@@ -1604,6 +1654,7 @@ class _PayloadPointNormals(torch.autograd.Function):
                     stream,
                     kahan,
                     area_scale,
+                    dk,
                 )
                 if need_n:
                     grad_normals = both[:, 0, :].contiguous()
@@ -1632,6 +1683,7 @@ class _PayloadPointNormals(torch.autograd.Function):
                     stream,
                     kahan,
                     area_scale,
+                    dk,
                 )
             if need_q:
                 brute_force_payload_field_grad_wrt_queries_point_normal(
@@ -1645,6 +1697,7 @@ class _PayloadPointNormals(torch.autograd.Function):
                     stream,
                     kahan,
                     area_scale,
+                    dk,
                 )
         return (
             grad_points,
@@ -1658,6 +1711,7 @@ class _PayloadPointNormals(torch.autograd.Function):
             None,
             None,
             grad_as,
+            None,
         )
 
 
@@ -1674,6 +1728,7 @@ def payload_point_normals(
     use_kahan: bool = False,
     adjoint_method: AdjointMethodType = "auto",
     epsilon_area_scale: float | torch.Tensor = 0.0,
+    dipole_kernel: DipoleKernelType = "gaussian",
 ) -> torch.Tensor:
     r"""Differentiable per-primitive payload field on an oriented point cloud.
 
@@ -1687,7 +1742,7 @@ def payload_point_normals(
         ``(N, D)`` float32 CUDA per-primitive payload.
     queries : torch.Tensor
         ``(M, 3)`` float32 CUDA evaluation positions.
-    beta_forward, beta_backward, epsilon, mode, use_kahan, epsilon_area_scale
+    beta_forward, beta_backward, epsilon, mode, use_kahan, epsilon_area_scale, dipole_kernel
         See :func:`payload_mesh` and :func:`winding_point_normals`.
     adjoint_method : {"auto", "reversed", "twostage"}, optional
         Payload-gradient traversal algorithm for ``mode="fast"`` (``"twostage"``
@@ -1706,6 +1761,7 @@ def payload_point_normals(
     ``[i,1]=dL/d(point)``.
     """
     _validate_adjoint_method(adjoint_method)
+    _validate_dipole_kernel(dipole_kernel)
     return _PayloadPointNormals.apply(
         points,
         scaled_normals,
@@ -1718,6 +1774,7 @@ def payload_point_normals(
         use_kahan,
         adjoint_method,
         epsilon_area_scale,
+        dipole_kernel,
     )
 
 
@@ -1831,12 +1888,15 @@ def winding_point_normals_epsilon(
     epsilon: float | torch.Tensor = 0.0,
     mode: ModeType = "fast",
     epsilon_area_scale: float | torch.Tensor = 0.0,
+    dipole_kernel: DipoleKernelType = "gaussian",
 ) -> torch.Tensor:
     r"""Gradient w.r.t. ``epsilon`` (or ``epsilon_area_scale``) ONLY for an oriented point cloud.
 
     Returns ``(1,)`` for scalar ``epsilon`` or ``epsilon_area_scale``, or
-    ``(N,)`` for per-point ``epsilon``.
+    ``(N,)`` for per-point ``epsilon``. See :func:`winding_point_normals` for
+    ``dipole_kernel``.
     """
+    _validate_dipole_kernel(dipole_kernel)
     stream = _stream()
     eps_arg, eps_grad_shape, _, area_scale_val, _ = _prepare_eps(
         epsilon, epsilon_area_scale, int(points.shape[0])
@@ -1856,6 +1916,7 @@ def winding_point_normals_epsilon(
             epsilon=eps_arg,
             stream=stream,
             epsilon_area_scale=area_scale_val,
+            dipole_kernel=dipole_kernel,
         )
     else:
         brute_force_winding_number_grad_wrt_epsilon_point_normal(
@@ -1867,12 +1928,14 @@ def winding_point_normals_epsilon(
             epsilon=eps_arg,
             stream=stream,
             epsilon_area_scale=area_scale_val,
+            dipole_kernel=dipole_kernel,
         )
     return eps_out
 
 
 __all__ = [
     "AdjointMethodType",
+    "DipoleKernelType",
     "ModeType",
     "winding_mesh",
     "winding_triangles",

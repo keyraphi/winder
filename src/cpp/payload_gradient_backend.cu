@@ -290,7 +290,8 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
     const Vec3 *points, const Vec3 *scaled_normals, const float *payload,
     size_t geometry_count, float *gradients, float *epsilon_gradient,
     float beta, float epsilon, uint64_t stream, bool use_kahan,
-    const float *per_prim_eps, float eps_area_scale) const -> void
+    const float *per_prim_eps, float eps_area_scale,
+    DipoleKernel dipole_kernel) const -> void
   requires std::is_same_v<Geometry, PointNormal>
 {
 
@@ -374,7 +375,8 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
       .epsilon = epsilon,
       .scene_scale = scene_scale,
       .norm = m_norm,
-      .per_prim_eps = eps_cfg};
+      .per_prim_eps = eps_cfg,
+      .dipole_kernel = dipole_kernel};
 
   payload_field_grad_wrt_geometry_point_normal<D>(params, m_device,
                                                   compute_stream, use_kahan);
@@ -594,7 +596,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
     float *payload_gradients, float beta, float epsilon, uint64_t stream,
     bool use_kahan, AdjointMethod method,
     const TwoStageGeometryView *geometry_view, const float *per_prim_eps,
-    float eps_area_scale) const -> void
+    float eps_area_scale, DipoleKernel dipole_kernel) const -> void
   requires std::is_same_v<Geometry, PointNormal>
 {
   ScopedCudaDevice device_scope{m_device};
@@ -652,7 +654,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
         SoAView<PointNormal>{view.sorted_geometry, view.count},
         view.to_internal, static_cast<uint32_t>(geometry_count),
         geom_leaf_count, view.max_bvh8_nodes, view.norm.scale, per_prim_eps,
-        eps_area_scale, compute_stream);
+        eps_area_scale, compute_stream, dipole_kernel);
     TwoStagePayloadParams ts{
         .sorted_queries = SoAView<Vec3>{.base_ptr = m_sorted_queries,
                                         .stride = m_query_count},
@@ -675,7 +677,8 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
         .payload_gradients = payload_gradients,
         .beta = beta,
         .epsilon = std::max(0.F, epsilon),
-        .per_prim_eps = eps_buffers.config};
+        .per_prim_eps = eps_buffers.config,
+        .dipole_kernel = dipole_kernel};
     payload_field_adjoint_twostage_point_normal(ts, m_device, compute_stream);
     return;
   }
@@ -721,6 +724,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
       .scene_scale = scene_scale,
       .norm = m_norm,
       .per_prim_eps = eps_cfg,
+      .dipole_kernel = dipole_kernel,
   };
 
   payload_field_grad_wrt_payload_point_normal<D>(params, m_device,

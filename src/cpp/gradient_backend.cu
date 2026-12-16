@@ -299,7 +299,8 @@ auto WindingFieldAdjointImpl::point_normal_gradients(
     float *gradients, float *epsilon_gradient, float beta, float epsilon,
     uint64_t stream, bool compute_geometry, AdjointMethod method,
     bool exact_transpose, const TwoStageGeometryView *geometry_view,
-    const float *per_prim_eps, float eps_area_scale) -> void {
+    const float *per_prim_eps, float eps_area_scale,
+    DipoleKernel dipole_kernel) -> void {
   ScopedCudaDevice device_scope{m_device};
   // convert stream to cuda stream
   cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
@@ -336,7 +337,7 @@ auto WindingFieldAdjointImpl::point_normal_gradients(
         SoAView<PointNormal>{view.sorted_geometry, view.count},
         view.to_internal, static_cast<uint32_t>(geometry_count),
         geom_leaf_count, view.max_bvh8_nodes, view.norm.scale, per_prim_eps,
-        eps_area_scale, compute_stream);
+        eps_area_scale, compute_stream, dipole_kernel);
     float *epsilon_gradients = epsilon_gradient;
     if (per_prim_eps == nullptr) {
       CUDA_CHECK(cudaMallocAsync(&epsilon_gradients,
@@ -366,7 +367,8 @@ auto WindingFieldAdjointImpl::point_normal_gradients(
         .epsilon = epsilon,
         .harm_rank = 5U,
         .harm_rank_n = exact_transpose ? 3U : 5U,
-        .per_prim_eps = eps_buffers.config};
+        .per_prim_eps = eps_buffers.config,
+        .dipole_kernel = dipole_kernel};
     winding_field_adjoint_twostage_point_normal(ts, m_device, compute_stream);
     if (per_prim_eps == nullptr) {
       reduce_async(epsilon_gradients, epsilon_gradient, geometry_count,
@@ -445,7 +447,8 @@ auto WindingFieldAdjointImpl::point_normal_gradients(
       .scene_scale = scene_scale,
       .norm = m_norm,
       .compute_geometry = compute_geometry,
-      .per_prim_eps = eps_cfg};
+      .per_prim_eps = eps_cfg,
+      .dipole_kernel = dipole_kernel};
   winding_field_grad_wrt_point_normal(params, m_device, compute_stream);
 
   // free temporary memory

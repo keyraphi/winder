@@ -751,7 +751,8 @@ __global__ void compute_leaf_max_reg_band_kernel(
     const uint32_t *__restrict__ to_internal, const uint32_t geometry_count,
     const uint32_t leaf_count, const float norm_scale,
     const float *__restrict__ per_prim_eps, const float area_scale,
-    float *__restrict__ sorted_eps, float *__restrict__ leaf_max_band) {
+    const DipoleKernel dipole_kernel, float *__restrict__ sorted_eps,
+    float *__restrict__ leaf_max_band) {
   const uint32_t global_warp = (blockIdx.x * blockDim.x + threadIdx.x) / 32;
   const uint32_t lane_id = threadIdx.x % 32;
   if (global_warp >= leaf_count) {
@@ -763,13 +764,14 @@ __global__ void compute_leaf_max_reg_band_kernel(
     if (per_prim_eps != nullptr) {
       const float eps_world = fmaxf(0.F, per_prim_eps[to_internal[idx]]);
       sorted_eps[idx] = eps_world;
-      my_band =
-          Geometry::Context::reg_band_from_eps_length(eps_world * norm_scale);
+      my_band = Geometry::Context::reg_band_from_eps_length(
+          eps_world * norm_scale, dipole_kernel);
     } else if (area_scale > 0.F) {
       const Geometry geom =
           Geometry::load(sorted_geometry, idx, geometry_count);
       const float eps_len = area_scale * geom.sqrt_area_norm();
-      my_band = Geometry::Context::reg_band_from_eps_length(eps_len);
+      my_band =
+          Geometry::Context::reg_band_from_eps_length(eps_len, dipole_kernel);
     }
   }
   // Warp max reduction
@@ -833,7 +835,8 @@ void build_bvh8_max_reg_band(
     const uint32_t *to_internal, uint32_t geometry_count, uint32_t leaf_count,
     uint32_t max_bvh8_nodes, float norm_scale, const float *per_prim_eps,
     float area_scale, float *sorted_eps, float *leaf_max_band,
-    float *node_max_band, uint32_t *atomic_counters, cudaStream_t stream) {
+    float *node_max_band, uint32_t *atomic_counters, cudaStream_t stream,
+    DipoleKernel dipole_kernel) {
   if (geometry_count == 0 || leaf_count == 0) {
     return;
   }
@@ -844,7 +847,7 @@ void build_bvh8_max_reg_band(
   compute_leaf_max_reg_band_kernel<Geometry>
       <<<leaf_blocks, kWarpsPerBlock * 32, 0, stream>>>(
           sorted_geometry, to_internal, geometry_count, leaf_count, norm_scale,
-          per_prim_eps, area_scale, sorted_eps, leaf_max_band);
+          per_prim_eps, area_scale, dipole_kernel, sorted_eps, leaf_max_band);
   if (leaf_count > 1 && max_bvh8_nodes > 0) {
     cudaMemsetAsync(atomic_counters, 0, max_bvh8_nodes * sizeof(uint32_t),
                     stream);
@@ -861,10 +864,10 @@ template void build_bvh8_max_reg_band<Triangle>(
     const BVH8Node *, const uint32_t *, const uint32_t *, const LeafPointers *,
     const uint32_t *, SoAView<Triangle>, const uint32_t *, uint32_t, uint32_t,
     uint32_t, float, const float *, float, float *, float *, float *,
-    uint32_t *, cudaStream_t);
+    uint32_t *, cudaStream_t, DipoleKernel);
 
 template void build_bvh8_max_reg_band<PointNormal>(
     const BVH8Node *, const uint32_t *, const uint32_t *, const LeafPointers *,
     const uint32_t *, SoAView<PointNormal>, const uint32_t *, uint32_t,
     uint32_t, uint32_t, float, const float *, float, float *, float *, float *,
-    uint32_t *, cudaStream_t);
+    uint32_t *, cudaStream_t, DipoleKernel);

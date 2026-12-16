@@ -290,13 +290,13 @@ void compute_brute_force_point_normal(
     const uint32_t query_count, const uint32_t geometry_count,
     float *winding_numbers, float epsilon, float scene_scale,
     cudaStream_t compute_stream, bool use_kahan,
-    PerPrimEpsConfig per_prim_eps) {
+    PerPrimEpsConfig per_prim_eps, DipoleKernel dipole_kernel) {
 
   if (query_count == 0) {
     return;
   }
 
-  const auto ctx = PointNormalContext::make(epsilon, scene_scale);
+  const auto ctx = PointNormalContext::make(epsilon, scene_scale, dipole_kernel);
   constexpr uint32_t threads = 256;
   const uint32_t blocks = (query_count + threads - 1) / threads;
   const size_t smem_size = static_cast<size_t>(threads) * 2 * sizeof(Vec3);
@@ -729,13 +729,13 @@ void compute_brute_force_point_normal_with_payload(
     const float *payload, uint32_t query_count, uint32_t geometry_count,
     uint32_t payload_size, float *out_payload, float epsilon, float scene_scale,
     cudaStream_t compute_stream, bool use_kahan, bool use_vectorized_loads,
-    PerPrimEpsConfig per_prim_eps) {
+    PerPrimEpsConfig per_prim_eps, DipoleKernel dipole_kernel) {
 
   if (query_count == 0) {
     return;
   }
 
-  const auto ctx = PointNormalContext::make(epsilon, scene_scale);
+  const auto ctx = PointNormalContext::make(epsilon, scene_scale, dipole_kernel);
   constexpr uint32_t threads = 256;
   const uint32_t blocks = (query_count + threads - 1) / threads;
   const size_t smem_size = static_cast<size_t>(threads) * 2 * sizeof(Vec3);
@@ -936,12 +936,12 @@ void compute_brute_force_winding_number_grad_wrt_geometry_point_normals(
     const uint32_t geometry_count, const uint32_t query_count, float *gradients,
     float *epsilon_gradients, const float epsilon, const float scene_scale,
     cudaStream_t compute_stream, bool use_kahan, bool compute_geometry,
-    PerPrimEpsConfig per_prim_eps) {
+    PerPrimEpsConfig per_prim_eps, DipoleKernel dipole_kernel) {
 
   constexpr uint32_t threads = 256;
   uint32_t geom_blocks = (geometry_count + threads - 1) / threads;
 
-  const auto ctx = PointNormalContext::make(epsilon, scene_scale);
+  const auto ctx = PointNormalContext::make(epsilon, scene_scale, dipole_kernel);
   size_t smem_size = threads * (sizeof(Vec3) + sizeof(float));
 
 #define PN_ARGS                                                                \
@@ -1049,11 +1049,11 @@ void compute_brute_force_winding_number_grad_wrt_queries_point_normals(
     const uint32_t geometry_count, const uint32_t query_count,
     float *query_gradients, const float epsilon, const float scene_scale,
     cudaStream_t compute_stream, bool use_kahan,
-    PerPrimEpsConfig per_prim_eps) {
+    PerPrimEpsConfig per_prim_eps, DipoleKernel dipole_kernel) {
 
   constexpr uint32_t threads = 256;
   const uint32_t query_blocks = (query_count + threads - 1) / threads;
-  const auto ctx = PointNormalContext::make(epsilon, scene_scale);
+  const auto ctx = PointNormalContext::make(epsilon, scene_scale, dipole_kernel);
   const size_t smem_size = threads * (sizeof(Vec3) + sizeof(Vec3));
 
   if (use_kahan) {
@@ -1675,13 +1675,13 @@ void compute_brute_force_payload_field_grad_wrt_payload_point_normal(
     const float *grad_output, uint32_t query_count, uint32_t geometry_count,
     uint32_t payload_size, float *out_grad, float epsilon, float scene_scale,
     cudaStream_t compute_stream, bool use_kahan, bool use_vectorized_loads,
-    PerPrimEpsConfig per_prim_eps) {
+    PerPrimEpsConfig per_prim_eps, DipoleKernel dipole_kernel) {
 
   if (query_count == 0 || geometry_count == 0 || payload_size == 0) {
     return;
   }
 
-  const auto ctx = PointNormalContext::make(epsilon, scene_scale);
+  const auto ctx = PointNormalContext::make(epsilon, scene_scale, dipole_kernel);
   constexpr uint32_t threads = 256;
   const uint32_t blocks = (geometry_count + threads - 1) / threads;
   const size_t smem_size = static_cast<size_t>(threads) * sizeof(Vec3);
@@ -2004,7 +2004,7 @@ void compute_brute_force_geometry_gradients_with_payload_point_normal(
     uint32_t query_count, uint32_t payload_size, float *gradients,
     float *epsilon_gradients, float epsilon, float scene_scale,
     cudaStream_t compute_stream, bool use_kahan,
-    PerPrimEpsConfig per_prim_eps) {
+    PerPrimEpsConfig per_prim_eps, DipoleKernel dipole_kernel) {
 
   if (query_count == 0 || geometry_count == 0 || payload_size == 0) {
     return;
@@ -2013,7 +2013,7 @@ void compute_brute_force_geometry_gradients_with_payload_point_normal(
   constexpr uint32_t threads = 256;
   const uint32_t blocks = (geometry_count + threads - 1) / threads;
   const size_t smem_size = static_cast<size_t>(threads) * sizeof(Vec3);
-  const auto ctx = PointNormalContext::make(epsilon, scene_scale);
+  const auto ctx = PointNormalContext::make(epsilon, scene_scale, dipole_kernel);
   const bool compute_geometry = gradients != nullptr;
 
 #define GRAD_PN_PAYLOAD_ARGS                                                   \
@@ -2270,7 +2270,8 @@ void compute_brute_force_payload_field_grad_wrt_queries_point_normal(
     const float *payload, const Vec3 *queries_vec3, uint32_t geometry_count,
     uint32_t query_count, uint32_t payload_size, float *query_gradients,
     float epsilon, float scene_scale, cudaStream_t compute_stream,
-    bool use_kahan, PerPrimEpsConfig per_prim_eps) {
+    bool use_kahan, PerPrimEpsConfig per_prim_eps,
+    DipoleKernel dipole_kernel) {
 
   if (query_count == 0 || geometry_count == 0 || payload_size == 0) {
     return;
@@ -2279,7 +2280,7 @@ void compute_brute_force_payload_field_grad_wrt_queries_point_normal(
   constexpr uint32_t threads = 256;
   const uint32_t blocks = (query_count + threads - 1) / threads;
   const size_t smem_size = static_cast<size_t>(threads) * 2 * sizeof(Vec3);
-  const auto ctx = PointNormalContext::make(epsilon, scene_scale);
+  const auto ctx = PointNormalContext::make(epsilon, scene_scale, dipole_kernel);
 
   if (use_kahan) {
     gradients_wrt_query_brute_force_point_normal_payload_kernel<threads, true>

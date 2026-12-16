@@ -638,7 +638,8 @@ void winding_field(const WindingFieldParams<Geometry> &params, int device_id,
     return;
   }
 
-  auto ctx = Geometry::Context::make(params.epsilon, params.scene_scale);
+  auto ctx = Geometry::Context::make(params.epsilon, params.scene_scale,
+                                     params.dipole_kernel);
   const bool per_prim = params.per_prim_eps.is_active();
   if (params.geometry_count <= 32) {
     uint32_t threads = 256;
@@ -727,7 +728,8 @@ void winding_field_grad_wrt_queries(
     return;
   }
 
-  auto ctx = Geometry::Context::make(params.epsilon, params.scene_scale);
+  auto ctx = Geometry::Context::make(params.epsilon, params.scene_scale,
+                                     params.dipole_kernel);
   const bool per_prim = params.per_prim_eps.is_active();
   if (params.geometry_count <= 32) {
     uint32_t threads = 256;
@@ -1160,7 +1162,8 @@ void winding_field_grad_wrt_point_normal(
     return;
   }
 
-  const auto ctx = PointNormalContext::make(params.epsilon, params.scene_scale);
+  const auto ctx = PointNormalContext::make(params.epsilon, params.scene_scale,
+                                            params.dipole_kernel);
   const bool per_prim = params.per_prim_eps.is_active();
   if (params.query_count <= 32) {
     uint32_t threads = 256;
@@ -2155,7 +2158,8 @@ void payload_field(const PayloadFieldParams<Geometry, D> &params, int device_id,
     return;
   }
 
-  const auto ctx = Geometry::Context::make(params.epsilon, params.scene_scale);
+  const auto ctx = Geometry::Context::make(params.epsilon, params.scene_scale,
+                                           params.dipole_kernel);
 
   if (params.geometry_count <= 32) {
     constexpr uint32_t threads = 256;
@@ -2701,7 +2705,8 @@ void payload_field_grad_wrt_queries(
     return;
   }
 
-  const auto ctx = Geometry::Context::make(params.epsilon, params.scene_scale);
+  const auto ctx = Geometry::Context::make(params.epsilon, params.scene_scale,
+                                           params.dipole_kernel);
 
   if (params.geometry_count <= 32) {
     constexpr uint32_t threads = 256;
@@ -3243,7 +3248,8 @@ void payload_field_grad_wrt_geometry_point_normal(
     return;
   }
 
-  const auto ctx = PointNormalContext::make(params.epsilon, params.scene_scale);
+  const auto ctx = PointNormalContext::make(params.epsilon, params.scene_scale,
+                                            params.dipole_kernel);
 
   PayloadFieldGradWRTPointNormalKernelParams<D> kernel_params{
       .points = params.points,
@@ -4576,7 +4582,8 @@ void payload_field_grad_wrt_payload_point_normal(
   if (params.geometry_count == 0) {
     return;
   }
-  const auto ctx = PointNormalContext::make(params.epsilon, params.scene_scale);
+  const auto ctx = PointNormalContext::make(params.epsilon, params.scene_scale,
+                                            params.dipole_kernel);
 
   const PayloadFieldGradWRTPayloadKernelParams<PointNormal, D> kernel_params{
       .geometry_input = {.points = params.points, .normals = params.normals},
@@ -5299,7 +5306,8 @@ void winding_field_adjoint_twostage_point_normal(
     winding_field_twostage_single_leaf_kernel<<<blocks, threads, 0, stream>>>(
         params.sorted_queries, params.sorted_grad_outputs, params.query_count,
         params.sorted_geometry, params.geometry_count, q_scale, q_offset,
-        PointNormalContext::make(params.epsilon, params.norm.scale),
+        PointNormalContext::make(params.epsilon, params.norm.scale,
+                                 params.dipole_kernel),
         params.per_prim_eps, exact_acc);
     CUDA_CHECK(cudaGetLastError());
     winding_field_twostage_single_leaf_scatter_kernel<<<1, 32, 0, stream>>>(
@@ -5343,7 +5351,8 @@ void winding_field_adjoint_twostage_point_normal(
                           .exact_acc = exact_acc,
                           .global_device_counter = counter,
                           .beta_2 = params.beta * params.beta,
-                          .ctx = PointNormalContext::make(params.epsilon, params.norm.scale),
+                          .ctx = PointNormalContext::make(params.epsilon, params.norm.scale,
+                                      params.dipole_kernel),
                           .q_scale = q_scale,
                           .q_offset = q_offset,
                           .comps = harm_rank * harm_rank + 2 * harm_rank,
@@ -5855,7 +5864,8 @@ void payload_field_adjoint_twostage_point_normal(
         params.bucket, dim, params.sorted_geometry, params.geometry_count,
         params.norm.scale / params.query_norm.scale,
         (params.query_norm.min_p - params.norm.min_p) * params.norm.scale,
-        PointNormalContext::make(params.epsilon, params.norm.scale),
+        PointNormalContext::make(params.epsilon, params.norm.scale,
+                                 params.dipole_kernel),
         params.per_prim_eps, exact_acc);
     CUDA_CHECK(cudaGetLastError());
     payload_field_twostage_single_leaf_scatter_kernel<<<1, 32, 0, stream>>>(
@@ -5897,7 +5907,8 @@ void payload_field_adjoint_twostage_point_normal(
       .exact_acc = exact_acc,
       .global_device_counter = counter,
       .beta_2 = params.beta * params.beta,
-      .ctx = PointNormalContext::make(params.epsilon, params.norm.scale),
+      .ctx = PointNormalContext::make(params.epsilon, params.norm.scale,
+                                      params.dipole_kernel),
       .q_scale = params.norm.scale / params.query_norm.scale,
       .q_offset =
           (params.query_norm.min_p - params.norm.min_p) * params.norm.scale,

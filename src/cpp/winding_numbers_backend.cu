@@ -489,7 +489,8 @@ auto WindingFieldImpl<Geometry>::evaluate(const float *queries,
                                           float *winding_numbers, float beta,
                                           float epsilon, size_t stream,
                                           const float *per_prim_eps,
-                                          float eps_area_scale) const
+                                          float eps_area_scale,
+                                          DipoleKernel dipole_kernel) const
     -> void {
   if (m_count == 0) {
     return;
@@ -545,7 +546,7 @@ auto WindingFieldImpl<Geometry>::evaluate(const float *queries,
       m_nodes_child_count, SoAView<Geometry>{m_sorted_geometry, m_count},
       m_to_internal, static_cast<uint32_t>(m_count), leaf_count,
       m_max_bvh8_nodes, scene_scale, per_prim_eps, eps_area_scale,
-      compute_stream);
+      compute_stream, dipole_kernel);
   uint32_t *global_counter;
   CUDA_CHECK(
       cudaMallocAsync(&global_counter, sizeof(uint32_t), compute_stream));
@@ -566,7 +567,8 @@ auto WindingFieldImpl<Geometry>::evaluate(const float *queries,
       epsilon,
       scene_scale,
       m_norm,
-      eps_buffers.config};
+      eps_buffers.config,
+      dipole_kernel};
   winding_field<Geometry>(params, m_device, compute_stream);
   // free temporary memory
   CUDA_CHECK(cudaFreeAsync(queries_to_internal, compute_stream));
@@ -582,7 +584,8 @@ template <IsGeometry Geometry>
 auto WindingFieldImpl<Geometry>::query_gradients(
     const float *grad_output, const float *queries, size_t query_count,
     float *out_query_gradients, float beta, float epsilon, size_t stream,
-    const float *per_prim_eps, float eps_area_scale) const -> void {
+    const float *per_prim_eps, float eps_area_scale,
+    DipoleKernel dipole_kernel) const -> void {
   if (m_count == 0) {
     return;
   }
@@ -635,7 +638,7 @@ auto WindingFieldImpl<Geometry>::query_gradients(
       m_nodes_child_count, SoAView<Geometry>{m_sorted_geometry, m_count},
       m_to_internal, static_cast<uint32_t>(m_count), leaf_count,
       m_max_bvh8_nodes, scene_scale, per_prim_eps, eps_area_scale,
-      compute_stream);
+      compute_stream, dipole_kernel);
   uint32_t *global_counter;
   CUDA_CHECK(
       cudaMallocAsync(&global_counter, sizeof(uint32_t), compute_stream));
@@ -657,7 +660,8 @@ auto WindingFieldImpl<Geometry>::query_gradients(
       .epsilon = epsilon,
       .scene_scale = scene_scale,
       .norm = m_norm,
-      .per_prim_eps = eps_buffers.config};
+      .per_prim_eps = eps_buffers.config,
+      .dipole_kernel = dipole_kernel};
   winding_field_grad_wrt_queries(params, m_device, compute_stream);
   // free temporary memory
   CUDA_CHECK(cudaFreeAsync(queries_to_internal, compute_stream));
@@ -1014,7 +1018,7 @@ auto WindingFieldImpl<Geometry>::geometry_gradients(
     const float *grad_output, const float *queries, size_t query_count,
     float *out_gradients, float *epsilon_gradient, float beta, float epsilon,
     size_t stream, bool exact_transpose, const float *per_prim_eps,
-    float eps_area_scale) const -> void
+    float eps_area_scale, DipoleKernel dipole_kernel) const -> void
   requires std::is_same_v<Geometry, PointNormal>
 {
   ScopedCudaDevice device_scope{m_device};
@@ -1080,7 +1084,8 @@ auto WindingFieldImpl<Geometry>::geometry_gradients(
       view.bvh8_leaf_pointers, view.nodes_child_count,
       SoAView<PointNormal>{view.sorted_geometry, view.count}, view.to_internal,
       static_cast<uint32_t>(m_count), leaf_count, view.max_bvh8_nodes,
-      view.norm.scale, per_prim_eps, eps_area_scale, compute_stream);
+      view.norm.scale, per_prim_eps, eps_area_scale, compute_stream,
+      dipole_kernel);
 
   float *epsilon_gradients = epsilon_gradient;
   if (per_prim_eps == nullptr) {
@@ -1109,7 +1114,8 @@ auto WindingFieldImpl<Geometry>::geometry_gradients(
       .epsilon = epsilon,
       .harm_rank = 5U,
       .harm_rank_n = exact_transpose ? 3U : 5U,
-      .per_prim_eps = eps_buffers.config};
+      .per_prim_eps = eps_buffers.config,
+      .dipole_kernel = dipole_kernel};
   winding_field_adjoint_twostage_point_normal(ts, m_device, compute_stream);
   if (per_prim_eps == nullptr) {
     reduce_async(epsilon_gradients, epsilon_gradient,

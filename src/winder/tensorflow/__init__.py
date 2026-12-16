@@ -61,6 +61,7 @@ from winder.winder_module import (  # type: ignore
 
 ModeType = Literal["fast", "brute_force"]
 AdjointMethodType = Literal["auto", "reversed", "twostage"]
+DipoleKernelType = Literal["gaussian", "compact"]
 _STREAM = 0
 
 
@@ -71,6 +72,15 @@ def _validate_adjoint_method(method: str) -> str:
             "Expected one of: 'auto', 'reversed', 'twostage'."
         )
     return method
+
+
+def _validate_dipole_kernel(kernel: str) -> str:
+    if kernel not in ("gaussian", "compact"):
+        raise ValueError(
+            f"Unknown dipole_kernel {kernel!r}. "
+            "Expected one of: 'gaussian', 'compact'."
+        )
+    return kernel
 
 
 def _f32(x) -> tf.Tensor:
@@ -366,6 +376,7 @@ def winding_point_normals(
     mode="fast",
     adjoint_method: AdjointMethodType = "auto",
     exact_transpose: bool = False,
+    dipole_kernel: DipoleKernelType = "gaussian",
 ):
     r"""Differentiable scalar winding number for an oriented point cloud.
 
@@ -374,12 +385,16 @@ def winding_point_normals(
     disables) or a 1-D ``(N,)`` float32 GPU tensor; alternatively
     ``epsilon_area_scale > 0`` sets ``eps_i = c * sqrt(||n_i||)`` with exact
     chain-rule gradients into ``scaled_normals``.
+    ``dipole_kernel`` selects ``"gaussian"`` (default, ``C^inf``, band ``R + 4*eps``)
+    or ``"compact"`` (opt-in, ``C^2`` polynomial, band ``R + eps``, faster at
+    moderate/large ``epsilon``).
     ``queries`` ``(M,3)``. Returns ``(M,)``. Gradients wrt points,
     scaled_normals, queries, epsilon, and epsilon_area_scale.
     ``adjoint_method`` selects ``"auto"``, ``"reversed"``, or ``"twostage"``.
     See :func:`winding_mesh`.
     """
     _validate_adjoint_method(adjoint_method)
+    _validate_dipole_kernel(dipole_kernel)
     p0 = _f32(points)
     n0 = _f32(scaled_normals)
     q0 = _f32(queries)
@@ -389,6 +404,7 @@ def winding_point_normals(
     m = mode
     am = adjoint_method
     et = bool(exact_transpose)
+    dk = dipole_kernel
     bf = float(beta_forward)
     bb = float(beta_backward)
     sh = _STREAM
@@ -404,11 +420,13 @@ def winding_point_normals(
         out = _alloc((q.shape[0],), dev)
         if m == "fast":
             WindingField(pt, nt, sh).evaluate(
-                qt, out, bf, eps_arg, sh, epsilon_area_scale=as_val
+                qt, out, bf, eps_arg, sh, epsilon_area_scale=as_val,
+                dipole_kernel=dk,
             )
         else:
             brute_force_winding_numbers_point_normal(
-                pt, nt, qt, out, eps_arg, sh, True, epsilon_area_scale=as_val
+                pt, nt, qt, out, eps_arg, sh, True, epsilon_area_scale=as_val,
+                dipole_kernel=dk,
             )
         _sync(dev)
         out_tf = _buf2tf(out)
@@ -436,25 +454,26 @@ def winding_point_normals(
                 if use_ts:
                     wf.geometry_gradients(
                         g_t, qt_b, both, eps_g, bb, eps_b, sh, et,
-                        epsilon_area_scale=as_b,
+                        epsilon_area_scale=as_b, dipole_kernel=dk,
                     )
                 else:
                     adj = WindingFieldAdjoint(qt_b, g_t, sh)
                     adj.point_normal_gradients(
                         pt_b, nt_b, both, eps_g, bb, eps_b, sh, "reversed",
-                        epsilon_area_scale=as_b,
+                        epsilon_area_scale=as_b, dipole_kernel=dk,
                     )
                 wf.query_gradients(
-                    g_t, qt_b, grad_q, bb, eps_b, sh, epsilon_area_scale=as_b
+                    g_t, qt_b, grad_q, bb, eps_b, sh, epsilon_area_scale=as_b,
+                    dipole_kernel=dk,
                 )
             else:
                 brute_force_winding_number_grad_wrt_geometry_point_normal(
                     g_t, pt_b, nt_b, qt_b, both, eps_g, eps_b, sh,
-                    epsilon_area_scale=as_b,
+                    epsilon_area_scale=as_b, dipole_kernel=dk,
                 )
                 brute_force_winding_numbers_grad_wrt_queries_point_normal(
                     g_t, pt_b, nt_b, qt_b, grad_q, eps_b, sh,
-                    epsilon_area_scale=as_b,
+                    epsilon_area_scale=as_b, dipole_kernel=dk,
                 )
             _sync(g_dev)
             both_tf = _buf2tf(both)
@@ -704,6 +723,7 @@ def payload_point_normals(
     mode="fast",
     use_kahan=False,
     adjoint_method: AdjointMethodType = "auto",
+    dipole_kernel: DipoleKernelType = "gaussian",
 ):
     r"""Differentiable per-primitive payload field on an oriented point cloud.
 
@@ -711,9 +731,11 @@ def payload_point_normals(
     ``(M,3)``. Returns ``(M,D)``. Gradients wrt points, scaled_normals,
     payload, queries, epsilon, and epsilon_area_scale.
     ``adjoint_method`` selects ``"auto"``, ``"reversed"``, or ``"twostage"``
-    (for ``dL/dpayload``, ``D <= 8``). See :func:`payload_mesh`.
+    (for ``dL/dpayload``, ``D <= 8``). ``dipole_kernel`` selects ``"gaussian"``
+    or ``"compact"``. See :func:`payload_mesh` and :func:`winding_point_normals`.
     """
     _validate_adjoint_method(adjoint_method)
+    _validate_dipole_kernel(dipole_kernel)
     p0 = _f32(points)
     n0 = _f32(scaled_normals)
     pl0 = _f32(payload)
@@ -723,6 +745,7 @@ def payload_point_normals(
     n_prims = int(p0.shape[0])
     m = mode
     am = adjoint_method
+    dk = dipole_kernel
     bf = float(beta_forward)
     bb = float(beta_backward)
     kah = bool(use_kahan)
@@ -741,11 +764,13 @@ def payload_point_normals(
         out = _alloc((q.shape[0], d_dim), dev)
         if m == "fast":
             PayloadField(pt, nt, plt, sh).evaluate(
-                qt, out, bf, eps_arg, sh, kah, epsilon_area_scale=as_val
+                qt, out, bf, eps_arg, sh, kah, epsilon_area_scale=as_val,
+                dipole_kernel=dk,
             )
         else:
             brute_force_payload_field_point_normal(
-                pt, nt, plt, qt, out, eps_arg, sh, kah, epsilon_area_scale=as_val
+                pt, nt, plt, qt, out, eps_arg, sh, kah,
+                epsilon_area_scale=as_val, dipole_kernel=dk,
             )
         _sync(dev)
         out_tf = _buf2tf(out)
@@ -768,7 +793,7 @@ def payload_point_normals(
                 adj = PayloadFieldAdjoint(qt_b, g_t, sh)
                 adj.point_normal_gradients(
                     pt_b, nt_b, plt_b, both, eps_g, bb, eps_b, sh, kah,
-                    epsilon_area_scale=as_b,
+                    epsilon_area_scale=as_b, dipole_kernel=dk,
                 )
                 pf = PayloadField(pt_b, nt_b, plt_b, sh)
                 use_ts = am == "twostage" or (
@@ -780,29 +805,29 @@ def payload_point_normals(
                 if use_ts:
                     pf.payload_gradients(
                         g_t, qt_b, grad_pl, bb, eps_b, sh,
-                        epsilon_area_scale=as_b,
+                        epsilon_area_scale=as_b, dipole_kernel=dk,
                     )
                 else:
                     adj.payload_gradients_point_normal(
                         pt_b, nt_b, grad_pl, bb, eps_b, sh, kah, "reversed",
-                        epsilon_area_scale=as_b,
+                        epsilon_area_scale=as_b, dipole_kernel=dk,
                     )
                 pf.query_gradients(
                     g_t, qt_b, grad_q, bb, eps_b, sh, kah,
-                    epsilon_area_scale=as_b,
+                    epsilon_area_scale=as_b, dipole_kernel=dk,
                 )
             else:
                 brute_force_payload_field_grad_wrt_geometry_point_normal(
                     g_t, pt_b, nt_b, plt_b, qt_b, both, eps_g, eps_b, sh, kah,
-                    epsilon_area_scale=as_b,
+                    epsilon_area_scale=as_b, dipole_kernel=dk,
                 )
                 brute_force_payload_field_grad_wrt_payload_point_normal(
                     g_t, pt_b, nt_b, qt_b, grad_pl, eps_b, sh, kah,
-                    epsilon_area_scale=as_b,
+                    epsilon_area_scale=as_b, dipole_kernel=dk,
                 )
                 brute_force_payload_field_grad_wrt_queries_point_normal(
                     g_t, pt_b, nt_b, plt_b, qt_b, grad_q, eps_b, sh, kah,
-                    epsilon_area_scale=as_b,
+                    epsilon_area_scale=as_b, dipole_kernel=dk,
                 )
             _sync(g_dev)
             both_tf = _buf2tf(both)
@@ -921,12 +946,14 @@ def winding_point_normals_epsilon(
     epsilon=0.0,
     epsilon_area_scale=0.0,
     mode="fast",
+    dipole_kernel: DipoleKernelType = "gaussian",
 ):
     r"""Gradient w.r.t. ``epsilon`` (or ``epsilon_area_scale``) ONLY for an oriented point cloud.
 
     Returns a scalar for scalar ``epsilon`` / ``epsilon_area_scale > 0`` or an
     ``(N,)`` tensor for per-point ``epsilon``.
     """
+    _validate_dipole_kernel(dipole_kernel)
     p = _f32(points)
     n = _f32(scaled_normals)
     q = _f32(queries)
@@ -946,11 +973,13 @@ def winding_point_normals_epsilon(
     if mode == "fast":
         adj = WindingFieldAdjoint(qt, g_t, sh)
         adj.point_normal_epsilon_gradient(
-            pt, nt, eps, b, eps_arg, sh, epsilon_area_scale=as_val
+            pt, nt, eps, b, eps_arg, sh, epsilon_area_scale=as_val,
+            dipole_kernel=dipole_kernel,
         )
     else:
         brute_force_winding_number_grad_wrt_epsilon_point_normal(
-            g_t, pt, nt, qt, eps, eps_arg, sh, False, epsilon_area_scale=as_val
+            g_t, pt, nt, qt, eps, eps_arg, sh, False,
+            epsilon_area_scale=as_val, dipole_kernel=dipole_kernel,
         )
     _sync(dev)
     res = _buf2tf(eps)
@@ -959,6 +988,7 @@ def winding_point_normals_epsilon(
 
 __all__ = [
     "AdjointMethodType",
+    "DipoleKernelType",
     "ModeType",
     "winding_mesh",
     "winding_triangles",

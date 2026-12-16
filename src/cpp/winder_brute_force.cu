@@ -33,7 +33,8 @@ auto brute_force_point_normal_impl(const float *points,
                                    const int device_id, const uint64_t stream,
                                    const bool use_kahan,
                                    const float *per_prim_eps,
-                                   float eps_area_scale) -> void {
+                                   float eps_area_scale,
+                                   DipoleKernel dipole_kernel) -> void {
   ScopedCudaDevice device_scope{device_id};
   const auto *queries_vec3 = reinterpret_cast<const Vec3 *>(queries);
   const auto *points_vec3 = reinterpret_cast<const Vec3 *>(points);
@@ -56,7 +57,8 @@ auto brute_force_point_normal_impl(const float *points,
   compute_brute_force_point_normal(
       queries_vec3, points_vec3, normals_vec3,
       static_cast<uint32_t>(query_count), static_cast<uint32_t>(geometry_count),
-      winding_numbers, epsilon, max_dim, compute_stream, use_kahan, eps_cfg);
+      winding_numbers, epsilon, max_dim, compute_stream, use_kahan, eps_cfg,
+      dipole_kernel);
 
   CUDA_CHECK(cudaEventRecord(finish, compute_stream));
   // free events
@@ -147,7 +149,7 @@ auto brute_force_point_normal_payload_impl(
     const float *queries, size_t geometry_count, size_t query_count,
     size_t payload_size, float *out_payload, float epsilon, int device_id,
     uint64_t stream, const bool use_kahan, const float *per_prim_eps,
-    float eps_area_scale) -> void {
+    float eps_area_scale, DipoleKernel dipole_kernel) -> void {
   ScopedCudaDevice device_scope{device_id};
   const auto *queries_vec3 = reinterpret_cast<const Vec3 *>(queries);
   const auto *points_vec3 = reinterpret_cast<const Vec3 *>(points);
@@ -171,7 +173,8 @@ auto brute_force_point_normal_payload_impl(
       queries_vec3, points_vec3, normals_vec3, payload,
       static_cast<uint32_t>(query_count), static_cast<uint32_t>(geometry_count),
       static_cast<uint32_t>(payload_size), out_payload, epsilon, max_dim,
-      compute_stream, use_kahan, /*use_vectorized_loads=*/false, eps_cfg);
+      compute_stream, use_kahan, /*use_vectorized_loads=*/false, eps_cfg,
+      dipole_kernel);
 
   CUDA_CHECK(cudaEventRecord(finish, compute_stream));
   // free events
@@ -266,7 +269,7 @@ auto brute_force_winding_number_gradients_wrt_point_normal_impl(
     float *gradients, float *epsilon_gradient, float epsilon,
     const int device_id, const uint64_t stream, const bool use_kahan,
     const bool compute_geometry, const float *per_prim_eps,
-    float eps_area_scale) -> void {
+    float eps_area_scale, DipoleKernel dipole_kernel) -> void {
   ScopedCudaDevice device_scope{device_id};
 
   const Vec3 *points_vec3 = reinterpret_cast<const Vec3 *>(points);
@@ -293,7 +296,7 @@ auto brute_force_winding_number_gradients_wrt_point_normal_impl(
         grad_output, points_vec3, scaled_normals_vec3, queries_vec3,
         (uint32_t)geometry_count, (uint32_t)query_count, gradients,
         epsilon_gradient, epsilon, max_dim, compute_stream, use_kahan,
-        compute_geometry, eps_cfg);
+        compute_geometry, eps_cfg, dipole_kernel);
   } else {
     float *epsilon_gradients;
     CUDA_CHECK(cudaMallocAsync(&epsilon_gradients,
@@ -303,7 +306,7 @@ auto brute_force_winding_number_gradients_wrt_point_normal_impl(
         grad_output, points_vec3, scaled_normals_vec3, queries_vec3,
         (uint32_t)geometry_count, (uint32_t)query_count, gradients,
         epsilon_gradients, epsilon, max_dim, compute_stream, use_kahan,
-        compute_geometry, eps_cfg);
+        compute_geometry, eps_cfg, dipole_kernel);
     // reduce epsilon gradients
     reduce_async(epsilon_gradients, epsilon_gradient, geometry_count,
                  compute_stream);
@@ -321,7 +324,7 @@ auto brute_force_winding_number_gradients_wrt_queries_point_normal_impl(
     const float *queries, const size_t geometry_count, const size_t query_count,
     float *query_gradients, float epsilon, const int device_id,
     const uint64_t stream, const bool use_kahan, const float *per_prim_eps,
-    float eps_area_scale) -> void {
+    float eps_area_scale, DipoleKernel dipole_kernel) -> void {
 
   ScopedCudaDevice device_scope{device_id};
 
@@ -340,7 +343,7 @@ auto brute_force_winding_number_gradients_wrt_queries_point_normal_impl(
   compute_brute_force_winding_number_grad_wrt_queries_point_normals(
       grad_output, points_vec3, scaled_normals_vec3, queries_vec3,
       (uint32_t)geometry_count, (uint32_t)query_count, query_gradients, epsilon,
-      max_dim, compute_stream, use_kahan, eps_cfg);
+      max_dim, compute_stream, use_kahan, eps_cfg, dipole_kernel);
 }
 
 auto brute_force_winding_number_gradients_wrt_triangle_impl(
@@ -533,7 +536,8 @@ auto brute_force_payload_field_grad_wrt_payload_point_normal_impl(
     const float *queries, const size_t geometry_count, const size_t query_count,
     const size_t payload_size, float *out_grad, float epsilon,
     const int device_id, const uint64_t stream, const bool use_kahan,
-    const float *per_prim_eps, float eps_area_scale) -> void {
+    const float *per_prim_eps, float eps_area_scale,
+    DipoleKernel dipole_kernel) -> void {
   ScopedCudaDevice device_scope{device_id};
   const auto *queries_vec3 = reinterpret_cast<const Vec3 *>(queries);
   const auto *points_vec3 = reinterpret_cast<const Vec3 *>(points);
@@ -551,7 +555,7 @@ auto brute_force_payload_field_grad_wrt_payload_point_normal_impl(
       static_cast<uint32_t>(query_count), static_cast<uint32_t>(geometry_count),
       static_cast<uint32_t>(payload_size), out_grad, epsilon, max_dim,
       compute_stream, use_kahan,
-      /*use_vectorized_loads=*/false, eps_cfg);
+      /*use_vectorized_loads=*/false, eps_cfg, dipole_kernel);
 }
 
 auto brute_force_payload_field_grad_wrt_payload_mesh_impl(
@@ -628,7 +632,7 @@ auto brute_force_payload_field_grad_wrt_point_normal_impl(
     const size_t query_count, const size_t payload_size, float *gradients,
     float *epsilon_gradient, float epsilon, const int device_id,
     const uint64_t stream, const bool use_kahan, const float *per_prim_eps,
-    float eps_area_scale) -> void {
+    float eps_area_scale, DipoleKernel dipole_kernel) -> void {
   ScopedCudaDevice device_scope{device_id};
 
   const Vec3 *points_vec3 = reinterpret_cast<const Vec3 *>(points);
@@ -648,7 +652,7 @@ auto brute_force_payload_field_grad_wrt_point_normal_impl(
         static_cast<uint32_t>(geometry_count),
         static_cast<uint32_t>(query_count), static_cast<uint32_t>(payload_size),
         gradients, epsilon_gradient, epsilon, max_dim, compute_stream,
-        use_kahan, eps_cfg);
+        use_kahan, eps_cfg, dipole_kernel);
   } else {
     float *epsilon_gradients;
     CUDA_CHECK(cudaMallocAsync(&epsilon_gradients,
@@ -659,7 +663,7 @@ auto brute_force_payload_field_grad_wrt_point_normal_impl(
         static_cast<uint32_t>(geometry_count),
         static_cast<uint32_t>(query_count), static_cast<uint32_t>(payload_size),
         gradients, epsilon_gradients, epsilon, max_dim, compute_stream,
-        use_kahan, eps_cfg);
+        use_kahan, eps_cfg, dipole_kernel);
 
     reduce_async(epsilon_gradients, epsilon_gradient, geometry_count,
                  compute_stream);
@@ -780,7 +784,8 @@ auto brute_force_payload_field_grad_wrt_queries_point_normal_impl(
     const float *payload, const float *queries, const size_t geometry_count,
     const size_t query_count, const size_t payload_size, float *query_gradients,
     float epsilon, const int device_id, const uint64_t stream,
-    const bool use_kahan, const float *per_prim_eps, float eps_area_scale)
+    const bool use_kahan, const float *per_prim_eps, float eps_area_scale,
+    DipoleKernel dipole_kernel)
     -> void {
   ScopedCudaDevice device_scope{device_id};
 
@@ -799,7 +804,7 @@ auto brute_force_payload_field_grad_wrt_queries_point_normal_impl(
       grad_output, points_vec3, normals_vec3, payload, queries_vec3,
       static_cast<uint32_t>(geometry_count), static_cast<uint32_t>(query_count),
       static_cast<uint32_t>(payload_size), query_gradients, epsilon, max_dim,
-      compute_stream, use_kahan, eps_cfg);
+      compute_stream, use_kahan, eps_cfg, dipole_kernel);
 }
 
 auto brute_force_payload_field_grad_wrt_queries_mesh_impl(

@@ -59,14 +59,18 @@ public:
   auto evaluate(const float *queries, size_t query_count, float *out_payload,
                 float beta = -1.F, float epsilon = 0.F, size_t stream = 0,
                 bool use_kahan = false, const float *per_prim_eps = nullptr,
-                float eps_area_scale = 0.F) const -> void;
+                float eps_area_scale = 0.F,
+                DipoleKernel dipole_kernel = DipoleKernel::Gaussian) const
+      -> void;
 
   auto query_gradients(const float *grad_output, const float *queries,
                        size_t query_count, float *out_query_gradients,
                        float beta = -1.F, float epsilon = 0.F,
                        size_t stream = 0, bool use_kahan = false,
                        const float *per_prim_eps = nullptr,
-                       float eps_area_scale = 0.F) const -> void;
+                       float eps_area_scale = 0.F,
+                       DipoleKernel dipole_kernel = DipoleKernel::Gaussian)
+      const -> void;
 
   // Two-stage payload gradient (point-normal only, payload_dim_user <= 8):
   // reuses this field's geometry BVH without building a query BVH.
@@ -74,7 +78,9 @@ public:
                          size_t query_count, float *out_gradients,
                          float beta = -1.F, float epsilon = 0.F,
                          size_t stream = 0, const float *per_prim_eps = nullptr,
-                         float eps_area_scale = 0.F) const -> void
+                         float eps_area_scale = 0.F,
+                         DipoleKernel dipole_kernel = DipoleKernel::Gaussian)
+      const -> void
     requires std::is_same_v<Geometry, PointNormal>;
 
   [[nodiscard]] auto point_count() const -> size_t { return m_count; }

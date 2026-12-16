@@ -3,6 +3,7 @@ import torch
 import torch.nn as nn
 from .functional import (
     AdjointMethodType,
+    DipoleKernelType,
     ModeType,
     winding_mesh,
     winding_triangles,
@@ -106,6 +107,7 @@ class PointNormalWindingField(nn.Module):
         adjoint_method: AdjointMethodType = "auto",
         exact_transpose: bool = False,
         epsilon_area_scale: float | torch.Tensor = 0.0,
+        dipole_kernel: DipoleKernelType = "gaussian",
     ):
         super().__init__()
         if not isinstance(points, nn.Parameter):
@@ -127,6 +129,7 @@ class PointNormalWindingField(nn.Module):
         self.adjoint_method: AdjointMethodType = adjoint_method
         self.exact_transpose: bool = exact_transpose
         self.epsilon_area_scale: float | torch.Tensor = epsilon_area_scale
+        self.dipole_kernel: DipoleKernelType = dipole_kernel
 
     @override
     def forward(self, queries: torch.Tensor) -> torch.Tensor:
@@ -141,4 +144,5 @@ class PointNormalWindingField(nn.Module):
             adjoint_method=self.adjoint_method,
             exact_transpose=self.exact_transpose,
             epsilon_area_scale=self.epsilon_area_scale,
+            dipole_kernel=self.dipole_kernel,
         )

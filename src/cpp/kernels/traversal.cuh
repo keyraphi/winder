@@ -26,6 +26,7 @@ template <IsGeometry Geometry> struct WindingFieldParams {
   const float scene_scale;
   const SceneNormalization norm;
   PerPrimEpsConfig per_prim_eps{};
+  DipoleKernel dipole_kernel = DipoleKernel::Gaussian;
 };
 
 template <IsGeometry Geometry> struct WindingFieldGradWRTQueryParams {
@@ -47,6 +48,7 @@ template <IsGeometry Geometry> struct WindingFieldGradWRTQueryParams {
   const float scene_scale;
   const SceneNormalization norm;
   PerPrimEpsConfig per_prim_eps{};
+  DipoleKernel dipole_kernel = DipoleKernel::Gaussian;
 };
 
 template <IsGeometry Geometry>
@@ -79,6 +81,7 @@ struct WindingFieldGradWRTPointNormalParams {
   const SceneNormalization norm;
   bool compute_geometry;
   PerPrimEpsConfig per_prim_eps{};
+  DipoleKernel dipole_kernel = DipoleKernel::Gaussian;
 };
 
 void winding_field_grad_wrt_point_normal(
@@ -131,6 +134,7 @@ template <IsGeometry Geometry, uint32_t D> struct PayloadFieldParams {
   float scene_scale;
   SceneNormalization norm;
   PerPrimEpsConfig per_prim_eps{};
+  DipoleKernel dipole_kernel = DipoleKernel::Gaussian;
 };
 
 template <IsGeometry Geometry, uint32_t D>
@@ -155,6 +159,7 @@ struct PayloadFieldGradWRTQueryParams {
   float scene_scale;
   SceneNormalization norm;
   PerPrimEpsConfig per_prim_eps{};
+  DipoleKernel dipole_kernel = DipoleKernel::Gaussian;
 };
 
 // ===========================================================================
@@ -184,6 +189,7 @@ template <uint32_t D> struct PayloadFieldGradWRTPointNormalParams {
   float scene_scale;
   SceneNormalization norm;
   PerPrimEpsConfig per_prim_eps{};
+  DipoleKernel dipole_kernel = DipoleKernel::Gaussian;
 };
 
 template <uint32_t D> struct PayloadFieldGradWRTTriangleParams {
@@ -253,6 +259,7 @@ template <uint32_t D> struct PayloadFieldGradWRTPayloadPointNormalParams {
   float scene_scale;
   SceneNormalization norm;
   PerPrimEpsConfig per_prim_eps{};
+  DipoleKernel dipole_kernel = DipoleKernel::Gaussian;
 };
 
 template <uint32_t D> struct PayloadFieldGradWRTPayloadTriangleParams {
@@ -337,6 +344,7 @@ struct TwoStageAdjointParams {
   uint32_t harm_rank = 5;
   uint32_t harm_rank_n = 5;
   PerPrimEpsConfig per_prim_eps{};
+  DipoleKernel dipole_kernel = DipoleKernel::Gaussian;
 };
 
 void winding_field_adjoint_twostage_point_normal(
@@ -367,6 +375,7 @@ struct TwoStagePayloadParams {
   float beta;
   float epsilon;
   PerPrimEpsConfig per_prim_eps{};
+  DipoleKernel dipole_kernel = DipoleKernel::Gaussian;
 };
 constexpr uint32_t kTwoStagePayloadMaxDim = 8;
 

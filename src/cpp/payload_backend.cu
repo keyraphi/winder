@@ -466,7 +466,8 @@ auto PayloadFieldImpl<Geometry, D>::evaluate(const float *queries,
                                              float epsilon, size_t stream,
                                              const bool use_kahan,
                                              const float *per_prim_eps,
-                                             float eps_area_scale) const
+                                             float eps_area_scale,
+                                             DipoleKernel dipole_kernel) const
     -> void {
   if (m_count == 0) {
     return;
@@ -507,7 +508,7 @@ auto PayloadFieldImpl<Geometry, D>::evaluate(const float *queries,
       m_nodes_child_count, SoAView<Geometry>{m_sorted_geometry, m_count},
       m_to_internal, static_cast<uint32_t>(m_count), leaf_count,
       m_max_bvh8_nodes, scene_scale, per_prim_eps, eps_area_scale,
-      compute_stream);
+      compute_stream, dipole_kernel);
   uint32_t *global_counter;
   CUDA_CHECK(
       cudaMallocAsync(&global_counter, sizeof(uint32_t), compute_stream));
@@ -531,7 +532,8 @@ auto PayloadFieldImpl<Geometry, D>::evaluate(const float *queries,
       .epsilon = epsilon,
       .scene_scale = scene_scale,
       .norm = m_norm,
-      .per_prim_eps = eps_buffers.config};
+      .per_prim_eps = eps_buffers.config,
+      .dipole_kernel = dipole_kernel};
 
   payload_field<Geometry, D>(params, m_device, compute_stream, use_kahan);
 
@@ -546,7 +548,8 @@ template <IsGeometry Geometry, uint32_t D>
 auto PayloadFieldImpl<Geometry, D>::query_gradients(
     const float *grad_output, const float *queries, size_t query_count,
     float *out_query_gradients, float beta, float epsilon, size_t stream,
-    const bool use_kahan, const float *per_prim_eps, float eps_area_scale) const
+    const bool use_kahan, const float *per_prim_eps, float eps_area_scale,
+    DipoleKernel dipole_kernel) const
     -> void {
   if (m_count == 0) {
     return;
@@ -587,7 +590,7 @@ auto PayloadFieldImpl<Geometry, D>::query_gradients(
       m_nodes_child_count, SoAView<Geometry>{m_sorted_geometry, m_count},
       m_to_internal, static_cast<uint32_t>(m_count), leaf_count,
       m_max_bvh8_nodes, scene_scale, per_prim_eps, eps_area_scale,
-      compute_stream);
+      compute_stream, dipole_kernel);
   uint32_t *global_counter;
   CUDA_CHECK(
       cudaMallocAsync(&global_counter, sizeof(uint32_t), compute_stream));
@@ -612,7 +615,8 @@ auto PayloadFieldImpl<Geometry, D>::query_gradients(
       .epsilon = epsilon,
       .scene_scale = scene_scale,
       .norm = m_norm,
-      .per_prim_eps = eps_buffers.config};
+      .per_prim_eps = eps_buffers.config,
+      .dipole_kernel = dipole_kernel};
 
   payload_field_grad_wrt_queries<Geometry, D>(params, m_device, compute_stream,
                                               use_kahan);
@@ -1086,7 +1090,8 @@ template <IsGeometry Geometry, uint32_t D>
 auto PayloadFieldImpl<Geometry, D>::payload_gradients(
     const float *grad_output, const float *queries, size_t query_count,
     float *out_gradients, float beta, float epsilon, size_t stream,
-    const float *per_prim_eps, float eps_area_scale) const -> void
+    const float *per_prim_eps, float eps_area_scale,
+    DipoleKernel dipole_kernel) const -> void
   requires std::is_same_v<Geometry, PointNormal>
 {
   if (m_payload_dim_user > kTwoStagePayloadMaxDim) {
@@ -1151,7 +1156,8 @@ auto PayloadFieldImpl<Geometry, D>::payload_gradients(
       view.bvh8_leaf_pointers, view.nodes_child_count,
       SoAView<PointNormal>{view.sorted_geometry, view.count}, view.to_internal,
       static_cast<uint32_t>(m_count), leaf_count, view.max_bvh8_nodes,
-      view.norm.scale, per_prim_eps, eps_area_scale, compute_stream);
+      view.norm.scale, per_prim_eps, eps_area_scale, compute_stream,
+      dipole_kernel);
   TwoStagePayloadParams ts{
       .sorted_queries =
           SoAView<Vec3>{.base_ptr = sorted_queries, .stride = query_count},
@@ -1173,7 +1179,8 @@ auto PayloadFieldImpl<Geometry, D>::payload_gradients(
       .payload_gradients = out_gradients,
       .beta = beta,
       .epsilon = epsilon,
-      .per_prim_eps = eps_buffers.config};
+      .per_prim_eps = eps_buffers.config,
+      .dipole_kernel = dipole_kernel};
   payload_field_adjoint_twostage_point_normal(ts, m_device, compute_stream);
 
   CUDA_CHECK(cudaFreeAsync(sorted_queries, compute_stream));
