@@ -23,18 +23,21 @@ public:
       float *output_grdients, float *epsilon_gradient, float beta = -1,
       float epsilon = 0.F, uint64_t stream = 0, bool compute_geometry = true,
       AdjointMethod method = AdjointMethod::Auto, bool exact_transpose = false,
-      const TwoStageGeometryView *geometry_view = nullptr) -> void;
+      const TwoStageGeometryView *geometry_view = nullptr,
+      const float *per_prim_eps = nullptr, float eps_area_scale = 0.F) -> void;
   auto mesh_gradients(const float *vertices, const uint32_t *triangle_indices,
                       size_t vertex_count, size_t geometry_count,
                       float *output_grdients, float *epsilon_gradient,
                       float beta = -1, float epsilon = 0.F,
-                      uint64_t stream = 0, bool compute_geometry = true)
-      -> void;
+                      uint64_t stream = 0, bool compute_geometry = true,
+                      const float *per_prim_eps = nullptr,
+                      float eps_area_scale = 0.F) -> void;
   auto triangle_gradients(const float *triangles, size_t geometry_count,
                           float *output_grdients, float *epsilon_gradient,
                           float beta = -1, float epsilon = 0.F,
-                          uint64_t stream = 0, bool compute_geometry = true)
-      -> void;
+                          uint64_t stream = 0, bool compute_geometry = true,
+                          const float *per_prim_eps = nullptr,
+                          float eps_area_scale = 0.F) -> void;
   [[nodiscard]] auto dump() const -> std::string;
 
 private:

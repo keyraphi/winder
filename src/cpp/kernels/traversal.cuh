@@ -25,6 +25,7 @@ template <IsGeometry Geometry> struct WindingFieldParams {
   const float epsilon;
   const float scene_scale;
   const SceneNormalization norm;
+  PerPrimEpsConfig per_prim_eps{};
 };
 
 template <IsGeometry Geometry> struct WindingFieldGradWRTQueryParams {
@@ -45,6 +46,7 @@ template <IsGeometry Geometry> struct WindingFieldGradWRTQueryParams {
   const float epsilon;
   const float scene_scale;
   const SceneNormalization norm;
+  PerPrimEpsConfig per_prim_eps{};
 };
 
 template <IsGeometry Geometry>
@@ -76,6 +78,7 @@ struct WindingFieldGradWRTPointNormalParams {
   const float scene_scale;
   const SceneNormalization norm;
   bool compute_geometry;
+  PerPrimEpsConfig per_prim_eps{};
 };
 
 void winding_field_grad_wrt_point_normal(
@@ -101,6 +104,7 @@ struct WindingFieldGradWRTTriangleParams {
   const float scene_scale;
   const SceneNormalization norm;
   bool compute_geometry;
+  PerPrimEpsConfig per_prim_eps{};
 };
 
 void winding_field_grad_wrt_triangle(
@@ -126,6 +130,7 @@ template <IsGeometry Geometry, uint32_t D> struct PayloadFieldParams {
   float epsilon;
   float scene_scale;
   SceneNormalization norm;
+  PerPrimEpsConfig per_prim_eps{};
 };
 
 template <IsGeometry Geometry, uint32_t D>
@@ -149,6 +154,7 @@ struct PayloadFieldGradWRTQueryParams {
   float epsilon;
   float scene_scale;
   SceneNormalization norm;
+  PerPrimEpsConfig per_prim_eps{};
 };
 
 // ===========================================================================
@@ -177,6 +183,7 @@ template <uint32_t D> struct PayloadFieldGradWRTPointNormalParams {
   float epsilon;
   float scene_scale;
   SceneNormalization norm;
+  PerPrimEpsConfig per_prim_eps{};
 };
 
 template <uint32_t D> struct PayloadFieldGradWRTTriangleParams {
@@ -200,6 +207,7 @@ template <uint32_t D> struct PayloadFieldGradWRTTriangleParams {
   float epsilon;
   float scene_scale;
   SceneNormalization norm;
+  PerPrimEpsConfig per_prim_eps{};
 };
 
 template <IsGeometry Geometry, uint32_t D>
@@ -244,6 +252,7 @@ template <uint32_t D> struct PayloadFieldGradWRTPayloadPointNormalParams {
   float epsilon;
   float scene_scale;
   SceneNormalization norm;
+  PerPrimEpsConfig per_prim_eps{};
 };
 
 template <uint32_t D> struct PayloadFieldGradWRTPayloadTriangleParams {
@@ -265,6 +274,7 @@ template <uint32_t D> struct PayloadFieldGradWRTPayloadTriangleParams {
   float epsilon;
   float scene_scale;
   SceneNormalization norm;
+  PerPrimEpsConfig per_prim_eps{};
 };
 
 template <uint32_t D>
@@ -290,9 +300,11 @@ struct TwoStageGeometryView {
   const AABB *leaf_aabbs;
   const uint32_t *node_parents;
   const uint32_t *leaf_parents;
+  const uint32_t *nodes_child_count;
   const float *sorted_geometry;
   const uint32_t *to_internal;
   uint32_t node_count;
+  uint32_t max_bvh8_nodes;
   size_t count;
   SceneNormalization norm;
   cudaEvent_t built;
@@ -324,6 +336,7 @@ struct TwoStageAdjointParams {
   // set harm_rank_n = 3 to keep dL/dn the exact transpose of order-2 forward.
   uint32_t harm_rank = 5;
   uint32_t harm_rank_n = 5;
+  PerPrimEpsConfig per_prim_eps{};
 };
 
 void winding_field_adjoint_twostage_point_normal(
@@ -353,6 +366,7 @@ struct TwoStagePayloadParams {
   float *payload_gradients; // (N, payload_dim_user), original order
   float beta;
   float epsilon;
+  PerPrimEpsConfig per_prim_eps{};
 };
 constexpr uint32_t kTwoStagePayloadMaxDim = 8;
 

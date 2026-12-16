@@ -19,8 +19,9 @@ class MeshWindingField(nn.Module):
         indices: torch.Tensor,
         beta_forward: float = -1.0,
         beta_backward: float = -1.0,
-        epsilon: float = 0.0,
+        epsilon: float | torch.Tensor = 0.0,
         mode: ModeType = "fast",
+        epsilon_area_scale: float | torch.Tensor = 0.0,
     ):
         super().__init__()
         if not isinstance(vertices, nn.Parameter):
@@ -34,8 +35,9 @@ class MeshWindingField(nn.Module):
         self.register_buffer("indices", indices.clone().detach().to(torch.uint32))
         self.beta_forward: float = beta_forward
         self.beta_backward: float = beta_backward
-        self.epsilon: float = epsilon
+        self.epsilon: float | torch.Tensor = epsilon
         self.mode: ModeType = mode
+        self.epsilon_area_scale: float | torch.Tensor = epsilon_area_scale
 
     @override
     def forward(self, queries: torch.Tensor) -> torch.Tensor:
@@ -47,6 +49,7 @@ class MeshWindingField(nn.Module):
             beta_backward=self.beta_backward,
             epsilon=self.epsilon,
             mode=self.mode,
+            epsilon_area_scale=self.epsilon_area_scale,
         )
 
 
@@ -58,8 +61,9 @@ class TriangleWindingField(nn.Module):
         triangles: torch.Tensor,
         beta_forward: float = -1.0,
         beta_backward: float = -1.0,
-        epsilon: float = 0.0,
+        epsilon: float | torch.Tensor = 0.0,
         mode: ModeType = "fast",
+        epsilon_area_scale: float | torch.Tensor = 0.0,
     ):
         super().__init__()
         if not isinstance(triangles, nn.Parameter):
@@ -71,8 +75,9 @@ class TriangleWindingField(nn.Module):
 
         self.beta_forward: float = beta_forward
         self.beta_backward: float = beta_backward
-        self.epsilon: float = epsilon
+        self.epsilon: float | torch.Tensor = epsilon
         self.mode: ModeType = mode
+        self.epsilon_area_scale: float | torch.Tensor = epsilon_area_scale
 
     @override
     def forward(self, queries: torch.Tensor) -> torch.Tensor:
@@ -83,6 +88,7 @@ class TriangleWindingField(nn.Module):
             beta_backward=self.beta_backward,
             epsilon=self.epsilon,
             mode=self.mode,
+            epsilon_area_scale=self.epsilon_area_scale,
         )
 
 
@@ -95,10 +101,11 @@ class PointNormalWindingField(nn.Module):
         scaled_normals: torch.Tensor,
         beta_forward: float = -1.0,
         beta_backward: float = -1.0,
-        epsilon: float = 0.0,
+        epsilon: float | torch.Tensor = 0.0,
         mode: ModeType = "fast",
         adjoint_method: AdjointMethodType = "auto",
         exact_transpose: bool = False,
+        epsilon_area_scale: float | torch.Tensor = 0.0,
     ):
         super().__init__()
         if not isinstance(points, nn.Parameter):
@@ -115,10 +122,11 @@ class PointNormalWindingField(nn.Module):
 
         self.beta_forward: float = beta_forward
         self.beta_backward: float = beta_backward
-        self.epsilon: float = epsilon
+        self.epsilon: float | torch.Tensor = epsilon
         self.mode: ModeType = mode
         self.adjoint_method: AdjointMethodType = adjoint_method
         self.exact_transpose: bool = exact_transpose
+        self.epsilon_area_scale: float | torch.Tensor = epsilon_area_scale
 
     @override
     def forward(self, queries: torch.Tensor) -> torch.Tensor:
@@ -132,4 +140,5 @@ class PointNormalWindingField(nn.Module):
             mode=self.mode,
             adjoint_method=self.adjoint_method,
             exact_transpose=self.exact_transpose,
+            epsilon_area_scale=self.epsilon_area_scale,
         )

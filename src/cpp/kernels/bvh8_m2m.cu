@@ -1,7 +1,9 @@
 #include "aabb.h"
 #include "bvh8.h"
 #include "common.cuh"
+#include "geometry.h"
 #include "mat3x3.h"
+#include "soa.h"
 #include "taylor_coefficients.h"
 #include "tensor3.h"
 #include "vec3.h"
@@ -738,3 +740,131 @@ template void compute_internal_tailor_coefficients_m2m_backward_payload<128>(
     const BackwardPayloadTaylorCoefficients<128> *, const uint32_t *,
     const LeafPointers *, BackwardPayloadTaylorCoefficients<128> *,
     const uint32_t *, uint32_t, uint32_t *, const cudaStream_t &);
+
+// ===========================================================================
+// Per-primitive epsilon: leaf + BVH8 subtree max(reg_band) side-array builder
+// ===========================================================================
+
+template <IsGeometry Geometry>
+__global__ void compute_leaf_max_reg_band_kernel(
+    const SoAView<Geometry> sorted_geometry,
+    const uint32_t *__restrict__ to_internal, const uint32_t geometry_count,
+    const uint32_t leaf_count, const float norm_scale,
+    const float *__restrict__ per_prim_eps, const float area_scale,
+    float *__restrict__ sorted_eps, float *__restrict__ leaf_max_band) {
+  const uint32_t global_warp = (blockIdx.x * blockDim.x + threadIdx.x) / 32;
+  const uint32_t lane_id = threadIdx.x % 32;
+  if (global_warp >= leaf_count) {
+    return;
+  }
+  const uint32_t idx = global_warp * 32 + lane_id;
+  float my_band = 0.F;
+  if (idx < geometry_count) {
+    if (per_prim_eps != nullptr) {
+      const float eps_world = fmaxf(0.F, per_prim_eps[to_internal[idx]]);
+      sorted_eps[idx] = eps_world;
+      my_band =
+          Geometry::Context::reg_band_from_eps_length(eps_world * norm_scale);
+    } else if (area_scale > 0.F) {
+      const Geometry geom =
+          Geometry::load(sorted_geometry, idx, geometry_count);
+      const float eps_len = area_scale * geom.sqrt_area_norm();
+      my_band = Geometry::Context::reg_band_from_eps_length(eps_len);
+    }
+  }
+  // Warp max reduction
+  for (int offset = 16; offset > 0; offset >>= 1) {
+    my_band = fmaxf(my_band, __shfl_xor_sync(0xFFFFFFFF, my_band, offset));
+  }
+  if (lane_id == 0) {
+    leaf_max_band[global_warp] = my_band;
+  }
+}
+
+__global__ void propagate_node_max_reg_band_kernel(
+    const BVH8Node *__restrict__ nodes,
+    const uint32_t *__restrict__ internal_parent_map,
+    const uint32_t *__restrict__ leaf_parents,
+    const LeafPointers *__restrict__ leaf_pointers,
+    const uint32_t *__restrict__ nodes_child_count,
+    const float *__restrict__ leaf_max_band, const uint32_t leaf_count,
+    float *__restrict__ node_max_band, uint32_t *__restrict__ atomic_counters) {
+  const uint32_t leaf_idx = threadIdx.x + blockIdx.x * blockDim.x;
+  if (leaf_idx >= leaf_count) {
+    return;
+  }
+  uint32_t current_node_idx = leaf_parents[leaf_idx];
+  while (current_node_idx != 0xFFFFFFFF) {
+    const uint32_t expected_children = nodes_child_count[current_node_idx];
+    if (atomicAdd(&atomic_counters[current_node_idx], 1) <
+        expected_children - 1) {
+      return;
+    }
+    __threadfence();
+    const BVH8Node node = nodes[current_node_idx];
+    float max_b = 0.F;
+    uint32_t internal_child_count = 0;
+#pragma unroll
+    for (uint32_t i = 0; i < 8; ++i) {
+      const ChildType ct = node.getChildMeta(i);
+      if (ct == ChildType::EMPTY) {
+        continue;
+      }
+      if (ct == ChildType::LEAF) {
+        const uint32_t c_leaf = leaf_pointers[current_node_idx].indices[i];
+        max_b = fmaxf(max_b, leaf_max_band[c_leaf]);
+      } else {
+        const uint32_t c_node = node.child_base + internal_child_count;
+        internal_child_count++;
+        max_b = fmaxf(max_b, node_max_band[c_node]);
+      }
+    }
+    node_max_band[current_node_idx] = max_b;
+    __threadfence();
+    current_node_idx = internal_parent_map[current_node_idx];
+  }
+}
+
+template <IsGeometry Geometry>
+void build_bvh8_max_reg_band(
+    const BVH8Node *nodes, const uint32_t *internal_parent_map,
+    const uint32_t *leaf_parents, const LeafPointers *leaf_pointers,
+    const uint32_t *nodes_child_count, SoAView<Geometry> sorted_geometry,
+    const uint32_t *to_internal, uint32_t geometry_count, uint32_t leaf_count,
+    uint32_t max_bvh8_nodes, float norm_scale, const float *per_prim_eps,
+    float area_scale, float *sorted_eps, float *leaf_max_band,
+    float *node_max_band, uint32_t *atomic_counters, cudaStream_t stream) {
+  if (geometry_count == 0 || leaf_count == 0) {
+    return;
+  }
+  // 4 warps (128 threads) per block -> 4 leaves per block
+  constexpr uint32_t kWarpsPerBlock = 4;
+  const uint32_t leaf_blocks =
+      (leaf_count + kWarpsPerBlock - 1) / kWarpsPerBlock;
+  compute_leaf_max_reg_band_kernel<Geometry>
+      <<<leaf_blocks, kWarpsPerBlock * 32, 0, stream>>>(
+          sorted_geometry, to_internal, geometry_count, leaf_count, norm_scale,
+          per_prim_eps, area_scale, sorted_eps, leaf_max_band);
+  if (leaf_count > 1 && max_bvh8_nodes > 0) {
+    cudaMemsetAsync(atomic_counters, 0, max_bvh8_nodes * sizeof(uint32_t),
+                    stream);
+    const uint32_t threads = 128;
+    const uint32_t blocks = (leaf_count + threads - 1) / threads;
+    propagate_node_max_reg_band_kernel<<<blocks, threads, 0, stream>>>(
+        nodes, internal_parent_map, leaf_parents, leaf_pointers,
+        nodes_child_count, leaf_max_band, leaf_count, node_max_band,
+        atomic_counters);
+  }
+}
+
+template void build_bvh8_max_reg_band<Triangle>(
+    const BVH8Node *, const uint32_t *, const uint32_t *, const LeafPointers *,
+    const uint32_t *, SoAView<Triangle>, const uint32_t *, uint32_t, uint32_t,
+    uint32_t, float, const float *, float, float *, float *, float *,
+    uint32_t *, cudaStream_t);
+
+template void build_bvh8_max_reg_band<PointNormal>(
+    const BVH8Node *, const uint32_t *, const uint32_t *, const LeafPointers *,
+    const uint32_t *, SoAView<PointNormal>, const uint32_t *, uint32_t,
+    uint32_t, uint32_t, float, const float *, float, float *, float *, float *,
+    uint32_t *, cudaStream_t);

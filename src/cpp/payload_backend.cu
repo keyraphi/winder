@@ -86,6 +86,7 @@ PayloadFieldImpl<Geometry, D>::~PayloadFieldImpl() {
   FREE_IF(m_bvh8_leaf_pointers)
   FREE_IF(m_node_parents)
   FREE_IF(m_leaf_parents)
+  FREE_IF(m_nodes_child_count)
 #undef FREE_IF
 }
 
@@ -284,9 +285,11 @@ void PayloadFieldImpl<Geometry, D>::initialize_triangle_data(
 
   CUDA_CHECK(cudaFreeAsync(m2m_f32_coefficients, m_build_stream));
   CUDA_CHECK(cudaFreeAsync(atomic_counters, m_build_stream));
-  CUDA_CHECK(cudaFreeAsync(bvh8_internal_parent_map, m_build_stream));
-  CUDA_CHECK(cudaFreeAsync(bvh8_leaf_parents, m_build_stream));
-  CUDA_CHECK(cudaFreeAsync(bvh8_nodes_child_count, m_build_stream));
+  m_node_parents = bvh8_internal_parent_map;
+  m_leaf_parents = bvh8_leaf_parents;
+  m_nodes_child_count = bvh8_nodes_child_count;
+  m_node_count_host = bvh8_node_count;
+  m_max_bvh8_nodes = max_bvh8_nodes;
 
   CUDA_CHECK(
       cudaEventRecord(m_tree_construction_finished_event, m_build_stream));
@@ -445,8 +448,9 @@ void PayloadFieldImpl<Geometry, D>::initialize_point_data(const float *points,
   CUDA_CHECK(cudaFreeAsync(atomic_counters, m_build_stream));
   m_node_parents = bvh8_internal_parent_map;
   m_leaf_parents = bvh8_leaf_parents;
+  m_nodes_child_count = bvh8_nodes_child_count;
   m_node_count_host = bvh8_node_count;
-  CUDA_CHECK(cudaFreeAsync(bvh8_nodes_child_count, m_build_stream));
+  m_max_bvh8_nodes = max_bvh8_nodes;
 
   CUDA_CHECK(
       cudaEventRecord(m_tree_construction_finished_event, m_build_stream));
@@ -460,7 +464,9 @@ auto PayloadFieldImpl<Geometry, D>::evaluate(const float *queries,
                                              size_t query_count,
                                              float *out_payload, float beta,
                                              float epsilon, size_t stream,
-                                             const bool use_kahan) const
+                                             const bool use_kahan,
+                                             const float *per_prim_eps,
+                                             float eps_area_scale) const
     -> void {
   if (m_count == 0) {
     return;
@@ -496,6 +502,12 @@ auto PayloadFieldImpl<Geometry, D>::evaluate(const float *queries,
   float scene_scale = m_norm.scale;
 
   uint32_t leaf_count = (m_count + LEAF_SIZE - 1) / LEAF_SIZE;
+  ScopedPerPrimEps<Geometry> eps_buffers(
+      m_bvh8_nodes, m_node_parents, m_leaf_parents, m_bvh8_leaf_pointers,
+      m_nodes_child_count, SoAView<Geometry>{m_sorted_geometry, m_count},
+      m_to_internal, static_cast<uint32_t>(m_count), leaf_count,
+      m_max_bvh8_nodes, scene_scale, per_prim_eps, eps_area_scale,
+      compute_stream);
   uint32_t *global_counter;
   CUDA_CHECK(
       cudaMallocAsync(&global_counter, sizeof(uint32_t), compute_stream));
@@ -518,7 +530,8 @@ auto PayloadFieldImpl<Geometry, D>::evaluate(const float *queries,
       .beta = beta,
       .epsilon = epsilon,
       .scene_scale = scene_scale,
-      .norm = m_norm};
+      .norm = m_norm,
+      .per_prim_eps = eps_buffers.config};
 
   payload_field<Geometry, D>(params, m_device, compute_stream, use_kahan);
 
@@ -533,7 +546,8 @@ template <IsGeometry Geometry, uint32_t D>
 auto PayloadFieldImpl<Geometry, D>::query_gradients(
     const float *grad_output, const float *queries, size_t query_count,
     float *out_query_gradients, float beta, float epsilon, size_t stream,
-    const bool use_kahan) const -> void {
+    const bool use_kahan, const float *per_prim_eps, float eps_area_scale) const
+    -> void {
   if (m_count == 0) {
     return;
   }
@@ -568,6 +582,12 @@ auto PayloadFieldImpl<Geometry, D>::query_gradients(
   epsilon = std::max(0.F, epsilon);
   float scene_scale = m_norm.scale;
   uint32_t leaf_count = (m_count + LEAF_SIZE - 1) / LEAF_SIZE;
+  ScopedPerPrimEps<Geometry> eps_buffers(
+      m_bvh8_nodes, m_node_parents, m_leaf_parents, m_bvh8_leaf_pointers,
+      m_nodes_child_count, SoAView<Geometry>{m_sorted_geometry, m_count},
+      m_to_internal, static_cast<uint32_t>(m_count), leaf_count,
+      m_max_bvh8_nodes, scene_scale, per_prim_eps, eps_area_scale,
+      compute_stream);
   uint32_t *global_counter;
   CUDA_CHECK(
       cudaMallocAsync(&global_counter, sizeof(uint32_t), compute_stream));
@@ -591,7 +611,8 @@ auto PayloadFieldImpl<Geometry, D>::query_gradients(
       .beta = beta,
       .epsilon = epsilon,
       .scene_scale = scene_scale,
-      .norm = m_norm};
+      .norm = m_norm,
+      .per_prim_eps = eps_buffers.config};
 
   payload_field_grad_wrt_queries<Geometry, D>(params, m_device, compute_stream,
                                               use_kahan);
@@ -1064,8 +1085,8 @@ auto PayloadFieldImpl<Geometry, D>::dump() const -> std::string {
 template <IsGeometry Geometry, uint32_t D>
 auto PayloadFieldImpl<Geometry, D>::payload_gradients(
     const float *grad_output, const float *queries, size_t query_count,
-    float *out_gradients, float beta, float epsilon, size_t stream) const
-    -> void
+    float *out_gradients, float beta, float epsilon, size_t stream,
+    const float *per_prim_eps, float eps_area_scale) const -> void
   requires std::is_same_v<Geometry, PointNormal>
 {
   if (m_payload_dim_user > kTwoStagePayloadMaxDim) {
@@ -1123,7 +1144,14 @@ auto PayloadFieldImpl<Geometry, D>::payload_gradients(
   }
   epsilon = std::max(0.F, epsilon);
 
+  const uint32_t leaf_count = (m_count + LEAF_SIZE - 1) / LEAF_SIZE;
   const auto view = twostage_view();
+  ScopedPerPrimEps<PointNormal> eps_buffers(
+      view.bvh8_nodes, view.node_parents, view.leaf_parents,
+      view.bvh8_leaf_pointers, view.nodes_child_count,
+      SoAView<PointNormal>{view.sorted_geometry, view.count}, view.to_internal,
+      static_cast<uint32_t>(m_count), leaf_count, view.max_bvh8_nodes,
+      view.norm.scale, per_prim_eps, eps_area_scale, compute_stream);
   TwoStagePayloadParams ts{
       .sorted_queries =
           SoAView<Vec3>{.base_ptr = sorted_queries, .stride = query_count},
@@ -1144,7 +1172,8 @@ auto PayloadFieldImpl<Geometry, D>::payload_gradients(
       .norm = view.norm,
       .payload_gradients = out_gradients,
       .beta = beta,
-      .epsilon = epsilon};
+      .epsilon = epsilon,
+      .per_prim_eps = eps_buffers.config};
   payload_field_adjoint_twostage_point_normal(ts, m_device, compute_stream);
 
   CUDA_CHECK(cudaFreeAsync(sorted_queries, compute_stream));

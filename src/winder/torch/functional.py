@@ -97,6 +97,66 @@ def _eps_value(epsilon) -> float:
     return float(epsilon)
 
 
+def _prepare_eps(epsilon, epsilon_area_scale, n_prims: int):
+    """Normalize scalar/(N,) epsilon and scalar epsilon_area_scale for C++ calls.
+
+    Returns ``(eps_arg, eps_grad_shape, eps_orig_shape, area_scale_val,
+    area_scale_orig_shape)``.
+    """
+    area_scale_orig_shape = (
+        tuple(epsilon_area_scale.shape) if torch.is_tensor(epsilon_area_scale) else None
+    )
+    area_scale_val = (
+        float(epsilon_area_scale.detach().item())
+        if torch.is_tensor(epsilon_area_scale)
+        else float(epsilon_area_scale)
+    )
+    if torch.is_tensor(epsilon):
+        eps_orig_shape = tuple(epsilon.shape)
+        if epsilon.ndim == 0 or (epsilon.ndim == 1 and epsilon.numel() == 1 and n_prims != 1):
+            return (
+                float(epsilon.detach().item()),
+                (1,),
+                eps_orig_shape,
+                area_scale_val,
+                area_scale_orig_shape,
+            )
+        if epsilon.ndim == 1 and epsilon.shape[0] == n_prims:
+            # For N == 1, a 1-D tensor (1,) is identical whether passed as
+            # per-primitive array or scalar; if area_scale > 0 and eps == 0,
+            # pass scalar 0.0 so C++ does not reject mutual exclusivity.
+            if n_prims == 1 and area_scale_val > 0.0 and float(epsilon.detach().item()) == 0.0:
+                return (
+                    0.0,
+                    (1,),
+                    eps_orig_shape,
+                    area_scale_val,
+                    area_scale_orig_shape,
+                )
+            return (
+                _c(epsilon.detach().to(dtype=torch.float32)),
+                (n_prims,),
+                eps_orig_shape,
+                area_scale_val,
+                area_scale_orig_shape,
+            )
+        # Let C++ raise a descriptive shape/device error for invalid tensors
+        return (
+            _c(epsilon.detach().to(dtype=torch.float32)),
+            (n_prims,),
+            eps_orig_shape,
+            area_scale_val,
+            area_scale_orig_shape,
+        )
+    return (
+        float(epsilon),
+        (1,),
+        None,
+        area_scale_val,
+        area_scale_orig_shape,
+    )
+
+
 def _c(t: torch.Tensor) -> torch.Tensor:
     return t.contiguous()
 
@@ -130,18 +190,35 @@ class _WindingMesh(torch.autograd.Function):
         beta_backward,
         epsilon,
         mode,
+        epsilon_area_scale,
     ):
         ctx.save_for_backward(vertices, triangle_indices, queries)
         ctx.beta_backward = beta_backward
-        ctx.epsilon_value = _eps_value(epsilon)
+        n_prims = int(triangle_indices.shape[0])
+        (
+            eps_arg,
+            eps_grad_shape,
+            eps_orig_shape,
+            area_scale_val,
+            area_scale_orig_shape,
+        ) = _prepare_eps(epsilon, epsilon_area_scale, n_prims)
+        ctx.eps_arg = eps_arg
+        ctx.eps_grad_shape = eps_grad_shape
+        ctx.eps_orig_shape = eps_orig_shape
+        ctx.area_scale_val = area_scale_val
+        ctx.area_scale_orig_shape = area_scale_orig_shape
         ctx.mode = mode
-        eps_val = ctx.epsilon_value
         stream = _stream()
         out = _empty(queries.shape[0], queries)
         if mode == "fast":
             engine = WindingField(_c(vertices), _c(triangle_indices), stream=stream)
             engine.evaluate(
-                _c(queries), out, beta=beta_forward, epsilon=eps_val, stream=stream
+                _c(queries),
+                out,
+                beta=beta_forward,
+                epsilon=eps_arg,
+                stream=stream,
+                epsilon_area_scale=area_scale_val,
             )
         else:
             brute_force_winding_numbers_mesh(
@@ -149,9 +226,10 @@ class _WindingMesh(torch.autograd.Function):
                 _c(triangle_indices),
                 _c(queries),
                 out,
-                eps_val,
+                eps_arg,
                 stream,
                 True,
+                area_scale_val,
             )
         return out
 
@@ -160,16 +238,23 @@ class _WindingMesh(torch.autograd.Function):
         vertices, triangle_indices, queries = ctx.saved_tensors
         stream = _stream()
         grad_output = _c(grad_output)
-        epsilon = ctx.epsilon_value
+        eps_arg = ctx.eps_arg
+        area_scale = ctx.area_scale_val
         beta = ctx.beta_backward
-        need_v, need_q, need_eps = _need(ctx, 0), _need(ctx, 2), _need(ctx, 5)
+        need_v, need_q, need_eps, need_as = (
+            _need(ctx, 0),
+            _need(ctx, 2),
+            _need(ctx, 5),
+            _need(ctx, 7),
+        )
         grad_v = _zeros(vertices.shape, vertices) if need_v else None
         grad_q = _zeros(queries.shape, queries) if need_q else None
-        grad_eps = _zeros((1,), queries) if need_eps else None
+        grad_eps = None
+        grad_as = None
         if ctx.mode == "fast":
-            if need_v or need_eps:
+            if need_v or need_eps or need_as:
                 v = grad_v if need_v else _zeros(vertices.shape, vertices)
-                e = grad_eps if need_eps else _zeros((1,), queries)
+                e = _zeros(ctx.eps_grad_shape, queries)
                 adj = WindingFieldAdjoint(_c(queries), grad_output, stream=stream)
                 adj.mesh_gradients(
                     _c(vertices),
@@ -177,9 +262,22 @@ class _WindingMesh(torch.autograd.Function):
                     v,
                     e,
                     beta=beta,
-                    epsilon=_eps_value(epsilon),
+                    epsilon=eps_arg,
                     stream=stream,
+                    epsilon_area_scale=area_scale,
                 )
+                if need_eps:
+                    grad_eps = (
+                        e.reshape(ctx.eps_orig_shape)
+                        if ctx.eps_orig_shape is not None
+                        else e
+                    )
+                if need_as:
+                    grad_as = (
+                        e.reshape(ctx.area_scale_orig_shape)
+                        if ctx.area_scale_orig_shape is not None
+                        else e
+                    )
             if need_q:
                 wf = WindingField(_c(vertices), _c(triangle_indices), stream=stream)
                 wf.query_gradients(
@@ -187,13 +285,14 @@ class _WindingMesh(torch.autograd.Function):
                     _c(queries),
                     grad_q,
                     beta=beta,
-                    epsilon=_eps_value(epsilon),
+                    epsilon=eps_arg,
                     stream=stream,
+                    epsilon_area_scale=area_scale,
                 )
         else:
-            if need_v or need_eps:
+            if need_v or need_eps or need_as:
                 v = grad_v if need_v else _zeros(vertices.shape, vertices)
-                e = grad_eps if need_eps else _zeros((1,), queries)
+                e = _zeros(ctx.eps_grad_shape, queries)
                 brute_force_winding_number_grad_wrt_geometry_mesh(
                     grad_output,
                     _c(vertices),
@@ -201,9 +300,22 @@ class _WindingMesh(torch.autograd.Function):
                     _c(queries),
                     v,
                     e,
-                    epsilon=_eps_value(epsilon),
+                    epsilon=eps_arg,
                     stream=stream,
+                    epsilon_area_scale=area_scale,
                 )
+                if need_eps:
+                    grad_eps = (
+                        e.reshape(ctx.eps_orig_shape)
+                        if ctx.eps_orig_shape is not None
+                        else e
+                    )
+                if need_as:
+                    grad_as = (
+                        e.reshape(ctx.area_scale_orig_shape)
+                        if ctx.area_scale_orig_shape is not None
+                        else e
+                    )
             if need_q:
                 brute_force_winding_numbers_grad_wrt_queries_mesh(
                     grad_output,
@@ -211,10 +323,11 @@ class _WindingMesh(torch.autograd.Function):
                     _c(triangle_indices),
                     _c(queries),
                     grad_q,
-                    epsilon=_eps_value(epsilon),
+                    epsilon=eps_arg,
                     stream=stream,
+                    epsilon_area_scale=area_scale,
                 )
-        return grad_v, None, grad_q, None, None, grad_eps, None
+        return grad_v, None, grad_q, None, None, grad_eps, None, grad_as
 
 
 def winding_mesh(
@@ -226,6 +339,7 @@ def winding_mesh(
     beta_backward: float = -1.0,
     epsilon: float | torch.Tensor = 0.0,
     mode: ModeType = "fast",
+    epsilon_area_scale: float | torch.Tensor = 0.0,
 ) -> torch.Tensor:
     r"""Differentiable scalar winding number for an indexed triangle mesh.
 
@@ -246,12 +360,21 @@ def winding_mesh(
         ``-1`` = calibrated per-pass library default). Default ``-1.0``.
     epsilon : float or torch.Tensor, optional
         Regularization length in **world-space units** (independent of scene
-        bounding-box size), softens singularities without changing topology;
-        ``<= 0`` disables. Use :func:`winder.relative_epsilon` to initialize
-        from a bounding-box fraction once before optimization. Default ``0.0``.
+        bounding-box size), softens singularities without changing topology.
+        Accepts either a scalar float/0-D tensor (``<= 0`` disables) or a
+        1-D ``(N,)`` float32 CUDA tensor specifying an independent radius
+        ``epsilon[i]`` per triangle (returning ``(N,)`` gradient). Use
+        :func:`winder.relative_epsilon` to initialize a scalar from a
+        bounding-box fraction once before optimization. Default ``0.0``.
     mode : {"fast", "brute_force"}, optional
         ``"fast"`` BVH accelerated :math:`O(M\log N)`; ``"brute_force"`` exact
         :math:`O(M\cdot N)`. Default ``"fast"``.
+    epsilon_area_scale : float or torch.Tensor, optional
+        Zero-extra-memory area-derived per-primitive regularization mode: when
+        ``> 0``, triangle ``i`` uses :math:`\varepsilon_i = c\sqrt{A_i}` with
+        exact chain-rule gradients flowing into ``vertices`` and scalar
+        ``epsilon_area_scale``. Mutually exclusive with ``epsilon > 0`` or a
+        per-primitive ``epsilon`` tensor. Default ``0.0``.
 
     Returns
     -------
@@ -260,11 +383,19 @@ def winding_mesh(
 
     Notes
     -----
-    Gradients flow to ``vertices``, ``queries``, and scalar ``epsilon`` w.r.t.
-    your loss. Per-triangle payloads are a separate :func:`payload_mesh`.
+    Gradients flow to ``vertices``, ``queries``, scalar or per-primitive
+    ``epsilon``, and ``epsilon_area_scale`` w.r.t. your loss. Per-triangle
+    payloads are a separate :func:`payload_mesh`.
     """
     return _WindingMesh.apply(
-        vertices, triangle_indices, queries, beta_forward, beta_backward, epsilon, mode
+        vertices,
+        triangle_indices,
+        queries,
+        beta_forward,
+        beta_backward,
+        epsilon,
+        mode,
+        epsilon_area_scale,
     )
 
 
@@ -272,10 +403,31 @@ class _WindingTriangles(torch.autograd.Function):
     """Autograd: scalar winding number for an explicit triangle soup."""
 
     @staticmethod
-    def forward(ctx, triangles, queries, beta_forward, beta_backward, epsilon, mode):
+    def forward(
+        ctx,
+        triangles,
+        queries,
+        beta_forward,
+        beta_backward,
+        epsilon,
+        mode,
+        epsilon_area_scale,
+    ):
         ctx.save_for_backward(triangles, queries)
         ctx.beta_backward = beta_backward
-        ctx.epsilon_value = _eps_value(epsilon)
+        n_prims = int(triangles.shape[0])
+        (
+            eps_arg,
+            eps_grad_shape,
+            eps_orig_shape,
+            area_scale_val,
+            area_scale_orig_shape,
+        ) = _prepare_eps(epsilon, epsilon_area_scale, n_prims)
+        ctx.eps_arg = eps_arg
+        ctx.eps_grad_shape = eps_grad_shape
+        ctx.eps_orig_shape = eps_orig_shape
+        ctx.area_scale_val = area_scale_val
+        ctx.area_scale_orig_shape = area_scale_orig_shape
         ctx.mode = mode
         stream = _stream()
         out = _empty(queries.shape[0], queries)
@@ -285,12 +437,19 @@ class _WindingTriangles(torch.autograd.Function):
                 _c(queries),
                 out,
                 beta=beta_forward,
-                epsilon=_eps_value(epsilon),
+                epsilon=eps_arg,
                 stream=stream,
+                epsilon_area_scale=area_scale_val,
             )
         else:
             brute_force_winding_numbers_triangle_soup(
-                _c(triangles), _c(queries), out, _eps_value(epsilon), stream, True
+                _c(triangles),
+                _c(queries),
+                out,
+                eps_arg,
+                stream,
+                True,
+                area_scale_val,
             )
         return out
 
@@ -298,27 +457,46 @@ class _WindingTriangles(torch.autograd.Function):
     def backward(ctx, grad_output):
         triangles, queries = ctx.saved_tensors
         stream = _stream()
-        sh = stream
         g = _c(grad_output)
-        epsilon = ctx.epsilon_value
+        eps_arg = ctx.eps_arg
+        area_scale = ctx.area_scale_val
         beta = ctx.beta_backward
-        need_t, need_q, need_eps = _need(ctx, 0), _need(ctx, 1), _need(ctx, 4)
+        need_t, need_q, need_eps, need_as = (
+            _need(ctx, 0),
+            _need(ctx, 1),
+            _need(ctx, 4),
+            _need(ctx, 6),
+        )
         grad_t = _zeros(triangles.shape, triangles) if need_t else None
         grad_q = _zeros(queries.shape, queries) if need_q else None
-        grad_eps = _zeros((1,), queries) if need_eps else None
+        grad_eps = None
+        grad_as = None
         if ctx.mode == "fast":
-            if need_t or need_eps:
+            if need_t or need_eps or need_as:
                 t = grad_t if need_t else _zeros(triangles.shape, triangles)
-                e = grad_eps if need_eps else _zeros((1,), queries)
+                e = _zeros(ctx.eps_grad_shape, queries)
                 adj = WindingFieldAdjoint(_c(queries), g, stream=stream)
                 adj.triangle_gradients(
                     _c(triangles),
                     t,
                     e,
                     beta=beta,
-                    epsilon=_eps_value(epsilon),
+                    epsilon=eps_arg,
                     stream=stream,
+                    epsilon_area_scale=area_scale,
                 )
+                if need_eps:
+                    grad_eps = (
+                        e.reshape(ctx.eps_orig_shape)
+                        if ctx.eps_orig_shape is not None
+                        else e
+                    )
+                if need_as:
+                    grad_as = (
+                        e.reshape(ctx.area_scale_orig_shape)
+                        if ctx.area_scale_orig_shape is not None
+                        else e
+                    )
             if need_q:
                 wf = WindingField(_c(triangles), stream=stream)
                 wf.query_gradients(
@@ -326,32 +504,47 @@ class _WindingTriangles(torch.autograd.Function):
                     _c(queries),
                     grad_q,
                     beta=beta,
-                    epsilon=_eps_value(epsilon),
+                    epsilon=eps_arg,
                     stream=stream,
+                    epsilon_area_scale=area_scale,
                 )
         else:
-            if need_t or need_eps:
+            if need_t or need_eps or need_as:
                 t = grad_t if need_t else _zeros(triangles.shape, triangles)
-                e = grad_eps if need_eps else _zeros((1,), queries)
+                e = _zeros(ctx.eps_grad_shape, queries)
                 brute_force_winding_number_grad_wrt_geometry_triangle_soup(
                     g,
                     _c(triangles),
                     _c(queries),
                     t,
                     e,
-                    epsilon=_eps_value(epsilon),
+                    epsilon=eps_arg,
                     stream=stream,
+                    epsilon_area_scale=area_scale,
                 )
+                if need_eps:
+                    grad_eps = (
+                        e.reshape(ctx.eps_orig_shape)
+                        if ctx.eps_orig_shape is not None
+                        else e
+                    )
+                if need_as:
+                    grad_as = (
+                        e.reshape(ctx.area_scale_orig_shape)
+                        if ctx.area_scale_orig_shape is not None
+                        else e
+                    )
             if need_q:
                 brute_force_winding_numbers_grad_wrt_queries_triangle_soup(
                     g,
                     _c(triangles),
                     _c(queries),
                     grad_q,
-                    epsilon=_eps_value(epsilon),
+                    epsilon=eps_arg,
                     stream=stream,
+                    epsilon_area_scale=area_scale,
                 )
-        return grad_t, grad_q, None, None, grad_eps, None
+        return grad_t, grad_q, None, None, grad_eps, None, grad_as
 
 
 def winding_triangles(
@@ -362,6 +555,7 @@ def winding_triangles(
     beta_backward: float = -1.0,
     epsilon: float | torch.Tensor = 0.0,
     mode: ModeType = "fast",
+    epsilon_area_scale: float | torch.Tensor = 0.0,
 ) -> torch.Tensor:
     r"""Differentiable scalar winding number for an explicit triangle soup.
 
@@ -372,7 +566,7 @@ def winding_triangles(
         counter-clockwise seen from the front. No shared-vertex connectivity.
     queries : torch.Tensor
         ``(M, 3)`` float32 CUDA evaluation positions.
-    beta_forward, beta_backward, epsilon, mode
+    beta_forward, beta_backward, epsilon, mode, epsilon_area_scale
         See :func:`winding_mesh`.
 
     Returns
@@ -383,10 +577,17 @@ def winding_triangles(
     Notes
     -----
     Gradients flow to **each triangle's 3 vertices independently**, ``queries``,
-    and ``epsilon``. (For shared-vertex meshes use :func:`winding_mesh`.)
+    scalar or per-triangle ``epsilon``, and ``epsilon_area_scale``.
+    (For shared-vertex meshes use :func:`winding_mesh`.)
     """
     return _WindingTriangles.apply(
-        triangles, queries, beta_forward, beta_backward, epsilon, mode
+        triangles,
+        queries,
+        beta_forward,
+        beta_backward,
+        epsilon,
+        mode,
+        epsilon_area_scale,
     )
 
 
@@ -405,10 +606,23 @@ class _WindingPointNormals(torch.autograd.Function):
         mode,
         adjoint_method,
         exact_transpose,
+        epsilon_area_scale,
     ):
         ctx.save_for_backward(points, scaled_normals, queries)
         ctx.beta_backward = beta_backward
-        ctx.epsilon_value = _eps_value(epsilon)
+        n_prims = int(points.shape[0])
+        (
+            eps_arg,
+            eps_grad_shape,
+            eps_orig_shape,
+            area_scale_val,
+            area_scale_orig_shape,
+        ) = _prepare_eps(epsilon, epsilon_area_scale, n_prims)
+        ctx.eps_arg = eps_arg
+        ctx.eps_grad_shape = eps_grad_shape
+        ctx.eps_orig_shape = eps_orig_shape
+        ctx.area_scale_val = area_scale_val
+        ctx.area_scale_orig_shape = area_scale_orig_shape
         ctx.mode = mode
         ctx.adjoint_method = adjoint_method
         ctx.exact_transpose = exact_transpose
@@ -421,12 +635,19 @@ class _WindingPointNormals(torch.autograd.Function):
                 _c(queries),
                 out,
                 beta=beta_forward,
-                epsilon=_eps_value(epsilon),
+                epsilon=eps_arg,
                 stream=stream,
+                epsilon_area_scale=area_scale_val,
             )
             if torch.is_grad_enabled() and any(
                 torch.is_tensor(t) and t.requires_grad
-                for t in (points, scaled_normals, queries, epsilon)
+                for t in (
+                    points,
+                    scaled_normals,
+                    queries,
+                    epsilon,
+                    epsilon_area_scale,
+                )
             ):
                 ctx.engine = engine
         else:
@@ -435,9 +656,10 @@ class _WindingPointNormals(torch.autograd.Function):
                 _c(scaled_normals),
                 _c(queries),
                 out,
-                _eps_value(epsilon),
+                eps_arg,
                 stream,
                 True,
+                area_scale_val,
             )
         return out
 
@@ -446,32 +668,37 @@ class _WindingPointNormals(torch.autograd.Function):
         points, scaled_normals, queries = ctx.saved_tensors
         stream = _stream()
         g = _c(grad_output)
-        eps_val = ctx.epsilon_value
+        eps_arg = ctx.eps_arg
+        area_scale = ctx.area_scale_val
         beta = ctx.beta_backward
-        need_p, need_n, need_q, need_eps = (
+        need_p, need_n, need_q, need_eps, need_as = (
             _need(ctx, 0),
             _need(ctx, 1),
             _need(ctx, 2),
             _need(ctx, 5),
+            _need(ctx, 9),
         )
         n = points.shape[0]
         m = queries.shape[0]
         grad_p = _zeros(points.shape, points) if need_p else None
         grad_n = _zeros(scaled_normals.shape, scaled_normals) if need_n else None
         grad_q = _zeros(queries.shape, queries) if need_q else None
-        grad_eps = _zeros((1,), queries) if need_eps else None
+        grad_eps = None
+        grad_as = None
         if ctx.mode == "fast":
             wf = ctx.engine
-            if need_p or need_n or need_eps:
-                if not (need_p or need_n) and need_eps:
+            if need_p or need_n or need_eps or need_as:
+                e = _zeros(ctx.eps_grad_shape, queries)
+                if not (need_p or need_n) and (need_eps or need_as):
                     adj = WindingFieldAdjoint(_c(queries), g, stream=stream)
                     adj.point_normal_epsilon_gradient(
                         _c(points),
                         _c(scaled_normals),
-                        grad_eps,
+                        e,
                         beta=beta,
-                        epsilon=eps_val,
+                        epsilon=eps_arg,
                         stream=stream,
+                        epsilon_area_scale=area_scale,
                     )
                 else:
                     use_ts = ctx.adjoint_method == "twostage" or (
@@ -479,7 +706,6 @@ class _WindingPointNormals(torch.autograd.Function):
                         and _should_use_twostage_winding(n, m, wf is not None)
                     )
                     both = _zeros((n, 2, 3), points)
-                    e = grad_eps if need_eps else _zeros((1,), queries)
                     if use_ts:
                         if wf is None:
                             wf = WindingField(
@@ -491,9 +717,10 @@ class _WindingPointNormals(torch.autograd.Function):
                             both,
                             e,
                             beta=beta,
-                            epsilon=eps_val,
+                            epsilon=eps_arg,
                             stream=stream,
                             exact_transpose=ctx.exact_transpose,
+                            epsilon_area_scale=area_scale,
                         )
                     else:
                         adj = WindingFieldAdjoint(_c(queries), g, stream=stream)
@@ -503,14 +730,27 @@ class _WindingPointNormals(torch.autograd.Function):
                             both,
                             e,
                             beta=beta,
-                            epsilon=eps_val,
+                            epsilon=eps_arg,
                             stream=stream,
                             method="reversed",
+                            epsilon_area_scale=area_scale,
                         )
                     if need_p:
                         grad_p = both[:, 1, :].contiguous()  # dL/d(point)
                     if need_n:
                         grad_n = both[:, 0, :].contiguous()  # dL/d(scaled_normal)
+                if need_eps:
+                    grad_eps = (
+                        e.reshape(ctx.eps_orig_shape)
+                        if ctx.eps_orig_shape is not None
+                        else e
+                    )
+                if need_as:
+                    grad_as = (
+                        e.reshape(ctx.area_scale_orig_shape)
+                        if ctx.area_scale_orig_shape is not None
+                        else e
+                    )
             if need_q:
                 if wf is None:
                     wf = WindingField(_c(points), _c(scaled_normals), stream=stream)
@@ -519,13 +759,14 @@ class _WindingPointNormals(torch.autograd.Function):
                     _c(queries),
                     grad_q,
                     beta=beta,
-                    epsilon=eps_val,
+                    epsilon=eps_arg,
                     stream=stream,
+                    epsilon_area_scale=area_scale,
                 )
         else:
-            if need_p or need_n or need_eps:
+            if need_p or need_n or need_eps or need_as:
                 both = _zeros((n, 2, 3), points)
-                e = grad_eps if need_eps else _zeros((1,), queries)
+                e = _zeros(ctx.eps_grad_shape, queries)
                 brute_force_winding_number_grad_wrt_geometry_point_normal(
                     g,
                     _c(points),
@@ -533,13 +774,26 @@ class _WindingPointNormals(torch.autograd.Function):
                     _c(queries),
                     both,
                     e,
-                    epsilon=eps_val,
+                    epsilon=eps_arg,
                     stream=stream,
+                    epsilon_area_scale=area_scale,
                 )
                 if need_p:
                     grad_p = both[:, 1, :].contiguous()
                 if need_n:
                     grad_n = both[:, 0, :].contiguous()
+                if need_eps:
+                    grad_eps = (
+                        e.reshape(ctx.eps_orig_shape)
+                        if ctx.eps_orig_shape is not None
+                        else e
+                    )
+                if need_as:
+                    grad_as = (
+                        e.reshape(ctx.area_scale_orig_shape)
+                        if ctx.area_scale_orig_shape is not None
+                        else e
+                    )
             if need_q:
                 brute_force_winding_numbers_grad_wrt_queries_point_normal(
                     g,
@@ -547,10 +801,22 @@ class _WindingPointNormals(torch.autograd.Function):
                     _c(scaled_normals),
                     _c(queries),
                     grad_q,
-                    epsilon=eps_val,
+                    epsilon=eps_arg,
                     stream=stream,
+                    epsilon_area_scale=area_scale,
                 )
-        return grad_p, grad_n, grad_q, None, None, grad_eps, None, None, None
+        return (
+            grad_p,
+            grad_n,
+            grad_q,
+            None,
+            None,
+            grad_eps,
+            None,
+            None,
+            None,
+            grad_as,
+        )
 
 
 def winding_point_normals(
@@ -564,6 +830,7 @@ def winding_point_normals(
     mode: ModeType = "fast",
     adjoint_method: AdjointMethodType = "auto",
     exact_transpose: bool = False,
+    epsilon_area_scale: float | torch.Tensor = 0.0,
 ) -> torch.Tensor:
     r"""Differentiable scalar winding number for an oriented point cloud.
 
@@ -579,9 +846,10 @@ def winding_point_normals(
     beta_forward, beta_backward : float, optional
         Barnes-Hut accuracy; ``-1`` = calibrated library default per method.
         Default ``-1.0``.
-    epsilon : float, optional
-        Regularization scale; ``<0`` = library default (1/250); ``0`` disables
-        regularization. Default ``-1.0``.
+    epsilon : float or torch.Tensor, optional
+        Regularization length in world-space units: scalar float/0-D tensor
+        (``<= 0`` disables) or ``(N,)`` float32 CUDA tensor for per-point
+        smoothing radii (returning ``(N,)`` gradient). Default ``0.0``.
     mode : {"fast", "brute_force"}, optional
         Backend. Default ``"fast"``.
     adjoint_method : {"auto", "reversed", "twostage"}, optional
@@ -592,6 +860,12 @@ def winding_point_normals(
         Two-stage only: restrict ``dL/d(scaled_normals)`` to rank 3 (exact
         transpose of order-2 forward) instead of full harmonic rank 5.
         Default ``False``.
+    epsilon_area_scale : float or torch.Tensor, optional
+        Zero-extra-memory area-derived per-point regularization: when ``> 0``,
+        point ``i`` uses :math:`\varepsilon_i = c\sqrt{\|n_i\|}` with exact
+        chain-rule gradients flowing into ``scaled_normals`` and scalar
+        ``epsilon_area_scale``. Mutually exclusive with ``epsilon > 0`` or a
+        per-point ``epsilon`` tensor. Default ``0.0``.
 
     Returns
     -------
@@ -600,7 +874,8 @@ def winding_point_normals(
 
     Notes
     -----
-    Gradients flow to ``points``, ``scaled_normals``, ``queries``, ``epsilon``.
+    Gradients flow to ``points``, ``scaled_normals``, ``queries``, scalar or
+    per-point ``epsilon``, and ``epsilon_area_scale``.
     Output order internally: ``point_normal_gradients`` returns
     ``[i,0]=dL/d(scaled_normal)``, ``[i,1]=dL/d(point)``; this wrapper unpacks
     them correctly.
@@ -616,6 +891,7 @@ def winding_point_normals(
         mode,
         adjoint_method,
         exact_transpose,
+        epsilon_area_scale,
     )
 
 
@@ -637,14 +913,26 @@ class _PayloadMesh(torch.autograd.Function):
         epsilon,
         mode,
         use_kahan,
+        epsilon_area_scale,
     ):
         ctx.save_for_backward(vertices, triangle_indices, payload, queries)
         ctx.beta_backward = beta_backward
-        ctx.epsilon_value = _eps_value(epsilon)
+        n_prims = int(triangle_indices.shape[0])
+        (
+            eps_arg,
+            eps_grad_shape,
+            eps_orig_shape,
+            area_scale_val,
+            area_scale_orig_shape,
+        ) = _prepare_eps(epsilon, epsilon_area_scale, n_prims)
+        ctx.eps_arg = eps_arg
+        ctx.eps_grad_shape = eps_grad_shape
+        ctx.eps_orig_shape = eps_orig_shape
+        ctx.area_scale_val = area_scale_val
+        ctx.area_scale_orig_shape = area_scale_orig_shape
         ctx.mode = mode
         ctx.use_kahan = use_kahan
         stream = _stream()
-        sh = stream
         D = payload.shape[1]
         out = _empty((queries.shape[0], D), queries)
         if mode == "fast":
@@ -655,9 +943,10 @@ class _PayloadMesh(torch.autograd.Function):
                 _c(queries),
                 out,
                 beta=beta_forward,
-                epsilon=_eps_value(epsilon),
+                epsilon=eps_arg,
                 stream=stream,
                 use_kahan=use_kahan,
+                epsilon_area_scale=area_scale_val,
             )
         else:
             brute_force_payload_field_mesh(
@@ -666,9 +955,10 @@ class _PayloadMesh(torch.autograd.Function):
                 _c(payload),
                 _c(queries),
                 out,
-                _eps_value(epsilon),
+                eps_arg,
                 stream,
                 use_kahan,
+                area_scale_val,
             )
         return out
 
@@ -676,28 +966,27 @@ class _PayloadMesh(torch.autograd.Function):
     def backward(ctx, grad_output):
         vertices, triangle_indices, payload, queries = ctx.saved_tensors
         stream = _stream()
-        sh = stream
         g = _c(grad_output)
-        epsilon = ctx.epsilon_value
+        eps_arg = ctx.eps_arg
+        area_scale = ctx.area_scale_val
         beta = ctx.beta_backward
         kahan = ctx.use_kahan
-        need_v, need_q, need_p, need_eps, need_payload_grad = (
+        need_v, need_q, need_eps, need_payload_grad, need_as = (
             _need(ctx, 0),
             _need(ctx, 3),
-            _need(ctx, 2),
             _need(ctx, 6),
             _need(ctx, 2),
+            _need(ctx, 9),
         )
-        n_tri = triangle_indices.shape[0]
-        n_v = vertices.shape[0]
         grad_v = _zeros(vertices.shape, vertices) if need_v else None
         grad_q = _zeros(queries.shape, queries) if need_q else None
         grad_payload = _zeros(payload.shape, payload) if need_payload_grad else None
-        grad_eps = _zeros((1,), queries) if need_eps else None
+        grad_eps = None
+        grad_as = None
         if ctx.mode == "fast":
-            if need_v or need_eps:
+            if need_v or need_eps or need_as:
                 v = grad_v if need_v else _zeros(vertices.shape, vertices)
-                e = grad_eps if need_eps else _zeros((1,), queries)
+                e = _zeros(ctx.eps_grad_shape, queries)
                 adj = PayloadFieldAdjoint(_c(queries), g, stream=stream)
                 adj.mesh_gradients(
                     _c(vertices),
@@ -706,10 +995,23 @@ class _PayloadMesh(torch.autograd.Function):
                     v,
                     e,
                     beta=beta,
-                    epsilon=_eps_value(epsilon),
+                    epsilon=eps_arg,
                     stream=stream,
                     use_kahan=kahan,
+                    epsilon_area_scale=area_scale,
                 )
+                if need_eps:
+                    grad_eps = (
+                        e.reshape(ctx.eps_orig_shape)
+                        if ctx.eps_orig_shape is not None
+                        else e
+                    )
+                if need_as:
+                    grad_as = (
+                        e.reshape(ctx.area_scale_orig_shape)
+                        if ctx.area_scale_orig_shape is not None
+                        else e
+                    )
             if need_payload_grad:
                 adj = PayloadFieldAdjoint(_c(queries), g, stream=stream)
                 adj.payload_gradients_mesh(
@@ -717,9 +1019,10 @@ class _PayloadMesh(torch.autograd.Function):
                     _c(triangle_indices),
                     grad_payload,
                     beta=beta,
-                    epsilon=_eps_value(epsilon),
+                    epsilon=eps_arg,
                     stream=stream,
                     use_kahan=kahan,
+                    epsilon_area_scale=area_scale,
                 )
             if need_q:
                 pf = PayloadField(
@@ -730,14 +1033,15 @@ class _PayloadMesh(torch.autograd.Function):
                     _c(queries),
                     grad_q,
                     beta=beta,
-                    epsilon=_eps_value(epsilon),
+                    epsilon=eps_arg,
                     stream=stream,
                     use_kahan=kahan,
+                    epsilon_area_scale=area_scale,
                 )
         else:
-            if need_v or need_eps:
+            if need_v or need_eps or need_as:
                 v = grad_v if need_v else _zeros(vertices.shape, vertices)
-                e = grad_eps if need_eps else _zeros((1,), queries)
+                e = _zeros(ctx.eps_grad_shape, queries)
                 brute_force_payload_field_grad_wrt_geometry_mesh(
                     g,
                     _c(vertices),
@@ -746,10 +1050,23 @@ class _PayloadMesh(torch.autograd.Function):
                     _c(queries),
                     v,
                     e,
-                    epsilon,
+                    eps_arg,
                     stream,
                     kahan,
+                    area_scale,
                 )
+                if need_eps:
+                    grad_eps = (
+                        e.reshape(ctx.eps_orig_shape)
+                        if ctx.eps_orig_shape is not None
+                        else e
+                    )
+                if need_as:
+                    grad_as = (
+                        e.reshape(ctx.area_scale_orig_shape)
+                        if ctx.area_scale_orig_shape is not None
+                        else e
+                    )
             if need_payload_grad:
                 brute_force_payload_field_grad_wrt_payload_mesh(
                     g,
@@ -757,9 +1074,10 @@ class _PayloadMesh(torch.autograd.Function):
                     _c(triangle_indices),
                     _c(queries),
                     grad_payload,
-                    epsilon,
+                    eps_arg,
                     stream,
                     kahan,
+                    area_scale,
                 )
             if need_q:
                 brute_force_payload_field_grad_wrt_queries_mesh(
@@ -769,11 +1087,23 @@ class _PayloadMesh(torch.autograd.Function):
                     _c(payload),
                     _c(queries),
                     grad_q,
-                    epsilon,
+                    eps_arg,
                     stream,
                     kahan,
+                    area_scale,
                 )
-        return grad_v, None, grad_payload, grad_q, None, None, grad_eps, None, None
+        return (
+            grad_v,
+            None,
+            grad_payload,
+            grad_q,
+            None,
+            None,
+            grad_eps,
+            None,
+            None,
+            grad_as,
+        )
 
 
 def payload_mesh(
@@ -787,6 +1117,7 @@ def payload_mesh(
     epsilon: float | torch.Tensor = 0.0,
     mode: ModeType = "fast",
     use_kahan: bool = False,
+    epsilon_area_scale: float | torch.Tensor = 0.0,
 ) -> torch.Tensor:
     r"""Differentiable per-triangle payload field on an indexed triangle mesh.
 
@@ -801,7 +1132,7 @@ def payload_mesh(
         feature; payload lives on triangles, not vertices). Grad flows to it.
     queries : torch.Tensor
         ``(M, 3)`` float32 CUDA evaluation positions.
-    beta_forward, beta_backward, epsilon, mode
+    beta_forward, beta_backward, epsilon, mode, epsilon_area_scale
         See :func:`winding_mesh`.
     use_kahan : bool, optional
         Compensated (Kahan) summation. Default ``False``.
@@ -815,7 +1146,8 @@ def payload_mesh(
     Notes
     -----
     Gradients w.r.t. your scalar loss flow to **payload**, **geometry**,
-    **queries**, **epsilon**. ``grad_output`` shape ``(M, D)``. The field is
+    **queries**, scalar or per-triangle **epsilon**, and
+    **epsilon_area_scale**. ``grad_output`` shape ``(M, D)``. The field is
     affine in ``payload``.
     """
     return _PayloadMesh.apply(
@@ -828,6 +1160,7 @@ def payload_mesh(
         epsilon,
         mode,
         use_kahan,
+        epsilon_area_scale,
     )
 
 
@@ -845,14 +1178,26 @@ class _PayloadTriangles(torch.autograd.Function):
         epsilon,
         mode,
         use_kahan,
+        epsilon_area_scale,
     ):
         ctx.save_for_backward(triangles, payload, queries)
         ctx.beta_backward = beta_backward
-        ctx.epsilon_value = _eps_value(epsilon)
+        n_prims = int(triangles.shape[0])
+        (
+            eps_arg,
+            eps_grad_shape,
+            eps_orig_shape,
+            area_scale_val,
+            area_scale_orig_shape,
+        ) = _prepare_eps(epsilon, epsilon_area_scale, n_prims)
+        ctx.eps_arg = eps_arg
+        ctx.eps_grad_shape = eps_grad_shape
+        ctx.eps_orig_shape = eps_orig_shape
+        ctx.area_scale_val = area_scale_val
+        ctx.area_scale_orig_shape = area_scale_orig_shape
         ctx.mode = mode
         ctx.use_kahan = use_kahan
         stream = _stream()
-        sh = stream
         D = payload.shape[1]
         out = _empty((queries.shape[0], D), queries)
         if mode == "fast":
@@ -861,13 +1206,21 @@ class _PayloadTriangles(torch.autograd.Function):
                 _c(queries),
                 out,
                 beta=beta_forward,
-                epsilon=_eps_value(epsilon),
+                epsilon=eps_arg,
                 stream=stream,
                 use_kahan=use_kahan,
+                epsilon_area_scale=area_scale_val,
             )
         else:
             brute_force_payload_field_triangle_soup(
-                _c(triangles), _c(payload), _c(queries), out, epsilon, stream, use_kahan
+                _c(triangles),
+                _c(payload),
+                _c(queries),
+                out,
+                eps_arg,
+                stream,
+                use_kahan,
+                area_scale_val,
             )
         return out
 
@@ -875,26 +1228,27 @@ class _PayloadTriangles(torch.autograd.Function):
     def backward(ctx, grad_output):
         triangles, payload, queries = ctx.saved_tensors
         stream = _stream()
-        sh = stream
         g = _c(grad_output)
-        epsilon = ctx.epsilon_value
+        eps_arg = ctx.eps_arg
+        area_scale = ctx.area_scale_val
         beta = ctx.beta_backward
         kahan = ctx.use_kahan
-        need_t, need_q, need_eps, need_payload_grad = (
+        need_t, need_q, need_eps, need_payload_grad, need_as = (
             _need(ctx, 0),
             _need(ctx, 2),
             _need(ctx, 5),
             _need(ctx, 1),
+            _need(ctx, 8),
         )
-        n = triangles.shape[0]
         grad_t = _zeros(triangles.shape, triangles) if need_t else None
         grad_payload = _zeros(payload.shape, payload) if need_payload_grad else None
         grad_q = _zeros(queries.shape, queries) if need_q else None
-        grad_eps = _zeros((1,), queries) if need_eps else None
+        grad_eps = None
+        grad_as = None
         if ctx.mode == "fast":
-            if need_t or need_eps:
+            if need_t or need_eps or need_as:
                 t = grad_t if need_t else _zeros(triangles.shape, triangles)
-                e = grad_eps if need_eps else _zeros((1,), queries)
+                e = _zeros(ctx.eps_grad_shape, queries)
                 adj = PayloadFieldAdjoint(_c(queries), g, stream=stream)
                 adj.triangle_gradients(
                     _c(triangles),
@@ -902,19 +1256,33 @@ class _PayloadTriangles(torch.autograd.Function):
                     t,
                     e,
                     beta=beta,
-                    epsilon=_eps_value(epsilon),
+                    epsilon=eps_arg,
                     stream=stream,
                     use_kahan=kahan,
+                    epsilon_area_scale=area_scale,
                 )
+                if need_eps:
+                    grad_eps = (
+                        e.reshape(ctx.eps_orig_shape)
+                        if ctx.eps_orig_shape is not None
+                        else e
+                    )
+                if need_as:
+                    grad_as = (
+                        e.reshape(ctx.area_scale_orig_shape)
+                        if ctx.area_scale_orig_shape is not None
+                        else e
+                    )
             if need_payload_grad:
                 adj = PayloadFieldAdjoint(_c(queries), g, stream=stream)
                 adj.payload_gradients_triangle(
                     _c(triangles),
                     grad_payload,
                     beta=beta,
-                    epsilon=_eps_value(epsilon),
+                    epsilon=eps_arg,
                     stream=stream,
                     use_kahan=kahan,
+                    epsilon_area_scale=area_scale,
                 )
             if need_q:
                 pf = PayloadField(_c(triangles), _c(payload), stream=stream)
@@ -923,14 +1291,15 @@ class _PayloadTriangles(torch.autograd.Function):
                     _c(queries),
                     grad_q,
                     beta=beta,
-                    epsilon=_eps_value(epsilon),
+                    epsilon=eps_arg,
                     stream=stream,
                     use_kahan=kahan,
+                    epsilon_area_scale=area_scale,
                 )
         else:
-            if need_t or need_eps:
+            if need_t or need_eps or need_as:
                 t = grad_t if need_t else _zeros(triangles.shape, triangles)
-                e = grad_eps if need_eps else _zeros((1,), queries)
+                e = _zeros(ctx.eps_grad_shape, queries)
                 brute_force_payload_field_grad_wrt_geometry_triangle_soup(
                     g,
                     _c(triangles),
@@ -938,13 +1307,33 @@ class _PayloadTriangles(torch.autograd.Function):
                     _c(queries),
                     t,
                     e,
-                    epsilon,
+                    eps_arg,
                     stream,
                     kahan,
+                    area_scale,
                 )
+                if need_eps:
+                    grad_eps = (
+                        e.reshape(ctx.eps_orig_shape)
+                        if ctx.eps_orig_shape is not None
+                        else e
+                    )
+                if need_as:
+                    grad_as = (
+                        e.reshape(ctx.area_scale_orig_shape)
+                        if ctx.area_scale_orig_shape is not None
+                        else e
+                    )
             if need_payload_grad:
                 brute_force_payload_field_grad_wrt_payload_triangle_soup(
-                    g, _c(triangles), _c(queries), grad_payload, epsilon, stream, kahan
+                    g,
+                    _c(triangles),
+                    _c(queries),
+                    grad_payload,
+                    eps_arg,
+                    stream,
+                    kahan,
+                    area_scale,
                 )
             if need_q:
                 brute_force_payload_field_grad_wrt_queries_triangle_soup(
@@ -953,11 +1342,12 @@ class _PayloadTriangles(torch.autograd.Function):
                     _c(payload),
                     _c(queries),
                     grad_q,
-                    epsilon,
+                    eps_arg,
                     stream,
                     kahan,
+                    area_scale,
                 )
-        return grad_t, grad_payload, grad_q, None, None, grad_eps, None, None
+        return grad_t, grad_payload, grad_q, None, None, grad_eps, None, None, grad_as
 
 
 def payload_triangles(
@@ -970,6 +1360,7 @@ def payload_triangles(
     epsilon: float | torch.Tensor = 0.0,
     mode: ModeType = "fast",
     use_kahan: bool = False,
+    epsilon_area_scale: float | torch.Tensor = 0.0,
 ) -> torch.Tensor:
     r"""Differentiable per-triangle payload field on an explicit triangle soup.
 
@@ -982,7 +1373,7 @@ def payload_triangles(
         ``(N, D)`` float32 CUDA per-triangle payload.
     queries : torch.Tensor
         ``(M, 3)`` float32 CUDA evaluation positions.
-    beta_forward, beta_backward, epsilon, mode, use_kahan
+    beta_forward, beta_backward, epsilon, mode, use_kahan, epsilon_area_scale
         See :func:`payload_mesh`.
 
     Returns
@@ -993,7 +1384,8 @@ def payload_triangles(
     Notes
     -----
     Gradients flow to each triangle's 3 vertices (independently), **payload**,
-    **queries**, **epsilon**.
+    **queries**, scalar or per-triangle **epsilon**, and
+    **epsilon_area_scale**.
     """
     return _PayloadTriangles.apply(
         triangles,
@@ -1004,6 +1396,7 @@ def payload_triangles(
         epsilon,
         mode,
         use_kahan,
+        epsilon_area_scale,
     )
 
 
@@ -1023,10 +1416,23 @@ class _PayloadPointNormals(torch.autograd.Function):
         mode,
         use_kahan,
         adjoint_method,
+        epsilon_area_scale,
     ):
         ctx.save_for_backward(points, scaled_normals, payload, queries)
         ctx.beta_backward = beta_backward
-        ctx.epsilon_value = _eps_value(epsilon)
+        n_prims = int(points.shape[0])
+        (
+            eps_arg,
+            eps_grad_shape,
+            eps_orig_shape,
+            area_scale_val,
+            area_scale_orig_shape,
+        ) = _prepare_eps(epsilon, epsilon_area_scale, n_prims)
+        ctx.eps_arg = eps_arg
+        ctx.eps_grad_shape = eps_grad_shape
+        ctx.eps_orig_shape = eps_orig_shape
+        ctx.area_scale_val = area_scale_val
+        ctx.area_scale_orig_shape = area_scale_orig_shape
         ctx.mode = mode
         ctx.use_kahan = use_kahan
         ctx.adjoint_method = adjoint_method
@@ -1042,13 +1448,21 @@ class _PayloadPointNormals(torch.autograd.Function):
                 _c(queries),
                 out,
                 beta=beta_forward,
-                epsilon=_eps_value(epsilon),
+                epsilon=eps_arg,
                 stream=stream,
                 use_kahan=use_kahan,
+                epsilon_area_scale=area_scale_val,
             )
             if torch.is_grad_enabled() and any(
                 torch.is_tensor(t) and t.requires_grad
-                for t in (points, scaled_normals, payload, queries, epsilon)
+                for t in (
+                    points,
+                    scaled_normals,
+                    payload,
+                    queries,
+                    epsilon,
+                    epsilon_area_scale,
+                )
             ):
                 ctx.engine = engine
         else:
@@ -1058,9 +1472,10 @@ class _PayloadPointNormals(torch.autograd.Function):
                 _c(payload),
                 _c(queries),
                 out,
-                ctx.epsilon_value,
+                eps_arg,
                 stream,
                 use_kahan,
+                area_scale_val,
             )
         return out
 
@@ -1069,15 +1484,17 @@ class _PayloadPointNormals(torch.autograd.Function):
         points, scaled_normals, payload, queries = ctx.saved_tensors
         stream = _stream()
         g = _c(grad_output)
-        eps_val = ctx.epsilon_value
+        eps_arg = ctx.eps_arg
+        area_scale = ctx.area_scale_val
         beta = ctx.beta_backward
         kahan = ctx.use_kahan
-        need_p, need_n, need_q, need_eps, need_payload_grad = (
+        need_p, need_n, need_q, need_eps, need_payload_grad, need_as = (
             _need(ctx, 0),
             _need(ctx, 1),
             _need(ctx, 3),
             _need(ctx, 6),
             _need(ctx, 2),
+            _need(ctx, 10),
         )
         n = points.shape[0]
         m = queries.shape[0]
@@ -1086,13 +1503,14 @@ class _PayloadPointNormals(torch.autograd.Function):
         grad_normals = _zeros(scaled_normals.shape, scaled_normals) if need_n else None
         grad_payload = _zeros(payload.shape, payload) if need_payload_grad else None
         grad_q = _zeros(queries.shape, queries) if need_q else None
-        grad_eps = _zeros((1,), queries) if need_eps else None
+        grad_eps = None
+        grad_as = None
         if ctx.mode == "fast":
             pf = ctx.engine
             adj = None
-            if need_p or need_n or need_eps:
+            if need_p or need_n or need_eps or need_as:
                 both = _zeros((n, 2, 3), points)
-                e = grad_eps if need_eps else _zeros((1,), queries)
+                e = _zeros(ctx.eps_grad_shape, queries)
                 adj = PayloadFieldAdjoint(_c(queries), g, stream=stream)
                 adj.point_normal_gradients(
                     _c(points),
@@ -1101,14 +1519,27 @@ class _PayloadPointNormals(torch.autograd.Function):
                     both,
                     e,
                     beta=beta,
-                    epsilon=eps_val,
+                    epsilon=eps_arg,
                     stream=stream,
                     use_kahan=kahan,
+                    epsilon_area_scale=area_scale,
                 )
                 if need_n:
                     grad_normals = both[:, 0, :].contiguous()  # dL/d(scaled_normal)
                 if need_p:
                     grad_points = both[:, 1, :].contiguous()  # dL/d(point)
+                if need_eps:
+                    grad_eps = (
+                        e.reshape(ctx.eps_orig_shape)
+                        if ctx.eps_orig_shape is not None
+                        else e
+                    )
+                if need_as:
+                    grad_as = (
+                        e.reshape(ctx.area_scale_orig_shape)
+                        if ctx.area_scale_orig_shape is not None
+                        else e
+                    )
             if need_payload_grad:
                 use_ts = ctx.adjoint_method == "twostage" or (
                     ctx.adjoint_method == "auto"
@@ -1124,8 +1555,9 @@ class _PayloadPointNormals(torch.autograd.Function):
                         _c(queries),
                         grad_payload,
                         beta=beta,
-                        epsilon=eps_val,
+                        epsilon=eps_arg,
                         stream=stream,
+                        epsilon_area_scale=area_scale,
                     )
                 else:
                     if adj is None:
@@ -1135,10 +1567,11 @@ class _PayloadPointNormals(torch.autograd.Function):
                         _c(scaled_normals),
                         grad_payload,
                         beta=beta,
-                        epsilon=eps_val,
+                        epsilon=eps_arg,
                         stream=stream,
                         use_kahan=kahan,
                         method="reversed",
+                        epsilon_area_scale=area_scale,
                     )
             if need_q:
                 if pf is None:
@@ -1150,14 +1583,15 @@ class _PayloadPointNormals(torch.autograd.Function):
                     _c(queries),
                     grad_q,
                     beta=beta,
-                    epsilon=eps_val,
+                    epsilon=eps_arg,
                     stream=stream,
                     use_kahan=kahan,
+                    epsilon_area_scale=area_scale,
                 )
         else:
-            if need_p or need_n or need_eps:
+            if need_p or need_n or need_eps or need_as:
                 both = _zeros((n, 2, 3), points)
-                e = grad_eps if need_eps else _zeros((1,), queries)
+                e = _zeros(ctx.eps_grad_shape, queries)
                 brute_force_payload_field_grad_wrt_geometry_point_normal(
                     g,
                     _c(points),
@@ -1166,14 +1600,27 @@ class _PayloadPointNormals(torch.autograd.Function):
                     _c(queries),
                     both,
                     e,
-                    eps_val,
+                    eps_arg,
                     stream,
                     kahan,
+                    area_scale,
                 )
                 if need_n:
                     grad_normals = both[:, 0, :].contiguous()
                 if need_p:
                     grad_points = both[:, 1, :].contiguous()
+                if need_eps:
+                    grad_eps = (
+                        e.reshape(ctx.eps_orig_shape)
+                        if ctx.eps_orig_shape is not None
+                        else e
+                    )
+                if need_as:
+                    grad_as = (
+                        e.reshape(ctx.area_scale_orig_shape)
+                        if ctx.area_scale_orig_shape is not None
+                        else e
+                    )
             if need_payload_grad:
                 brute_force_payload_field_grad_wrt_payload_point_normal(
                     g,
@@ -1181,9 +1628,10 @@ class _PayloadPointNormals(torch.autograd.Function):
                     _c(scaled_normals),
                     _c(queries),
                     grad_payload,
-                    eps_val,
+                    eps_arg,
                     stream,
                     kahan,
+                    area_scale,
                 )
             if need_q:
                 brute_force_payload_field_grad_wrt_queries_point_normal(
@@ -1193,9 +1641,10 @@ class _PayloadPointNormals(torch.autograd.Function):
                     _c(payload),
                     _c(queries),
                     grad_q,
-                    eps_val,
+                    eps_arg,
                     stream,
                     kahan,
+                    area_scale,
                 )
         return (
             grad_points,
@@ -1208,6 +1657,7 @@ class _PayloadPointNormals(torch.autograd.Function):
             None,
             None,
             None,
+            grad_as,
         )
 
 
@@ -1223,6 +1673,7 @@ def payload_point_normals(
     mode: ModeType = "fast",
     use_kahan: bool = False,
     adjoint_method: AdjointMethodType = "auto",
+    epsilon_area_scale: float | torch.Tensor = 0.0,
 ) -> torch.Tensor:
     r"""Differentiable per-primitive payload field on an oriented point cloud.
 
@@ -1236,8 +1687,8 @@ def payload_point_normals(
         ``(N, D)`` float32 CUDA per-primitive payload.
     queries : torch.Tensor
         ``(M, 3)`` float32 CUDA evaluation positions.
-    beta_forward, beta_backward, epsilon, mode, use_kahan
-        See :func:`payload_mesh`. ``epsilon < 0`` = library default.
+    beta_forward, beta_backward, epsilon, mode, use_kahan, epsilon_area_scale
+        See :func:`payload_mesh` and :func:`winding_point_normals`.
     adjoint_method : {"auto", "reversed", "twostage"}, optional
         Payload-gradient traversal algorithm for ``mode="fast"`` (``"twostage"``
         supports ``D <= 8`` and reuses the forward geometry BVH). Default ``"auto"``.
@@ -1250,7 +1701,8 @@ def payload_point_normals(
     Notes
     -----
     Gradients flow to ``points``, ``scaled_normals``, ``payload``, ``queries``,
-    ``epsilon``. ``point_normal_gradients`` order: ``[i,0]=dL/d(scaled_normal)``,
+    scalar or per-point ``epsilon``, and ``epsilon_area_scale``.
+    ``point_normal_gradients`` order: ``[i,0]=dL/d(scaled_normal)``,
     ``[i,1]=dL/d(point)``.
     """
     _validate_adjoint_method(adjoint_method)
@@ -1265,6 +1717,7 @@ def payload_point_normals(
         mode,
         use_kahan,
         adjoint_method,
+        epsilon_area_scale,
     )
 
 
@@ -1280,30 +1733,44 @@ def winding_mesh_epsilon(
     beta: float = -1.0,
     epsilon: float | torch.Tensor = 0.0,
     mode: ModeType = "fast",
+    epsilon_area_scale: float | torch.Tensor = 0.0,
 ) -> torch.Tensor:
-    r"""Gradient w.r.t. ``epsilon`` ONLY for an indexed triangle mesh.
+    r"""Gradient w.r.t. ``epsilon`` (or ``epsilon_area_scale``) ONLY for an indexed triangle mesh.
 
-    Returns scalar ``(1,)`` ``dL/d(epsilon)``; same ``grad_output`` ``(M,)``
-    ``dL/dW`` at queries as :func:`winding_mesh`. Skips per-vertex output
-    accumulation + scatter; traversal speedup per winder benchmarks.
-    ``mode="fast"`` (BVH ``mesh_epsilon_gradient``) or ``"brute_force"``
-    (``brute_force_winding_number_grad_wrt_epsilon_mesh``). Equivalent numerical
-    output to ``epsilon_gradient`` returned by ``mesh_gradients``.
+    Returns ``(1,)`` for scalar ``epsilon`` or ``epsilon_area_scale``, or
+    ``(N,)`` for per-triangle ``epsilon``. Same ``grad_output`` ``(M,)``
+    ``dL/dW`` at queries as :func:`winding_mesh`.
     """
     stream = _stream()
-    sh = stream
-    ev = _eps_value(epsilon)
-    eps_out = _zeros((1,), queries if torch.is_tensor(queries) else vertices)
+    eps_arg, eps_grad_shape, _, area_scale_val, _ = _prepare_eps(
+        epsilon, epsilon_area_scale, int(triangle_indices.shape[0])
+    )
+    eps_out = _zeros(eps_grad_shape, queries if torch.is_tensor(queries) else vertices)
     v = _c(vertices)
     i = _c(triangle_indices)
     q = _c(queries)
     g = _c(grad_output)
     if mode == "fast":
         adj = WindingFieldAdjoint(q, g, stream=stream)
-        adj.mesh_epsilon_gradient(v, i, eps_out, beta=beta, epsilon=ev, stream=stream)
+        adj.mesh_epsilon_gradient(
+            v,
+            i,
+            eps_out,
+            beta=beta,
+            epsilon=eps_arg,
+            stream=stream,
+            epsilon_area_scale=area_scale_val,
+        )
     else:
         brute_force_winding_number_grad_wrt_epsilon_mesh(
-            g, v, i, q, eps_out, epsilon=ev, stream=stream
+            g,
+            v,
+            i,
+            q,
+            eps_out,
+            epsilon=eps_arg,
+            stream=stream,
+            epsilon_area_scale=area_scale_val,
         )
     return eps_out
 
@@ -1316,25 +1783,40 @@ def winding_triangles_epsilon(
     beta: float = -1.0,
     epsilon: float | torch.Tensor = 0.0,
     mode: ModeType = "fast",
+    epsilon_area_scale: float | torch.Tensor = 0.0,
 ) -> torch.Tensor:
-    r"""Gradient w.r.t. ``epsilon`` ONLY for an explicit triangle soup.
+    r"""Gradient w.r.t. ``epsilon`` (or ``epsilon_area_scale``) ONLY for an explicit triangle soup.
 
-    Returns ``(1,)``. Same ``grad_output`` as :func:`winding_triangles`.
-    ``mode="fast"`` BVH ``triangle_epsilon_gradient``; ``"brute_force"``
-    ``brute_force_winding_number_grad_wrt_epsilon_triangle_soup``.
+    Returns ``(1,)`` for scalar ``epsilon`` or ``epsilon_area_scale``, or
+    ``(N,)`` for per-triangle ``epsilon``.
     """
     stream = _stream()
-    ev = _eps_value(epsilon)
-    eps_out = _zeros((1,), queries)
+    eps_arg, eps_grad_shape, _, area_scale_val, _ = _prepare_eps(
+        epsilon, epsilon_area_scale, int(triangles.shape[0])
+    )
+    eps_out = _zeros(eps_grad_shape, queries)
     t = _c(triangles)
     q = _c(queries)
     g = _c(grad_output)
     if mode == "fast":
         adj = WindingFieldAdjoint(q, g, stream=stream)
-        adj.triangle_epsilon_gradient(t, eps_out, beta=beta, epsilon=ev, stream=stream)
+        adj.triangle_epsilon_gradient(
+            t,
+            eps_out,
+            beta=beta,
+            epsilon=eps_arg,
+            stream=stream,
+            epsilon_area_scale=area_scale_val,
+        )
     else:
         brute_force_winding_number_grad_wrt_epsilon_triangle_soup(
-            g, t, q, eps_out, epsilon=ev, stream=stream
+            g,
+            t,
+            q,
+            eps_out,
+            epsilon=eps_arg,
+            stream=stream,
+            epsilon_area_scale=area_scale_val,
         )
     return eps_out
 
@@ -1348,16 +1830,18 @@ def winding_point_normals_epsilon(
     beta: float = -1.0,
     epsilon: float | torch.Tensor = 0.0,
     mode: ModeType = "fast",
+    epsilon_area_scale: float | torch.Tensor = 0.0,
 ) -> torch.Tensor:
-    r"""Gradient w.r.t. ``epsilon`` ONLY for an oriented point cloud.
+    r"""Gradient w.r.t. ``epsilon`` (or ``epsilon_area_scale``) ONLY for an oriented point cloud.
 
-    Returns ``(1,)``. Same ``grad_output`` as :func:`winding_point_normals`.
-    ``mode="fast"`` BVH ``point_normal_epsilon_gradient``; ``"brute_force"``
-    ``brute_force_winding_number_grad_wrt_epsilon_point_normal``.
+    Returns ``(1,)`` for scalar ``epsilon`` or ``epsilon_area_scale``, or
+    ``(N,)`` for per-point ``epsilon``.
     """
     stream = _stream()
-    ev = _eps_value(epsilon)
-    eps_out = _zeros((1,), queries)
+    eps_arg, eps_grad_shape, _, area_scale_val, _ = _prepare_eps(
+        epsilon, epsilon_area_scale, int(points.shape[0])
+    )
+    eps_out = _zeros(eps_grad_shape, queries)
     p = _c(points)
     n = _c(scaled_normals)
     q = _c(queries)
@@ -1365,11 +1849,24 @@ def winding_point_normals_epsilon(
     if mode == "fast":
         adj = WindingFieldAdjoint(q, g, stream=stream)
         adj.point_normal_epsilon_gradient(
-            p, n, eps_out, beta=beta, epsilon=ev, stream=stream
+            p,
+            n,
+            eps_out,
+            beta=beta,
+            epsilon=eps_arg,
+            stream=stream,
+            epsilon_area_scale=area_scale_val,
         )
     else:
         brute_force_winding_number_grad_wrt_epsilon_point_normal(
-            g, p, n, q, eps_out, epsilon=ev, stream=stream
+            g,
+            p,
+            n,
+            q,
+            eps_out,
+            epsilon=eps_arg,
+            stream=stream,
+            epsilon_area_scale=area_scale_val,
         )
     return eps_out
 

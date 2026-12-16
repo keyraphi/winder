@@ -35,20 +35,26 @@ public:
   auto evaluate(const Vec3 *points, const Vec3 *scaled_normals,
                 const float *payload, size_t geometry_count, float *gradients,
                 float *epsilon_gradient, float beta, float epsilon,
-                uint64_t stream, bool use_kahan) const -> void
+                uint64_t stream, bool use_kahan,
+                const float *per_prim_eps = nullptr,
+                float eps_area_scale = 0.F) const -> void
     requires std::is_same_v<Geometry, PointNormal>;
 
   auto evaluate(const Triangle *triangles, const float *payload,
                 size_t geometry_count, float *gradients,
                 float *epsilon_gradient, float beta, float epsilon,
-                uint64_t stream, bool use_kahan) const -> void
+                uint64_t stream, bool use_kahan,
+                const float *per_prim_eps = nullptr,
+                float eps_area_scale = 0.F) const -> void
     requires std::is_same_v<Geometry, Triangle>;
 
   auto evaluate(const float *vertices, const uint32_t *triangle_indices,
                 const float *payload, size_t vertex_count,
                 size_t triangle_count, float *vertex_gradients,
                 float *epsilon_gradient, float beta, float epsilon,
-                uint64_t stream, bool use_kahan) const -> void
+                uint64_t stream, bool use_kahan,
+                const float *per_prim_eps = nullptr,
+                float eps_area_scale = 0.F) const -> void
     requires std::is_same_v<Geometry, Triangle>;
 
   // Gradient w.r.t. the payload
@@ -57,20 +63,24 @@ public:
                     size_t geometry_count, float *payload_gradients, float beta,
                     float epsilon, uint64_t stream, bool use_kahan,
                     AdjointMethod method = AdjointMethod::Auto,
-                    const TwoStageGeometryView *geometry_view = nullptr) const
-      -> void
+                    const TwoStageGeometryView *geometry_view = nullptr,
+                    const float *per_prim_eps = nullptr,
+                    float eps_area_scale = 0.F) const -> void
     requires std::is_same_v<Geometry, PointNormal>;
 
   auto payload_gradients(const Triangle *triangles, size_t geometry_count,
                          float *payload_gradients, float beta, float epsilon,
-                         uint64_t stream, bool use_kahan) const -> void
+                         uint64_t stream, bool use_kahan,
+                         const float *per_prim_eps = nullptr,
+                         float eps_area_scale = 0.F) const -> void
     requires std::is_same_v<Geometry, Triangle>;
 
   auto payload_gradients(const float *vertices,
                          const uint32_t *triangle_indices,
                          size_t triangle_count, float *payload_gradients,
                          float beta, float epsilon, uint64_t stream,
-                         bool use_kahan) const -> void
+                         bool use_kahan, const float *per_prim_eps = nullptr,
+                         float eps_area_scale = 0.F) const -> void
     requires std::is_same_v<Geometry, Triangle>;
 
   [[nodiscard]] auto dump() const -> std::string;

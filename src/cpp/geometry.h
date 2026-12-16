@@ -102,8 +102,13 @@ template <> struct TriangleContext<RegPlummer> {
   float d_eps_angle;
   float norm_scale;
 
+  __host__ __device__ __forceinline__ static auto
+  reg_band_from_eps_length(float eps_len) -> float {
+    return 4.F * eps_len;
+  }
+
   __host__ __device__ __forceinline__ auto reg_band() const -> float {
-    return 4.F * eps_length;
+    return reg_band_from_eps_length(eps_length);
   }
 
   __host__ __device__ __forceinline__ static auto make(float eps_world,
@@ -131,9 +136,14 @@ template <> struct TriangleContext<RegCompactConv> {
   float inv_eps_length2;
   float norm_scale;
 
+  __host__ __device__ __forceinline__ static auto
+  reg_band_from_eps_length(float eps_len) -> float {
+    // Exact compact support on ball r <= eps (4x tighter than Gaussian).
+    return eps_len;
+  }
+
   __host__ __device__ __forceinline__ auto reg_band() const -> float {
-    // Exact compact support on ball r <= eps (4x tighter than Gaussian/RegCompact).
-    return eps_length;
+    return reg_band_from_eps_length(eps_length);
   }
 
   __host__ __device__ __forceinline__ static auto make(float eps_world,
@@ -165,8 +175,13 @@ struct PointNormalContext {
   float near_field_g_denum;
   float norm_scale;
 
+  __host__ __device__ __forceinline__ static auto
+  reg_band_from_eps_length(float eps_len) -> float {
+    return 4.F * eps_len;
+  }
+
   __host__ __device__ __forceinline__ auto reg_band() const -> float {
-    return 4.F * eps_length;
+    return reg_band_from_eps_length(eps_length);
   }
 
   __host__ __device__ __forceinline__ static auto make(float eps_world,
@@ -198,12 +213,43 @@ struct PointNormalContext {
 };
 
 template <> struct TriangleContext<RegSharp> {
+  __host__ __device__ __forceinline__ static auto
+  reg_band_from_eps_length(float /*eps_len*/) -> float {
+    return 0.F;
+  }
   __host__ __device__ __forceinline__ auto reg_band() const -> float {
     return 0.F;
   }
   __host__ __device__ __forceinline__ static auto
   make(float /*eps*/, float /*norm_scale*/ = 1.F) -> TriangleContext {
     return {};
+  }
+};
+
+// =============================================================================
+// Per-primitive epsilon configuration (Option 5C)
+//
+// Supports both:
+//   1. General per-primitive world-space epsilon array (N,) -> `prim_eps != nullptr`
+//   2. Area-derived per-primitive epsilon eps_i = c * sqrt(area_i) -> `area_scale > 0`
+//
+// When neither is active (`!is_active()`), scalar-epsilon paths run with 0%
+// overhead and zero extra memory (BVH8Node remains strictly 32 bytes).
+// =============================================================================
+struct PerPrimEpsConfig {
+  const float *prim_eps = nullptr;      // [N] eps_world (leaf order in BVH, orig order in BF/rev)
+  const float *node_max_band = nullptr; // [num_nodes] max reg_band in subtree (normalized)
+  const float *leaf_max_band = nullptr; // [num_leaves] max reg_band in leaf (normalized)
+  float area_scale = 0.F;               // c in eps_i = c * sqrt(area_i) (0 if unused)
+
+  __host__ __device__ __forceinline__ auto is_active() const -> bool {
+    return prim_eps != nullptr || area_scale > 0.F;
+  }
+  __host__ __device__ __forceinline__ auto is_per_prim_array() const -> bool {
+    return prim_eps != nullptr;
+  }
+  __host__ __device__ __forceinline__ auto is_area_derived() const -> bool {
+    return prim_eps == nullptr && area_scale > 0.F;
   }
 };
 
@@ -1856,6 +1902,49 @@ struct Triangle {
     }
   }
 
+  __host__ __device__ __forceinline__ auto sqrt_area_norm() const -> float {
+    return sqrtf(0.5F * Vec3::cross(v1 - v0, v2 - v0).length());
+  }
+
+  __host__ __device__ __forceinline__ auto
+  resolve_context(uint32_t prim_idx, const Context &scalar_ctx,
+                  const PerPrimEpsConfig &cfg) const -> Context {
+    if (cfg.prim_eps != nullptr) {
+      return Context::make(cfg.prim_eps[prim_idx], scalar_ctx.norm_scale);
+    }
+    if (cfg.area_scale > 0.F) {
+      const float eps_len = cfg.area_scale * sqrt_area_norm();
+      const float eps_world =
+          (scalar_ctx.norm_scale > 0.F) ? (eps_len / scalar_ctx.norm_scale)
+                                        : eps_len;
+      return Context::make(eps_world, scalar_ctx.norm_scale);
+    }
+    return scalar_ctx;
+  }
+
+  // Exact chain rule for eps_i = area_scale * sqrt(area(T_i)):
+  // adds d(eps_i)/d(v_k) * grad_eps_world into grad_geom_norm and converts
+  // grad_eps_world into dL/d(area_scale) contribution for this triangle.
+  __host__ __device__ __forceinline__ auto
+  apply_area_scale_chain_rule(Triangle &grad_geom_norm, float &grad_eps_world,
+                              float area_scale, float norm_scale) const
+      -> void {
+    const Vec3 m = Vec3::cross(v1 - v0, v2 - v0);
+    const float m2 = m.length2();
+    if (m2 > 1e-24F && norm_scale > 0.F) {
+      const float sqrt_area = sqrtf(0.5F * sqrtf(m2));
+      const float factor =
+          (grad_eps_world / norm_scale) * (0.5F * area_scale * sqrt_area / m2);
+      const Vec3 w = m * factor;
+      grad_geom_norm.v0 += Vec3::cross(v1 - v2, w);
+      grad_geom_norm.v1 += Vec3::cross(v2 - v0, w);
+      grad_geom_norm.v2 += Vec3::cross(v0 - v1, w);
+      grad_eps_world = grad_eps_world * (sqrt_area / norm_scale);
+    } else {
+      grad_eps_world = 0.F;
+    }
+  }
+
   [[nodiscard]] auto dump() const -> std::string {
     return std::format("v0:({:.2f}, {:.2f}, {:.2f}) | v1:({:.2f}, {:.2f}, "
                        "{:.2f}) | v2:({:.2f}, {:.2f}, {:.2f})",
@@ -2183,6 +2272,46 @@ struct PointNormal {
     H += SymMat3x3::identity() * (t_xy * s);
     H += SymMat3x3::outer(d) * t_ij;
     return H;
+  }
+
+  __host__ __device__ __forceinline__ auto sqrt_area_norm() const -> float {
+    return sqrtf(fmaxf(0.F, n.length()));
+  }
+
+  __host__ __device__ __forceinline__ auto
+  resolve_context(uint32_t prim_idx, const Context &scalar_ctx,
+                  const PerPrimEpsConfig &cfg) const -> Context {
+    if (cfg.prim_eps != nullptr) {
+      return Context::make(cfg.prim_eps[prim_idx], scalar_ctx.norm_scale);
+    }
+    if (cfg.area_scale > 0.F) {
+      const float eps_len = cfg.area_scale * sqrt_area_norm();
+      const float eps_world =
+          (scalar_ctx.norm_scale > 0.F) ? (eps_len / scalar_ctx.norm_scale)
+                                        : eps_len;
+      return Context::make(eps_world, scalar_ctx.norm_scale);
+    }
+    return scalar_ctx;
+  }
+
+  // Exact chain rule for eps_i = area_scale * sqrt(|n_i|):
+  // adds d(eps_i)/d(n_i) * grad_eps_world into grad_geom_norm.n and converts
+  // grad_eps_world into dL/d(area_scale) contribution for this point.
+  __host__ __device__ __forceinline__ auto
+  apply_area_scale_chain_rule(PointNormal &grad_geom_norm,
+                              float &grad_eps_world, float area_scale,
+                              float norm_scale) const -> void {
+    const float n2 = n.length2();
+    if (n2 > 1e-24F && norm_scale > 0.F) {
+      const float n_len = sqrtf(n2);
+      const float sqrt_area = sqrtf(n_len);
+      const float factor =
+          (grad_eps_world / norm_scale) * (0.5F * area_scale * sqrt_area / n2);
+      grad_geom_norm.n += n * factor;
+      grad_eps_world = grad_eps_world * (sqrt_area / norm_scale);
+    } else {
+      grad_eps_world = 0.F;
+    }
   }
 
   [[nodiscard]] auto dump() const -> std::string {

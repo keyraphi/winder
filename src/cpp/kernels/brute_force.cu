@@ -170,7 +170,7 @@ __global__ void compute_winding_numbers_brute_force_point_normal_kernel(
     const Vec3 *__restrict__ queries, const Vec3 *__restrict__ points,
     const Vec3 *__restrict__ normals, const uint32_t query_count,
     const uint32_t geometry_count, float *__restrict__ winding_numbers,
-    const PointNormalContext ctx) {
+    const PointNormalContext ctx, const PerPrimEpsConfig per_prim_eps) {
 
   uint32_t q_idx = blockIdx.x * BlockSize + threadIdx.x;
 
@@ -181,6 +181,7 @@ __global__ void compute_winding_numbers_brute_force_point_normal_kernel(
   float my_wn = 0.0F;
   float c = 0.F;
   Vec3 my_q = (q_idx < query_count) ? queries[q_idx] : Vec3::zero();
+  const bool per_prim = per_prim_eps.is_active();
 
   for (uint32_t i = 0; i < geometry_count; i += BlockSize) {
     uint32_t load_idx = i + threadIdx.x;
@@ -198,13 +199,17 @@ __global__ void compute_winding_numbers_brute_force_point_normal_kernel(
 #pragma unroll 4
         for (uint32_t j = 0; j < BlockSize; ++j) {
           PointNormal pn{.p = point_tile[j], .n = normal_tile[j]};
-          const float contrib = pn.contributionToQuery(my_q, ctx);
+          const PointNormalContext elem_ctx =
+              per_prim ? pn.resolve_context(i + j, ctx, per_prim_eps) : ctx;
+          const float contrib = pn.contributionToQuery(my_q, elem_ctx);
           accum_float<UseKahan>(my_wn, contrib, c);
         }
       } else {
         for (uint32_t j = 0; j < num_elements_in_tile; ++j) {
           PointNormal pn{.p = point_tile[j], .n = normal_tile[j]};
-          const float contrib = pn.contributionToQuery(my_q, ctx);
+          const PointNormalContext elem_ctx =
+              per_prim ? pn.resolve_context(i + j, ctx, per_prim_eps) : ctx;
+          const float contrib = pn.contributionToQuery(my_q, elem_ctx);
           accum_float<UseKahan>(my_wn, contrib, c);
         }
       }
@@ -226,7 +231,7 @@ __global__ void compute_winding_numbers_brute_force_triangle_kernel(
     const Vec3 *__restrict__ queries, const Triangle *__restrict__ triangles,
     const uint32_t query_count, const uint32_t geometry_count,
     const typename Triangle::Context reg_ctx,
-    float *__restrict__ winding_numbers) {
+    const PerPrimEpsConfig per_prim_eps, float *__restrict__ winding_numbers) {
 
   uint32_t q_idx = blockIdx.x * BlockSize + threadIdx.x;
 
@@ -236,6 +241,7 @@ __global__ void compute_winding_numbers_brute_force_triangle_kernel(
   float my_wn = 0.0F;
   float c = 0.F;
   Vec3 my_q = (q_idx < query_count) ? queries[q_idx] : Vec3::zero();
+  const bool per_prim = per_prim_eps.is_active();
 
   for (uint32_t i = 0; i < geometry_count; i += BlockSize) {
     uint32_t load_idx = i + threadIdx.x;
@@ -251,12 +257,18 @@ __global__ void compute_winding_numbers_brute_force_triangle_kernel(
       if (num_elements_in_tile == BlockSize) {
 #pragma unroll 4
         for (uint32_t j = 0; j < BlockSize; ++j) {
-          const float contrib = tile[j].contributionToQuery(my_q, reg_ctx);
+          const typename Triangle::Context elem_ctx =
+              per_prim ? tile[j].resolve_context(i + j, reg_ctx, per_prim_eps)
+                       : reg_ctx;
+          const float contrib = tile[j].contributionToQuery(my_q, elem_ctx);
           accum_float<UseKahan>(my_wn, contrib, c);
         }
       } else {
         for (uint32_t j = 0; j < num_elements_in_tile; ++j) {
-          const float contrib = tile[j].contributionToQuery(my_q, reg_ctx);
+          const typename Triangle::Context elem_ctx =
+              per_prim ? tile[j].resolve_context(i + j, reg_ctx, per_prim_eps)
+                       : reg_ctx;
+          const float contrib = tile[j].contributionToQuery(my_q, elem_ctx);
           accum_float<UseKahan>(my_wn, contrib, c);
         }
       }
@@ -277,7 +289,8 @@ void compute_brute_force_point_normal(
     const Vec3 *queries_vec3, const Vec3 *points_vec3, const Vec3 *normals_vec3,
     const uint32_t query_count, const uint32_t geometry_count,
     float *winding_numbers, float epsilon, float scene_scale,
-    cudaStream_t compute_stream, bool use_kahan) {
+    cudaStream_t compute_stream, bool use_kahan,
+    PerPrimEpsConfig per_prim_eps) {
 
   if (query_count == 0) {
     return;
@@ -292,12 +305,12 @@ void compute_brute_force_point_normal(
     compute_winding_numbers_brute_force_point_normal_kernel<threads, true>
         <<<blocks, threads, smem_size, compute_stream>>>(
             queries_vec3, points_vec3, normals_vec3, query_count,
-            geometry_count, winding_numbers, ctx);
+            geometry_count, winding_numbers, ctx, per_prim_eps);
   } else {
     compute_winding_numbers_brute_force_point_normal_kernel<threads, false>
         <<<blocks, threads, smem_size, compute_stream>>>(
             queries_vec3, points_vec3, normals_vec3, query_count,
-            geometry_count, winding_numbers, ctx);
+            geometry_count, winding_numbers, ctx, per_prim_eps);
   }
   CUDA_CHECK(cudaGetLastError());
 }
@@ -308,7 +321,8 @@ void compute_brute_force_triangle(const Vec3 *queries_vec3,
                                   const uint32_t geometry_count,
                                   float *winding_numbers, const float epsilon,
                                   const float scene_scale,
-                                  cudaStream_t compute_stream, bool use_kahan) {
+                                  cudaStream_t compute_stream, bool use_kahan,
+                                  PerPrimEpsConfig per_prim_eps) {
   if (query_count == 0) {
     return;
   }
@@ -322,12 +336,12 @@ void compute_brute_force_triangle(const Vec3 *queries_vec3,
     compute_winding_numbers_brute_force_triangle_kernel<threads, true>
         <<<blocks, threads, smem_size, compute_stream>>>(
             queries_vec3, triangles, query_count, geometry_count, ctx,
-            winding_numbers);
+            per_prim_eps, winding_numbers);
   } else {
     compute_winding_numbers_brute_force_triangle_kernel<threads, false>
         <<<blocks, threads, smem_size, compute_stream>>>(
             queries_vec3, triangles, query_count, geometry_count, ctx,
-            winding_numbers);
+            per_prim_eps, winding_numbers);
   }
   CUDA_CHECK(cudaGetLastError());
 }
@@ -344,11 +358,12 @@ compute_winding_numbers_brute_force_point_normal_with_payload_kernel(
     const Vec3 *__restrict__ normals, const float *__restrict__ payload,
     const uint32_t query_count, const uint32_t geometry_count,
     const uint32_t payload_size, float *__restrict__ out_payload,
-    const PointNormalContext ctx) {
+    const PointNormalContext ctx, const PerPrimEpsConfig per_prim_eps) {
 
   const uint32_t q_idx = blockIdx.x * BlockSize + threadIdx.x;
   const bool valid_query = q_idx < query_count;
   const Vec3 my_q = valid_query ? queries[q_idx] : Vec3::zero();
+  const bool per_prim = per_prim_eps.is_active();
 
   extern __shared__ char shared_mem[];
   Vec3 *point_tile = reinterpret_cast<Vec3 *>(shared_mem);
@@ -385,7 +400,9 @@ compute_winding_numbers_brute_force_point_normal_with_payload_kernel(
 #pragma unroll 2
           for (uint32_t j = 0; j < BlockSize; ++j) {
             const PointNormal pn{.p = point_tile[j], .n = normal_tile[j]};
-            const float w_j = pn.contributionToQuery(my_q, ctx);
+            const PointNormalContext elem_ctx =
+                per_prim ? pn.resolve_context(i + j, ctx, per_prim_eps) : ctx;
+            const float w_j = pn.contributionToQuery(my_q, elem_ctx);
             const float *pr =
                 payload + static_cast<size_t>(i + j) * payload_size + base_d;
             if constexpr (UseVectorizedLoads) {
@@ -400,7 +417,9 @@ compute_winding_numbers_brute_force_point_normal_with_payload_kernel(
           // Ragged tile, full chunk. Runtime j-bound, compile-time chunk.
           for (uint32_t j = 0; j < num_elements; ++j) {
             const PointNormal pn{.p = point_tile[j], .n = normal_tile[j]};
-            const float w_j = pn.contributionToQuery(my_q, ctx);
+            const PointNormalContext elem_ctx =
+                per_prim ? pn.resolve_context(i + j, ctx, per_prim_eps) : ctx;
+            const float w_j = pn.contributionToQuery(my_q, elem_ctx);
             const float *pr =
                 payload + static_cast<size_t>(i + j) * payload_size + base_d;
             if constexpr (UseVectorizedLoads) {
@@ -415,7 +434,9 @@ compute_winding_numbers_brute_force_point_normal_with_payload_kernel(
           // Tail chunk (at most one per thread). Runtime d_count.
           for (uint32_t j = 0; j < num_elements; ++j) {
             const PointNormal pn{.p = point_tile[j], .n = normal_tile[j]};
-            const float w_j = pn.contributionToQuery(my_q, ctx);
+            const PointNormalContext elem_ctx =
+                per_prim ? pn.resolve_context(i + j, ctx, per_prim_eps) : ctx;
+            const float w_j = pn.contributionToQuery(my_q, elem_ctx);
             const float *pr =
                 payload + static_cast<size_t>(i + j) * payload_size + base_d;
             if constexpr (UseVectorizedLoads) {
@@ -453,11 +474,13 @@ compute_winding_numbers_brute_force_triangle_with_payload_kernel(
     const Vec3 *__restrict__ queries, const Triangle *__restrict__ triangles,
     const float *__restrict__ payload, const uint32_t query_count,
     const uint32_t geometry_count, const uint32_t payload_size,
-    float *__restrict__ out_payload, const typename Triangle::Context reg_ctx) {
+    float *__restrict__ out_payload, const typename Triangle::Context reg_ctx,
+    const PerPrimEpsConfig per_prim_eps) {
 
   const uint32_t q_idx = blockIdx.x * BlockSize + threadIdx.x;
   const bool valid_query = q_idx < query_count;
   const Vec3 my_q = valid_query ? queries[q_idx] : Vec3::zero();
+  const bool per_prim = per_prim_eps.is_active();
 
   extern __shared__ char shared_mem[];
   auto *tile = reinterpret_cast<Triangle *>(shared_mem);
@@ -490,7 +513,10 @@ compute_winding_numbers_brute_force_triangle_with_payload_kernel(
         if (num_elements == BlockSize && d_count == MaxAcc) {
 #pragma unroll 2
           for (uint32_t j = 0; j < BlockSize; ++j) {
-            const float w_j = tile[j].contributionToQuery(my_q, reg_ctx);
+            const typename Triangle::Context elem_ctx =
+                per_prim ? tile[j].resolve_context(i + j, reg_ctx, per_prim_eps)
+                         : reg_ctx;
+            const float w_j = tile[j].contributionToQuery(my_q, elem_ctx);
             const float *pr =
                 payload + static_cast<size_t>(i + j) * payload_size + base_d;
             if constexpr (UseVectorizedLoads) {
@@ -503,7 +529,10 @@ compute_winding_numbers_brute_force_triangle_with_payload_kernel(
           }
         } else if (d_count == MaxAcc) {
           for (uint32_t j = 0; j < num_elements; ++j) {
-            const float w_j = tile[j].contributionToQuery(my_q, reg_ctx);
+            const typename Triangle::Context elem_ctx =
+                per_prim ? tile[j].resolve_context(i + j, reg_ctx, per_prim_eps)
+                         : reg_ctx;
+            const float w_j = tile[j].contributionToQuery(my_q, elem_ctx);
             const float *pr =
                 payload + static_cast<size_t>(i + j) * payload_size + base_d;
             if constexpr (UseVectorizedLoads) {
@@ -516,7 +545,10 @@ compute_winding_numbers_brute_force_triangle_with_payload_kernel(
           }
         } else {
           for (uint32_t j = 0; j < num_elements; ++j) {
-            const float w_j = tile[j].contributionToQuery(my_q, reg_ctx);
+            const typename Triangle::Context elem_ctx =
+                per_prim ? tile[j].resolve_context(i + j, reg_ctx, per_prim_eps)
+                         : reg_ctx;
+            const float w_j = tile[j].contributionToQuery(my_q, elem_ctx);
             const float *pr =
                 payload + static_cast<size_t>(i + j) * payload_size + base_d;
             if constexpr (UseVectorizedLoads) {
@@ -551,15 +583,15 @@ template <uint32_t BlockSize, bool UseKahan, bool UseVectorized>
 static void dispatch_payload_point_normal(
     const Vec3 *q, const Vec3 *p, const Vec3 *n, const float *payload,
     uint32_t query_count, uint32_t geometry_count, uint32_t payload_size,
-    float *out_payload, PointNormalContext ctx, uint32_t blocks,
-    size_t smem_size, cudaStream_t stream) {
+    float *out_payload, PointNormalContext ctx, PerPrimEpsConfig per_prim_eps,
+    uint32_t blocks, size_t smem_size, cudaStream_t stream) {
 
 #define LAUNCH(ACC)                                                            \
   compute_winding_numbers_brute_force_point_normal_with_payload_kernel<        \
       BlockSize, ACC, UseKahan, UseVectorized>                                 \
       <<<blocks, BlockSize, smem_size, stream>>>(                              \
           q, p, n, payload, query_count, geometry_count, payload_size,         \
-          out_payload, ctx)
+          out_payload, ctx, per_prim_eps)
 
   if constexpr (UseVectorized) {
     // Vec path already requires payload_size % 4 == 0 at the call site,
@@ -623,15 +655,16 @@ template <uint32_t BlockSize, bool UseKahan, bool UseVectorized>
 static void dispatch_payload_triangle(
     const Vec3 *q, const Triangle *triangles, const float *payload,
     uint32_t query_count, uint32_t geometry_count, uint32_t payload_size,
-    float *out_payload, typename Triangle::Context ctx, uint32_t blocks,
-    size_t smem_size, cudaStream_t stream) {
+    float *out_payload, typename Triangle::Context ctx,
+    PerPrimEpsConfig per_prim_eps, uint32_t blocks, size_t smem_size,
+    cudaStream_t stream) {
 
 #define LAUNCH(ACC)                                                            \
   compute_winding_numbers_brute_force_triangle_with_payload_kernel<            \
       BlockSize, ACC, UseKahan, UseVectorized>                                 \
       <<<blocks, BlockSize, smem_size, stream>>>(                              \
           q, triangles, payload, query_count, geometry_count, payload_size,    \
-          out_payload, ctx)
+          out_payload, ctx, per_prim_eps)
 
   if constexpr (UseVectorized) {
     // Vec path already requires payload_size % 4 == 0 at the call site,
@@ -695,7 +728,8 @@ void compute_brute_force_point_normal_with_payload(
     const Vec3 *queries_vec3, const Vec3 *points_vec3, const Vec3 *normals_vec3,
     const float *payload, uint32_t query_count, uint32_t geometry_count,
     uint32_t payload_size, float *out_payload, float epsilon, float scene_scale,
-    cudaStream_t compute_stream, bool use_kahan, bool use_vectorized_loads) {
+    cudaStream_t compute_stream, bool use_kahan, bool use_vectorized_loads,
+    PerPrimEpsConfig per_prim_eps) {
 
   if (query_count == 0) {
     return;
@@ -718,25 +752,25 @@ void compute_brute_force_point_normal_with_payload(
     if (vec) {
       dispatch_payload_point_normal<threads, true, true>(
           queries_vec3, points_vec3, normals_vec3, payload, query_count,
-          geometry_count, payload_size, out_payload, ctx, blocks, smem_size,
-          compute_stream);
+          geometry_count, payload_size, out_payload, ctx, per_prim_eps, blocks,
+          smem_size, compute_stream);
     } else {
       dispatch_payload_point_normal<threads, true, false>(
           queries_vec3, points_vec3, normals_vec3, payload, query_count,
-          geometry_count, payload_size, out_payload, ctx, blocks, smem_size,
-          compute_stream);
+          geometry_count, payload_size, out_payload, ctx, per_prim_eps, blocks,
+          smem_size, compute_stream);
     }
   } else {
     if (vec) {
       dispatch_payload_point_normal<threads, false, true>(
           queries_vec3, points_vec3, normals_vec3, payload, query_count,
-          geometry_count, payload_size, out_payload, ctx, blocks, smem_size,
-          compute_stream);
+          geometry_count, payload_size, out_payload, ctx, per_prim_eps, blocks,
+          smem_size, compute_stream);
     } else {
       dispatch_payload_point_normal<threads, false, false>(
           queries_vec3, points_vec3, normals_vec3, payload, query_count,
-          geometry_count, payload_size, out_payload, ctx, blocks, smem_size,
-          compute_stream);
+          geometry_count, payload_size, out_payload, ctx, per_prim_eps, blocks,
+          smem_size, compute_stream);
     }
   }
   CUDA_CHECK(cudaGetLastError());
@@ -746,7 +780,8 @@ void compute_brute_force_triangle_with_payload(
     const Vec3 *queries_vec3, const Triangle *triangles, const float *payload,
     uint32_t query_count, uint32_t geometry_count, uint32_t payload_size,
     float *out_payload, float epsilon, float scene_scale,
-    cudaStream_t compute_stream, bool use_kahan, bool use_vectorized_loads) {
+    cudaStream_t compute_stream, bool use_kahan, bool use_vectorized_loads,
+    PerPrimEpsConfig per_prim_eps) {
 
   if (query_count == 0) {
     return;
@@ -765,21 +800,25 @@ void compute_brute_force_triangle_with_payload(
     if (vec) {
       dispatch_payload_triangle<threads, true, true>(
           queries_vec3, triangles, payload, query_count, geometry_count,
-          payload_size, out_payload, ctx, blocks, smem_size, compute_stream);
+          payload_size, out_payload, ctx, per_prim_eps, blocks, smem_size,
+          compute_stream);
     } else {
       dispatch_payload_triangle<threads, true, false>(
           queries_vec3, triangles, payload, query_count, geometry_count,
-          payload_size, out_payload, ctx, blocks, smem_size, compute_stream);
+          payload_size, out_payload, ctx, per_prim_eps, blocks, smem_size,
+          compute_stream);
     }
   } else {
     if (vec) {
       dispatch_payload_triangle<threads, false, true>(
           queries_vec3, triangles, payload, query_count, geometry_count,
-          payload_size, out_payload, ctx, blocks, smem_size, compute_stream);
+          payload_size, out_payload, ctx, per_prim_eps, blocks, smem_size,
+          compute_stream);
     } else {
       dispatch_payload_triangle<threads, false, false>(
           queries_vec3, triangles, payload, query_count, geometry_count,
-          payload_size, out_payload, ctx, blocks, smem_size, compute_stream);
+          payload_size, out_payload, ctx, per_prim_eps, blocks, smem_size,
+          compute_stream);
     }
   }
   CUDA_CHECK(cudaGetLastError());
@@ -795,8 +834,8 @@ __global__ void gradients_brute_force_point_normals_kernel(
     const float *__restrict__ in_gradients, const Vec3 *__restrict__ points,
     const Vec3 *__restrict__ normals, const Vec3 *__restrict__ queries,
     const uint32_t geometry_count, const uint32_t query_count,
-    const PointNormalContext ctx, float *__restrict__ out_gradients,
-    float *__restrict__ epsilon_gradients) {
+    const PointNormalContext ctx, const PerPrimEpsConfig per_prim_eps,
+    float *__restrict__ out_gradients, float *__restrict__ epsilon_gradients) {
 
   uint32_t pn_idx = blockIdx.x * BlockSize + threadIdx.x;
 
@@ -814,8 +853,12 @@ __global__ void gradients_brute_force_point_normals_kernel(
   float eps_c = 0.F;
 
   PointNormal my_point_normal;
+  PointNormalContext my_ctx = ctx;
   if (pn_idx < geometry_count) {
     my_point_normal = PointNormal{.p = points[pn_idx], .n = normals[pn_idx]};
+    if (per_prim_eps.is_active()) {
+      my_ctx = my_point_normal.resolve_context(pn_idx, ctx, per_prim_eps);
+    }
   }
 
   for (uint32_t i = 0; i < query_count; i += BlockSize) {
@@ -835,7 +878,7 @@ __global__ void gradients_brute_force_point_normals_kernel(
         for (uint32_t j = 0; j < BlockSize; ++j) {
           GeometryGradient<PointNormal> contribution =
               my_point_normal.gradContributionOfQuery(tile_q[j], tile_g[j],
-                                                      ctx);
+                                                      my_ctx);
           if constexpr (ComputeGeometry) {
             accum_point_normal<UseKahan>(my_grad, contribution.geometry, geo_c);
           }
@@ -858,7 +901,7 @@ __global__ void gradients_brute_force_point_normals_kernel(
         for (uint32_t j = 0; j < num_elements_in_tile; ++j) {
           GeometryGradient<PointNormal> contribution =
               my_point_normal.gradContributionOfQuery(tile_q[j], tile_g[j],
-                                                      ctx);
+                                                      my_ctx);
           if constexpr (ComputeGeometry) {
             accum_point_normal<UseKahan>(my_grad, contribution.geometry, geo_c);
           }
@@ -870,6 +913,10 @@ __global__ void gradients_brute_force_point_normals_kernel(
   }
 
   if (pn_idx < geometry_count) {
+    if (per_prim_eps.is_area_derived()) {
+      my_point_normal.apply_area_scale_chain_rule(
+          my_grad, my_eps, per_prim_eps.area_scale, ctx.norm_scale);
+    }
     if constexpr (ComputeGeometry) {
       uint32_t out_base = 6 * pn_idx;
       out_gradients[out_base] = my_grad.n.x;
@@ -888,7 +935,8 @@ void compute_brute_force_winding_number_grad_wrt_geometry_point_normals(
     const Vec3 *scaled_normals_vec3, const Vec3 *queries_vec3,
     const uint32_t geometry_count, const uint32_t query_count, float *gradients,
     float *epsilon_gradients, const float epsilon, const float scene_scale,
-    cudaStream_t compute_stream, bool use_kahan, bool compute_geometry) {
+    cudaStream_t compute_stream, bool use_kahan, bool compute_geometry,
+    PerPrimEpsConfig per_prim_eps) {
 
   constexpr uint32_t threads = 256;
   uint32_t geom_blocks = (geometry_count + threads - 1) / threads;
@@ -898,7 +946,7 @@ void compute_brute_force_winding_number_grad_wrt_geometry_point_normals(
 
 #define PN_ARGS                                                                \
   grad_output, points_vec3, scaled_normals_vec3, queries_vec3, geometry_count, \
-      query_count, ctx, gradients, epsilon_gradients
+      query_count, ctx, per_prim_eps, gradients, epsilon_gradients
   if (compute_geometry) {
     if (use_kahan) {
       gradients_brute_force_point_normals_kernel<threads, true, true>
@@ -929,13 +977,15 @@ __global__ void gradients_wrt_query_brute_force_point_normals_kernel(
     const float *__restrict__ in_gradients, const Vec3 *__restrict__ points,
     const Vec3 *__restrict__ normals, const Vec3 *__restrict__ queries,
     const uint32_t geometry_count, const uint32_t query_count,
-    const PointNormalContext ctx, float *__restrict__ out_query_gradients) {
+    const PointNormalContext ctx, const PerPrimEpsConfig per_prim_eps,
+    float *__restrict__ out_query_gradients) {
 
   const uint32_t q_idx = blockIdx.x * BlockSize + threadIdx.x;
 
   const bool active = (q_idx < query_count);
   const Vec3 my_query = active ? queries[q_idx] : Vec3::zero();
   const float my_g = active ? in_gradients[q_idx] : 0.F;
+  const bool per_prim = per_prim_eps.is_active();
 
   Vec3 q_grad = Vec3::zero();
   Vec3 compensator = Vec3::zero();
@@ -965,13 +1015,19 @@ __global__ void gradients_wrt_query_brute_force_point_normals_kernel(
 #pragma unroll 4
         for (uint32_t j = 0; j < BlockSize; ++j) {
           const PointNormal pn{.p = tile_p[j], .n = tile_n[j]};
-          const Vec3 contrib = pn.queryGradContribution(my_query, my_g, ctx);
+          const PointNormalContext elem_ctx =
+              per_prim ? pn.resolve_context(i + j, ctx, per_prim_eps) : ctx;
+          const Vec3 contrib =
+              pn.queryGradContribution(my_query, my_g, elem_ctx);
           accum_vec3<UseKahan>(q_grad, contrib, compensator);
         }
       } else {
         for (uint32_t j = 0; j < num; ++j) {
           const PointNormal pn{.p = tile_p[j], .n = tile_n[j]};
-          const Vec3 contrib = pn.queryGradContribution(my_query, my_g, ctx);
+          const PointNormalContext elem_ctx =
+              per_prim ? pn.resolve_context(i + j, ctx, per_prim_eps) : ctx;
+          const Vec3 contrib =
+              pn.queryGradContribution(my_query, my_g, elem_ctx);
           accum_vec3<UseKahan>(q_grad, contrib, compensator);
         }
       }
@@ -992,7 +1048,8 @@ void compute_brute_force_winding_number_grad_wrt_queries_point_normals(
     const Vec3 *scaled_normals_vec3, const Vec3 *queries_vec3,
     const uint32_t geometry_count, const uint32_t query_count,
     float *query_gradients, const float epsilon, const float scene_scale,
-    cudaStream_t compute_stream, bool use_kahan) {
+    cudaStream_t compute_stream, bool use_kahan,
+    PerPrimEpsConfig per_prim_eps) {
 
   constexpr uint32_t threads = 256;
   const uint32_t query_blocks = (query_count + threads - 1) / threads;
@@ -1003,12 +1060,12 @@ void compute_brute_force_winding_number_grad_wrt_queries_point_normals(
     gradients_wrt_query_brute_force_point_normals_kernel<threads, true>
         <<<query_blocks, threads, smem_size, compute_stream>>>(
             grad_output, points_vec3, scaled_normals_vec3, queries_vec3,
-            geometry_count, query_count, ctx, query_gradients);
+            geometry_count, query_count, ctx, per_prim_eps, query_gradients);
   } else {
     gradients_wrt_query_brute_force_point_normals_kernel<threads, false>
         <<<query_blocks, threads, smem_size, compute_stream>>>(
             grad_output, points_vec3, scaled_normals_vec3, queries_vec3,
-            geometry_count, query_count, ctx, query_gradients);
+            geometry_count, query_count, ctx, per_prim_eps, query_gradients);
   }
   CUDA_CHECK(cudaGetLastError());
 }
@@ -1023,7 +1080,8 @@ __global__ void gradients_brute_force_triangles_kernel(
     const float *__restrict__ in_gradients,
     const Triangle *__restrict__ triangles, const Vec3 *__restrict__ queries,
     const uint32_t geometry_count, const uint32_t query_count,
-    const typename Triangle::Context reg_ctx, float *__restrict__ out_gradients,
+    const typename Triangle::Context reg_ctx,
+    const PerPrimEpsConfig per_prim_eps, float *__restrict__ out_gradients,
     float *__restrict__ epsilon_gradients) {
 
   uint32_t triangle_idx = blockIdx.x * BlockSize + threadIdx.x;
@@ -1042,8 +1100,12 @@ __global__ void gradients_brute_force_triangles_kernel(
   float eps_c = 0.F;
 
   Triangle my_triangle;
+  typename Triangle::Context my_ctx = reg_ctx;
   if (triangle_idx < geometry_count) {
     my_triangle = triangles[triangle_idx];
+    if (per_prim_eps.is_active()) {
+      my_ctx = my_triangle.resolve_context(triangle_idx, reg_ctx, per_prim_eps);
+    }
   }
 
   for (uint32_t i = 0; i < query_count; i += BlockSize) {
@@ -1062,8 +1124,7 @@ __global__ void gradients_brute_force_triangles_kernel(
 #pragma unroll 4
         for (uint32_t j = 0; j < BlockSize; ++j) {
           GeometryGradient<Triangle> contribution =
-              my_triangle.gradContributionOfQuery(tile_q[j], tile_g[j],
-                                                  reg_ctx);
+              my_triangle.gradContributionOfQuery(tile_q[j], tile_g[j], my_ctx);
           if constexpr (ComputeGeometry) {
             accum_triangle<UseKahan>(my_grad, contribution.geometry, geo_c);
           }
@@ -1085,8 +1146,7 @@ __global__ void gradients_brute_force_triangles_kernel(
       if (triangle_idx < geometry_count) {
         for (uint32_t j = 0; j < num_elements_in_tile; ++j) {
           GeometryGradient<Triangle> contribution =
-              my_triangle.gradContributionOfQuery(tile_q[j], tile_g[j],
-                                                  reg_ctx);
+              my_triangle.gradContributionOfQuery(tile_q[j], tile_g[j], my_ctx);
           if constexpr (ComputeGeometry) {
             accum_triangle<UseKahan>(my_grad, contribution.geometry, geo_c);
           }
@@ -1098,6 +1158,10 @@ __global__ void gradients_brute_force_triangles_kernel(
   }
 
   if (triangle_idx < geometry_count) {
+    if (per_prim_eps.is_area_derived()) {
+      my_triangle.apply_area_scale_chain_rule(
+          my_grad, my_eps, per_prim_eps.area_scale, reg_ctx.norm_scale);
+    }
     if constexpr (ComputeGeometry) {
       uint32_t out_base = 9 * triangle_idx;
       out_gradients[out_base + 0] = my_grad.v0.x;
@@ -1119,7 +1183,7 @@ void compute_brute_force_winding_number_grad_wrt_geometry_triangles(
     const Vec3 *queries_vec3, const uint32_t geometry_count,
     const uint32_t query_count, float *gradients, float *epsilon_gradients,
     const float epsilon, const float scene_scale, cudaStream_t compute_stream,
-    bool use_kahan, bool compute_geometry) {
+    bool use_kahan, bool compute_geometry, PerPrimEpsConfig per_prim_eps) {
 
   constexpr uint32_t threads = 256;
   uint32_t geom_blocks = (geometry_count + threads - 1) / threads;
@@ -1128,7 +1192,7 @@ void compute_brute_force_winding_number_grad_wrt_geometry_triangles(
 
 #define TRI_ARGS                                                               \
   grad_output, triangles, queries_vec3, geometry_count, query_count, ctx,      \
-      gradients, epsilon_gradients
+      per_prim_eps, gradients, epsilon_gradients
   if (compute_geometry) {
     if (use_kahan) {
       gradients_brute_force_triangles_kernel<threads, true, true>
@@ -1160,6 +1224,7 @@ __global__ void gradients_wrt_query_brute_force_triangles_kernel(
     const Triangle *__restrict__ triangles, const Vec3 *__restrict__ queries,
     const uint32_t geometry_count, const uint32_t query_count,
     const typename Triangle::Context reg_ctx,
+    const PerPrimEpsConfig per_prim_eps,
     float *__restrict__ out_query_gradients) {
 
   const uint32_t q_idx = blockIdx.x * BlockSize + threadIdx.x;
@@ -1167,6 +1232,7 @@ __global__ void gradients_wrt_query_brute_force_triangles_kernel(
   const bool active = (q_idx < query_count);
   const Vec3 my_query = active ? queries[q_idx] : Vec3::zero();
   const float my_g = active ? in_gradients[q_idx] : 0.F;
+  const bool per_prim = per_prim_eps.is_active();
 
   Vec3 q_grad = Vec3::zero();
   Vec3 compensator = Vec3::zero();
@@ -1186,14 +1252,20 @@ __global__ void gradients_wrt_query_brute_force_triangles_kernel(
       if (num == BlockSize) {
 #pragma unroll 4
         for (uint32_t j = 0; j < BlockSize; ++j) {
+          const typename Triangle::Context elem_ctx =
+              per_prim ? tile[j].resolve_context(i + j, reg_ctx, per_prim_eps)
+                       : reg_ctx;
           const Vec3 contrib =
-              tile[j].queryGradContribution(my_query, my_g, reg_ctx);
+              tile[j].queryGradContribution(my_query, my_g, elem_ctx);
           accum_vec3<UseKahan>(q_grad, contrib, compensator);
         }
       } else {
         for (uint32_t j = 0; j < num; ++j) {
+          const typename Triangle::Context elem_ctx =
+              per_prim ? tile[j].resolve_context(i + j, reg_ctx, per_prim_eps)
+                       : reg_ctx;
           const Vec3 contrib =
-              tile[j].queryGradContribution(my_query, my_g, reg_ctx);
+              tile[j].queryGradContribution(my_query, my_g, elem_ctx);
           accum_vec3<UseKahan>(q_grad, contrib, compensator);
         }
       }
@@ -1213,7 +1285,8 @@ void compute_brute_force_winding_number_grad_wrt_queries_triangles(
     const float *grad_output, const Triangle *triangles,
     const Vec3 *queries_vec3, const uint32_t geometry_count,
     const uint32_t query_count, float *query_gradients, const float epsilon,
-    const float scene_scale, cudaStream_t compute_stream, bool use_kahan) {
+    const float scene_scale, cudaStream_t compute_stream, bool use_kahan,
+    PerPrimEpsConfig per_prim_eps) {
 
   constexpr uint32_t threads = 256;
   const uint32_t query_blocks = (query_count + threads - 1) / threads;
@@ -1224,12 +1297,12 @@ void compute_brute_force_winding_number_grad_wrt_queries_triangles(
     gradients_wrt_query_brute_force_triangles_kernel<threads, true>
         <<<query_blocks, threads, smem_size, compute_stream>>>(
             grad_output, triangles, queries_vec3, geometry_count, query_count,
-            ctx, query_gradients);
+            ctx, per_prim_eps, query_gradients);
   } else {
     gradients_wrt_query_brute_force_triangles_kernel<threads, false>
         <<<query_blocks, threads, smem_size, compute_stream>>>(
             grad_output, triangles, queries_vec3, geometry_count, query_count,
-            ctx, query_gradients);
+            ctx, per_prim_eps, query_gradients);
   }
   CUDA_CHECK(cudaGetLastError());
 }
@@ -1249,14 +1322,18 @@ __global__ void gradients_wrt_payload_brute_force_point_normal_kernel(
     const Vec3 *__restrict__ normals, const float *__restrict__ grad_output,
     const uint32_t query_count, const uint32_t geometry_count,
     const uint32_t payload_size, float *__restrict__ out_grad,
-    const PointNormalContext ctx) {
+    const PointNormalContext ctx, const PerPrimEpsConfig per_prim_eps) {
 
   const uint32_t pn_idx = blockIdx.x * BlockSize + threadIdx.x;
   const bool active = pn_idx < geometry_count;
 
   PointNormal my_pn;
+  PointNormalContext my_ctx = ctx;
   if (active) {
     my_pn = {.p = points[pn_idx], .n = normals[pn_idx]};
+    if (per_prim_eps.is_active()) {
+      my_ctx = my_pn.resolve_context(pn_idx, ctx, per_prim_eps);
+    }
   }
 
   extern __shared__ char shared_mem[];
@@ -1292,7 +1369,7 @@ __global__ void gradients_wrt_payload_brute_force_point_normal_kernel(
         if (num_queries == BlockSize && d_count == MaxAcc) {
 #pragma unroll 2
           for (uint32_t j = 0; j < BlockSize; ++j) {
-            const float w = my_pn.contributionToQuery(tile_q[j], ctx);
+            const float w = my_pn.contributionToQuery(tile_q[j], my_ctx);
             const float *grad_row =
                 grad_output +
                 static_cast<size_t>(query_base_idx + j) * payload_size + base_d;
@@ -1306,7 +1383,7 @@ __global__ void gradients_wrt_payload_brute_force_point_normal_kernel(
           }
         } else if (d_count == MaxAcc) {
           for (uint32_t j = 0; j < num_queries; ++j) {
-            const float w = my_pn.contributionToQuery(tile_q[j], ctx);
+            const float w = my_pn.contributionToQuery(tile_q[j], my_ctx);
             const float *grad_row =
                 grad_output +
                 static_cast<size_t>(query_base_idx + j) * payload_size + base_d;
@@ -1320,7 +1397,7 @@ __global__ void gradients_wrt_payload_brute_force_point_normal_kernel(
           }
         } else {
           for (uint32_t j = 0; j < num_queries; ++j) {
-            const float w = my_pn.contributionToQuery(tile_q[j], ctx);
+            const float w = my_pn.contributionToQuery(tile_q[j], my_ctx);
             const float *grad_row =
                 grad_output +
                 static_cast<size_t>(query_base_idx + j) * payload_size + base_d;
@@ -1354,14 +1431,19 @@ __global__ void gradients_wrt_payload_brute_force_triangle_kernel(
     const Vec3 *__restrict__ queries, const Triangle *__restrict__ triangles,
     const float *__restrict__ grad_output, const uint32_t query_count,
     const uint32_t geometry_count, const uint32_t payload_size,
-    float *__restrict__ out_grad, const typename Triangle::Context reg_ctx) {
+    float *__restrict__ out_grad, const typename Triangle::Context reg_ctx,
+    const PerPrimEpsConfig per_prim_eps) {
 
   const uint32_t tri_idx = blockIdx.x * BlockSize + threadIdx.x;
   const bool active = tri_idx < geometry_count;
 
   Triangle my_tri;
+  typename Triangle::Context my_ctx = reg_ctx;
   if (active) {
     my_tri = triangles[tri_idx];
+    if (per_prim_eps.is_active()) {
+      my_ctx = my_tri.resolve_context(tri_idx, reg_ctx, per_prim_eps);
+    }
   }
 
   extern __shared__ char shared_mem[];
@@ -1395,7 +1477,7 @@ __global__ void gradients_wrt_payload_brute_force_triangle_kernel(
         if (num_q == BlockSize && d_count == MaxAcc) {
 #pragma unroll 2
           for (uint32_t j = 0; j < BlockSize; ++j) {
-            const float w = my_tri.contributionToQuery(tile_q[j], reg_ctx);
+            const float w = my_tri.contributionToQuery(tile_q[j], my_ctx);
             const float *grad_row = grad_output +
                                     static_cast<size_t>(qi + j) * payload_size +
                                     base_d;
@@ -1409,7 +1491,7 @@ __global__ void gradients_wrt_payload_brute_force_triangle_kernel(
           }
         } else if (d_count == MaxAcc) {
           for (uint32_t j = 0; j < num_q; ++j) {
-            const float w = my_tri.contributionToQuery(tile_q[j], reg_ctx);
+            const float w = my_tri.contributionToQuery(tile_q[j], my_ctx);
             const float *grad_row = grad_output +
                                     static_cast<size_t>(qi + j) * payload_size +
                                     base_d;
@@ -1423,7 +1505,7 @@ __global__ void gradients_wrt_payload_brute_force_triangle_kernel(
           }
         } else {
           for (uint32_t j = 0; j < num_q; ++j) {
-            const float w = my_tri.contributionToQuery(tile_q[j], reg_ctx);
+            const float w = my_tri.contributionToQuery(tile_q[j], my_ctx);
             const float *grad_row = grad_output +
                                     static_cast<size_t>(qi + j) * payload_size +
                                     base_d;
@@ -1457,14 +1539,14 @@ template <uint32_t BlockSize, bool UseKahan, bool UseVec>
 static void dispatch_payload_grad_point_normal(
     const Vec3 *q, const Vec3 *p, const Vec3 *n, const float *grad_output,
     uint32_t query_count, uint32_t geometry_count, uint32_t payload_size,
-    float *out_grad, PointNormalContext ctx, uint32_t blocks, size_t smem_size,
-    cudaStream_t stream) {
+    float *out_grad, PointNormalContext ctx, PerPrimEpsConfig per_prim_eps,
+    uint32_t blocks, size_t smem_size, cudaStream_t stream) {
 #define LAUNCH(ACC)                                                            \
   gradients_wrt_payload_brute_force_point_normal_kernel<BlockSize, ACC,        \
                                                         UseKahan, UseVec>      \
-      <<<blocks, BlockSize, smem_size, stream>>>(q, p, n, grad_output,         \
-                                                 query_count, geometry_count,  \
-                                                 payload_size, out_grad, ctx)
+      <<<blocks, BlockSize, smem_size, stream>>>(                              \
+          q, p, n, grad_output, query_count, geometry_count, payload_size,     \
+          out_grad, ctx, per_prim_eps)
 
   if constexpr (UseVec) {
     const uint32_t b = (payload_size <= 4)    ? 4
@@ -1524,14 +1606,15 @@ template <uint32_t BlockSize, bool UseKahan, bool UseVec>
 static void dispatch_payload_grad_triangle(
     const Vec3 *q, const Triangle *triangles, const float *grad_output,
     uint32_t query_count, uint32_t geometry_count, uint32_t payload_size,
-    float *out_grad, typename Triangle::Context ctx, uint32_t blocks,
-    size_t smem_size, cudaStream_t stream) {
+    float *out_grad, typename Triangle::Context ctx,
+    PerPrimEpsConfig per_prim_eps, uint32_t blocks, size_t smem_size,
+    cudaStream_t stream) {
 #define LAUNCH(ACC)                                                            \
   gradients_wrt_payload_brute_force_triangle_kernel<BlockSize, ACC, UseKahan,  \
                                                     UseVec>                    \
-      <<<blocks, BlockSize, smem_size, stream>>>(q, triangles, grad_output,    \
-                                                 query_count, geometry_count,  \
-                                                 payload_size, out_grad, ctx)
+      <<<blocks, BlockSize, smem_size, stream>>>(                              \
+          q, triangles, grad_output, query_count, geometry_count,              \
+          payload_size, out_grad, ctx, per_prim_eps)
 
   if constexpr (UseVec) {
     const uint32_t b = (payload_size <= 4)    ? 4
@@ -1591,7 +1674,8 @@ void compute_brute_force_payload_field_grad_wrt_payload_point_normal(
     const Vec3 *queries_vec3, const Vec3 *points_vec3, const Vec3 *normals_vec3,
     const float *grad_output, uint32_t query_count, uint32_t geometry_count,
     uint32_t payload_size, float *out_grad, float epsilon, float scene_scale,
-    cudaStream_t compute_stream, bool use_kahan, bool use_vectorized_loads) {
+    cudaStream_t compute_stream, bool use_kahan, bool use_vectorized_loads,
+    PerPrimEpsConfig per_prim_eps) {
 
   if (query_count == 0 || geometry_count == 0 || payload_size == 0) {
     return;
@@ -1610,25 +1694,25 @@ void compute_brute_force_payload_field_grad_wrt_payload_point_normal(
     if (vec) {
       dispatch_payload_grad_point_normal<threads, true, true>(
           queries_vec3, points_vec3, normals_vec3, grad_output, query_count,
-          geometry_count, payload_size, out_grad, ctx, blocks, smem_size,
-          compute_stream);
+          geometry_count, payload_size, out_grad, ctx, per_prim_eps, blocks,
+          smem_size, compute_stream);
     } else {
       dispatch_payload_grad_point_normal<threads, true, false>(
           queries_vec3, points_vec3, normals_vec3, grad_output, query_count,
-          geometry_count, payload_size, out_grad, ctx, blocks, smem_size,
-          compute_stream);
+          geometry_count, payload_size, out_grad, ctx, per_prim_eps, blocks,
+          smem_size, compute_stream);
     }
   } else {
     if (vec) {
       dispatch_payload_grad_point_normal<threads, false, true>(
           queries_vec3, points_vec3, normals_vec3, grad_output, query_count,
-          geometry_count, payload_size, out_grad, ctx, blocks, smem_size,
-          compute_stream);
+          geometry_count, payload_size, out_grad, ctx, per_prim_eps, blocks,
+          smem_size, compute_stream);
     } else {
       dispatch_payload_grad_point_normal<threads, false, false>(
           queries_vec3, points_vec3, normals_vec3, grad_output, query_count,
-          geometry_count, payload_size, out_grad, ctx, blocks, smem_size,
-          compute_stream);
+          geometry_count, payload_size, out_grad, ctx, per_prim_eps, blocks,
+          smem_size, compute_stream);
     }
   }
   CUDA_CHECK(cudaGetLastError());
@@ -1638,7 +1722,8 @@ void compute_brute_force_payload_field_grad_wrt_payload_triangle(
     const Vec3 *queries_vec3, const Triangle *triangles,
     const float *grad_output, uint32_t query_count, uint32_t geometry_count,
     uint32_t payload_size, float *out_grad, float epsilon, float scene_scale,
-    cudaStream_t compute_stream, bool use_kahan, bool use_vectorized_loads) {
+    cudaStream_t compute_stream, bool use_kahan, bool use_vectorized_loads,
+    PerPrimEpsConfig per_prim_eps) {
 
   if (query_count == 0 || geometry_count == 0 || payload_size == 0) {
     return;
@@ -1657,21 +1742,25 @@ void compute_brute_force_payload_field_grad_wrt_payload_triangle(
     if (vec) {
       dispatch_payload_grad_triangle<threads, true, true>(
           queries_vec3, triangles, grad_output, query_count, geometry_count,
-          payload_size, out_grad, ctx, blocks, smem_size, compute_stream);
+          payload_size, out_grad, ctx, per_prim_eps, blocks, smem_size,
+          compute_stream);
     } else {
       dispatch_payload_grad_triangle<threads, true, false>(
           queries_vec3, triangles, grad_output, query_count, geometry_count,
-          payload_size, out_grad, ctx, blocks, smem_size, compute_stream);
+          payload_size, out_grad, ctx, per_prim_eps, blocks, smem_size,
+          compute_stream);
     }
   } else {
     if (vec) {
       dispatch_payload_grad_triangle<threads, false, true>(
           queries_vec3, triangles, grad_output, query_count, geometry_count,
-          payload_size, out_grad, ctx, blocks, smem_size, compute_stream);
+          payload_size, out_grad, ctx, per_prim_eps, blocks, smem_size,
+          compute_stream);
     } else {
       dispatch_payload_grad_triangle<threads, false, false>(
           queries_vec3, triangles, grad_output, query_count, geometry_count,
-          payload_size, out_grad, ctx, blocks, smem_size, compute_stream);
+          payload_size, out_grad, ctx, per_prim_eps, blocks, smem_size,
+          compute_stream);
     }
   }
   CUDA_CHECK(cudaGetLastError());
@@ -1696,8 +1785,8 @@ __global__ void gradients_wrt_geometry_brute_force_point_normal_payload_kernel(
     const Vec3 *__restrict__ normals, const float *__restrict__ payload,
     const Vec3 *__restrict__ queries, const uint32_t geometry_count,
     const uint32_t query_count, const uint32_t payload_size,
-    const PointNormalContext ctx, float *__restrict__ out_gradients,
-    float *__restrict__ epsilon_gradients) {
+    const PointNormalContext ctx, const PerPrimEpsConfig per_prim_eps,
+    float *__restrict__ out_gradients, float *__restrict__ epsilon_gradients) {
 
   const uint32_t pn_idx = blockIdx.x * BlockSize + threadIdx.x;
 
@@ -1713,9 +1802,13 @@ __global__ void gradients_wrt_geometry_brute_force_point_normal_payload_kernel(
   float eps_c = 0.F;
 
   PointNormal my_pn;
+  PointNormalContext my_ctx = ctx;
   const float *my_payload = nullptr;
   if (pn_idx < geometry_count) {
     my_pn = {.p = points[pn_idx], .n = normals[pn_idx]};
+    if (per_prim_eps.is_active()) {
+      my_ctx = my_pn.resolve_context(pn_idx, ctx, per_prim_eps);
+    }
     my_payload = payload + static_cast<size_t>(pn_idx) * payload_size;
   }
 
@@ -1748,7 +1841,7 @@ __global__ void gradients_wrt_geometry_brute_force_point_normal_payload_kernel(
                                    payload_size);
 
           GeometryGradient<PointNormal> contribution =
-              my_pn.gradContributionOfQuery(tile_q[j], g_hat, ctx);
+              my_pn.gradContributionOfQuery(tile_q[j], g_hat, my_ctx);
           if constexpr (ComputeGeometry) {
             accum_point_normal<UseKahan>(my_geo_grad, contribution.geometry,
                                          geo_c);
@@ -1765,7 +1858,7 @@ __global__ void gradients_wrt_geometry_brute_force_point_normal_payload_kernel(
                                    payload_size);
 
           GeometryGradient<PointNormal> contribution =
-              my_pn.gradContributionOfQuery(tile_q[j], g_hat, ctx);
+              my_pn.gradContributionOfQuery(tile_q[j], g_hat, my_ctx);
           if constexpr (ComputeGeometry) {
             accum_point_normal<UseKahan>(my_geo_grad, contribution.geometry,
                                          geo_c);
@@ -1778,6 +1871,10 @@ __global__ void gradients_wrt_geometry_brute_force_point_normal_payload_kernel(
   }
 
   if (pn_idx < geometry_count) {
+    if (per_prim_eps.is_area_derived()) {
+      my_pn.apply_area_scale_chain_rule(
+          my_geo_grad, my_eps_grad, per_prim_eps.area_scale, ctx.norm_scale);
+    }
     if constexpr (ComputeGeometry) {
       const uint32_t out_base = 6 * pn_idx;
       out_gradients[out_base + 0] = my_geo_grad.n.x;
@@ -1798,7 +1895,8 @@ __global__ void gradients_wrt_geometry_brute_force_triangle_payload_kernel(
     const Triangle *__restrict__ triangles, const float *__restrict__ payload,
     const Vec3 *__restrict__ queries, const uint32_t geometry_count,
     const uint32_t query_count, const uint32_t payload_size,
-    const typename Triangle::Context reg_ctx, float *__restrict__ out_gradients,
+    const typename Triangle::Context reg_ctx,
+    const PerPrimEpsConfig per_prim_eps, float *__restrict__ out_gradients,
     float *__restrict__ epsilon_gradients) {
 
   const uint32_t tri_idx = blockIdx.x * BlockSize + threadIdx.x;
@@ -1814,9 +1912,13 @@ __global__ void gradients_wrt_geometry_brute_force_triangle_payload_kernel(
   float eps_c = 0.F;
 
   Triangle my_tri;
+  typename Triangle::Context my_ctx = reg_ctx;
   const float *my_payload = nullptr;
   if (tri_idx < geometry_count) {
     my_tri = triangles[tri_idx];
+    if (per_prim_eps.is_active()) {
+      my_ctx = my_tri.resolve_context(tri_idx, reg_ctx, per_prim_eps);
+    }
     my_payload = payload + static_cast<size_t>(tri_idx) * payload_size;
   }
 
@@ -1848,7 +1950,7 @@ __global__ void gradients_wrt_geometry_brute_force_triangle_payload_kernel(
                                    payload_size);
 
           GeometryGradient<Triangle> contribution =
-              my_tri.gradContributionOfQuery(tile_q[j], g_hat, reg_ctx);
+              my_tri.gradContributionOfQuery(tile_q[j], g_hat, my_ctx);
           if constexpr (ComputeGeometry) {
             accum_triangle<UseKahan>(my_grad, contribution.geometry, geo_c);
           }
@@ -1864,7 +1966,7 @@ __global__ void gradients_wrt_geometry_brute_force_triangle_payload_kernel(
                                    payload_size);
 
           GeometryGradient<Triangle> contribution =
-              my_tri.gradContributionOfQuery(tile_q[j], g_hat, reg_ctx);
+              my_tri.gradContributionOfQuery(tile_q[j], g_hat, my_ctx);
           if constexpr (ComputeGeometry) {
             accum_triangle<UseKahan>(my_grad, contribution.geometry, geo_c);
           }
@@ -1876,6 +1978,10 @@ __global__ void gradients_wrt_geometry_brute_force_triangle_payload_kernel(
   }
 
   if (tri_idx < geometry_count) {
+    if (per_prim_eps.is_area_derived()) {
+      my_tri.apply_area_scale_chain_rule(
+          my_grad, my_eps, per_prim_eps.area_scale, reg_ctx.norm_scale);
+    }
     if constexpr (ComputeGeometry) {
       const uint32_t out_base = 9 * tri_idx;
       out_gradients[out_base + 0] = my_grad.v0.x;
@@ -1897,7 +2003,8 @@ void compute_brute_force_geometry_gradients_with_payload_point_normal(
     const float *payload, const Vec3 *queries_vec3, uint32_t geometry_count,
     uint32_t query_count, uint32_t payload_size, float *gradients,
     float *epsilon_gradients, float epsilon, float scene_scale,
-    cudaStream_t compute_stream, bool use_kahan) {
+    cudaStream_t compute_stream, bool use_kahan,
+    PerPrimEpsConfig per_prim_eps) {
 
   if (query_count == 0 || geometry_count == 0 || payload_size == 0) {
     return;
@@ -1911,7 +2018,7 @@ void compute_brute_force_geometry_gradients_with_payload_point_normal(
 
 #define GRAD_PN_PAYLOAD_ARGS                                                   \
   grad_output, points_vec3, normals_vec3, payload, queries_vec3,               \
-      geometry_count, query_count, payload_size, ctx, gradients,               \
+      geometry_count, query_count, payload_size, ctx, per_prim_eps, gradients, \
       epsilon_gradients
   if (compute_geometry) {
     if (use_kahan) {
@@ -1945,7 +2052,7 @@ void compute_brute_force_geometry_gradients_with_payload_triangle(
     const Vec3 *queries_vec3, uint32_t geometry_count, uint32_t query_count,
     uint32_t payload_size, float *gradients, float *epsilon_gradients,
     float epsilon, float scene_scale, cudaStream_t compute_stream,
-    bool use_kahan) {
+    bool use_kahan, PerPrimEpsConfig per_prim_eps) {
 
   if (query_count == 0 || geometry_count == 0 || payload_size == 0) {
     return;
@@ -1959,7 +2066,7 @@ void compute_brute_force_geometry_gradients_with_payload_triangle(
 
 #define GRAD_TRI_PAYLOAD_ARGS                                                  \
   grad_output, triangles, payload, queries_vec3, geometry_count, query_count,  \
-      payload_size, ctx, gradients, epsilon_gradients
+      payload_size, ctx, per_prim_eps, gradients, epsilon_gradients
   if (compute_geometry) {
     if (use_kahan) {
       gradients_wrt_geometry_brute_force_triangle_payload_kernel<threads, true,
@@ -2000,10 +2107,12 @@ __global__ void gradients_wrt_query_brute_force_point_normal_payload_kernel(
     const Vec3 *__restrict__ normals, const float *__restrict__ payload,
     const Vec3 *__restrict__ queries, const uint32_t geometry_count,
     const uint32_t query_count, const uint32_t payload_size,
-    const PointNormalContext ctx, float *__restrict__ out_query_gradients) {
+    const PointNormalContext ctx, const PerPrimEpsConfig per_prim_eps,
+    float *__restrict__ out_query_gradients) {
 
   const uint32_t q_idx = blockIdx.x * BlockSize + threadIdx.x;
   const bool active = q_idx < query_count;
+  const bool per_prim = per_prim_eps.is_active();
 
   const Vec3 my_query = active ? queries[q_idx] : Vec3::zero();
   const float *my_g =
@@ -2044,7 +2153,10 @@ __global__ void gradients_wrt_query_brute_force_point_normal_payload_kernel(
           accumulate_dot<UseKahan>(g_hat, g_hat_c, my_g, v_i, payload_size);
 
           const PointNormal pn{.p = tile_p[j], .n = tile_n[j]};
-          const Vec3 contrib = pn.queryGradContribution(my_query, g_hat, ctx);
+          const PointNormalContext elem_ctx =
+              per_prim ? pn.resolve_context(i + j, ctx, per_prim_eps) : ctx;
+          const Vec3 contrib =
+              pn.queryGradContribution(my_query, g_hat, elem_ctx);
           accum_vec3<UseKahan>(q_grad, contrib, compensator);
         }
       } else {
@@ -2056,7 +2168,10 @@ __global__ void gradients_wrt_query_brute_force_point_normal_payload_kernel(
           accumulate_dot<UseKahan>(g_hat, g_hat_c, my_g, v_i, payload_size);
 
           const PointNormal pn{.p = tile_p[j], .n = tile_n[j]};
-          const Vec3 contrib = pn.queryGradContribution(my_query, g_hat, ctx);
+          const PointNormalContext elem_ctx =
+              per_prim ? pn.resolve_context(i + j, ctx, per_prim_eps) : ctx;
+          const Vec3 contrib =
+              pn.queryGradContribution(my_query, g_hat, elem_ctx);
           accum_vec3<UseKahan>(q_grad, contrib, compensator);
         }
       }
@@ -2079,10 +2194,12 @@ __global__ void gradients_wrt_query_brute_force_triangle_payload_kernel(
     const Vec3 *__restrict__ queries, const uint32_t geometry_count,
     const uint32_t query_count, const uint32_t payload_size,
     const typename Triangle::Context reg_ctx,
+    const PerPrimEpsConfig per_prim_eps,
     float *__restrict__ out_query_gradients) {
 
   const uint32_t q_idx = blockIdx.x * BlockSize + threadIdx.x;
   const bool active = q_idx < query_count;
+  const bool per_prim = per_prim_eps.is_active();
 
   const Vec3 my_query = active ? queries[q_idx] : Vec3::zero();
   const float *my_g =
@@ -2113,8 +2230,11 @@ __global__ void gradients_wrt_query_brute_force_triangle_payload_kernel(
           float g_hat_c = 0.F;
           accumulate_dot<UseKahan>(g_hat, g_hat_c, my_g, v_i, payload_size);
 
+          const typename Triangle::Context elem_ctx =
+              per_prim ? tile[j].resolve_context(i + j, reg_ctx, per_prim_eps)
+                       : reg_ctx;
           const Vec3 contrib =
-              tile[j].queryGradContribution(my_query, g_hat, reg_ctx);
+              tile[j].queryGradContribution(my_query, g_hat, elem_ctx);
           accum_vec3<UseKahan>(q_grad, contrib, compensator);
         }
       } else {
@@ -2125,8 +2245,11 @@ __global__ void gradients_wrt_query_brute_force_triangle_payload_kernel(
           float g_hat_c = 0.F;
           accumulate_dot<UseKahan>(g_hat, g_hat_c, my_g, v_i, payload_size);
 
+          const typename Triangle::Context elem_ctx =
+              per_prim ? tile[j].resolve_context(i + j, reg_ctx, per_prim_eps)
+                       : reg_ctx;
           const Vec3 contrib =
-              tile[j].queryGradContribution(my_query, g_hat, reg_ctx);
+              tile[j].queryGradContribution(my_query, g_hat, elem_ctx);
           accum_vec3<UseKahan>(q_grad, contrib, compensator);
         }
       }
@@ -2147,7 +2270,7 @@ void compute_brute_force_payload_field_grad_wrt_queries_point_normal(
     const float *payload, const Vec3 *queries_vec3, uint32_t geometry_count,
     uint32_t query_count, uint32_t payload_size, float *query_gradients,
     float epsilon, float scene_scale, cudaStream_t compute_stream,
-    bool use_kahan) {
+    bool use_kahan, PerPrimEpsConfig per_prim_eps) {
 
   if (query_count == 0 || geometry_count == 0 || payload_size == 0) {
     return;
@@ -2162,12 +2285,14 @@ void compute_brute_force_payload_field_grad_wrt_queries_point_normal(
     gradients_wrt_query_brute_force_point_normal_payload_kernel<threads, true>
         <<<blocks, threads, smem_size, compute_stream>>>(
             grad_output, points_vec3, normals_vec3, payload, queries_vec3,
-            geometry_count, query_count, payload_size, ctx, query_gradients);
+            geometry_count, query_count, payload_size, ctx, per_prim_eps,
+            query_gradients);
   } else {
     gradients_wrt_query_brute_force_point_normal_payload_kernel<threads, false>
         <<<blocks, threads, smem_size, compute_stream>>>(
             grad_output, points_vec3, normals_vec3, payload, queries_vec3,
-            geometry_count, query_count, payload_size, ctx, query_gradients);
+            geometry_count, query_count, payload_size, ctx, per_prim_eps,
+            query_gradients);
   }
   CUDA_CHECK(cudaGetLastError());
 }
@@ -2176,7 +2301,8 @@ void compute_brute_force_payload_field_grad_wrt_queries_triangle(
     const float *grad_output, const Triangle *triangles, const float *payload,
     const Vec3 *queries_vec3, uint32_t geometry_count, uint32_t query_count,
     uint32_t payload_size, float *query_gradients, float epsilon,
-    float scene_scale, cudaStream_t compute_stream, bool use_kahan) {
+    float scene_scale, cudaStream_t compute_stream, bool use_kahan,
+    PerPrimEpsConfig per_prim_eps) {
 
   if (query_count == 0 || geometry_count == 0 || payload_size == 0) {
     return;
@@ -2191,12 +2317,12 @@ void compute_brute_force_payload_field_grad_wrt_queries_triangle(
     gradients_wrt_query_brute_force_triangle_payload_kernel<threads, true>
         <<<blocks, threads, smem_size, compute_stream>>>(
             grad_output, triangles, payload, queries_vec3, geometry_count,
-            query_count, payload_size, ctx, query_gradients);
+            query_count, payload_size, ctx, per_prim_eps, query_gradients);
   } else {
     gradients_wrt_query_brute_force_triangle_payload_kernel<threads, false>
         <<<blocks, threads, smem_size, compute_stream>>>(
             grad_output, triangles, payload, queries_vec3, geometry_count,
-            query_count, payload_size, ctx, query_gradients);
+            query_count, payload_size, ctx, per_prim_eps, query_gradients);
   }
   CUDA_CHECK(cudaGetLastError());
 }

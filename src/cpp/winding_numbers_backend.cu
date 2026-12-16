@@ -130,6 +130,10 @@ template <IsGeometry Geometry> WindingFieldImpl<Geometry>::~WindingFieldImpl() {
     CUDA_CHECK(cudaFreeAsync(m_leaf_parents, m_build_stream));
     m_leaf_parents = nullptr;
   }
+  if (m_nodes_child_count != nullptr) {
+    CUDA_CHECK(cudaFreeAsync(m_nodes_child_count, m_build_stream));
+    m_nodes_child_count = nullptr;
+  }
 }
 
 template <IsGeometry Geometry>
@@ -313,9 +317,11 @@ void WindingFieldImpl<Triangle>::initialize_triangle_data(
 
   CUDA_CHECK(cudaFreeAsync(m2m_f32_coefficients, m_build_stream));
   CUDA_CHECK(cudaFreeAsync(atomic_counters, m_build_stream));
-  CUDA_CHECK(cudaFreeAsync(bvh8_internal_parent_map, m_build_stream));
-  CUDA_CHECK(cudaFreeAsync(bvh8_leaf_parents, m_build_stream));
-  CUDA_CHECK(cudaFreeAsync(bvh8_nodes_child_count, m_build_stream));
+  m_node_parents = bvh8_internal_parent_map;
+  m_leaf_parents = bvh8_leaf_parents;
+  m_nodes_child_count = bvh8_nodes_child_count;
+  m_node_count_host = bvh8_node_count;
+  m_max_bvh8_nodes = max_bvh8_nodes;
 
   CUDA_CHECK(
       cudaEventRecord(m_tree_construction_finished_event, m_build_stream));
@@ -469,8 +475,9 @@ void WindingFieldImpl<PointNormal>::initialize_point_data(
   CUDA_CHECK(cudaFreeAsync(atomic_counters, m_build_stream));
   m_node_parents = bvh8_internal_parent_map;
   m_leaf_parents = bvh8_leaf_parents;
+  m_nodes_child_count = bvh8_nodes_child_count;
   m_node_count_host = bvh8_node_count;
-  CUDA_CHECK(cudaFreeAsync(bvh8_nodes_child_count, m_build_stream));
+  m_max_bvh8_nodes = max_bvh8_nodes;
 
   CUDA_CHECK(
       cudaEventRecord(m_tree_construction_finished_event, m_build_stream));
@@ -480,7 +487,9 @@ template <IsGeometry Geometry>
 auto WindingFieldImpl<Geometry>::evaluate(const float *queries,
                                           size_t query_count,
                                           float *winding_numbers, float beta,
-                                          float epsilon, size_t stream) const
+                                          float epsilon, size_t stream,
+                                          const float *per_prim_eps,
+                                          float eps_area_scale) const
     -> void {
   if (m_count == 0) {
     return;
@@ -531,6 +540,12 @@ auto WindingFieldImpl<Geometry>::evaluate(const float *queries,
   epsilon = std::max(0.F, epsilon);
   float scene_scale = m_norm.scale;
   uint32_t leaf_count = (m_count + LEAF_SIZE - 1) / LEAF_SIZE;
+  ScopedPerPrimEps<Geometry> eps_buffers(
+      m_bvh8_nodes, m_node_parents, m_leaf_parents, m_bvh8_leaf_pointers,
+      m_nodes_child_count, SoAView<Geometry>{m_sorted_geometry, m_count},
+      m_to_internal, static_cast<uint32_t>(m_count), leaf_count,
+      m_max_bvh8_nodes, scene_scale, per_prim_eps, eps_area_scale,
+      compute_stream);
   uint32_t *global_counter;
   CUDA_CHECK(
       cudaMallocAsync(&global_counter, sizeof(uint32_t), compute_stream));
@@ -550,7 +565,8 @@ auto WindingFieldImpl<Geometry>::evaluate(const float *queries,
       beta,
       epsilon,
       scene_scale,
-      m_norm};
+      m_norm,
+      eps_buffers.config};
   winding_field<Geometry>(params, m_device, compute_stream);
   // free temporary memory
   CUDA_CHECK(cudaFreeAsync(queries_to_internal, compute_stream));
@@ -563,12 +579,10 @@ auto WindingFieldImpl<Geometry>::evaluate(const float *queries,
 }
 
 template <IsGeometry Geometry>
-auto WindingFieldImpl<Geometry>::query_gradients(const float *grad_output,
-                                                 const float *queries,
-                                                 size_t query_count,
-                                                 float *out_query_gradients,
-                                                 float beta, float epsilon,
-                                                 size_t stream) const -> void {
+auto WindingFieldImpl<Geometry>::query_gradients(
+    const float *grad_output, const float *queries, size_t query_count,
+    float *out_query_gradients, float beta, float epsilon, size_t stream,
+    const float *per_prim_eps, float eps_area_scale) const -> void {
   if (m_count == 0) {
     return;
   }
@@ -616,6 +630,12 @@ auto WindingFieldImpl<Geometry>::query_gradients(const float *grad_output,
   epsilon = std::max(0.F, epsilon);
   float scene_scale = m_norm.scale;
   uint32_t leaf_count = (m_count + LEAF_SIZE - 1) / LEAF_SIZE;
+  ScopedPerPrimEps<Geometry> eps_buffers(
+      m_bvh8_nodes, m_node_parents, m_leaf_parents, m_bvh8_leaf_pointers,
+      m_nodes_child_count, SoAView<Geometry>{m_sorted_geometry, m_count},
+      m_to_internal, static_cast<uint32_t>(m_count), leaf_count,
+      m_max_bvh8_nodes, scene_scale, per_prim_eps, eps_area_scale,
+      compute_stream);
   uint32_t *global_counter;
   CUDA_CHECK(
       cudaMallocAsync(&global_counter, sizeof(uint32_t), compute_stream));
@@ -636,7 +656,8 @@ auto WindingFieldImpl<Geometry>::query_gradients(const float *grad_output,
       .beta = beta,
       .epsilon = epsilon,
       .scene_scale = scene_scale,
-      .norm = m_norm};
+      .norm = m_norm,
+      .per_prim_eps = eps_buffers.config};
   winding_field_grad_wrt_queries(params, m_device, compute_stream);
   // free temporary memory
   CUDA_CHECK(cudaFreeAsync(queries_to_internal, compute_stream));
@@ -992,13 +1013,14 @@ template <IsGeometry Geometry>
 auto WindingFieldImpl<Geometry>::geometry_gradients(
     const float *grad_output, const float *queries, size_t query_count,
     float *out_gradients, float *epsilon_gradient, float beta, float epsilon,
-    size_t stream, bool exact_transpose) const -> void
+    size_t stream, bool exact_transpose, const float *per_prim_eps,
+    float eps_area_scale) const -> void
   requires std::is_same_v<Geometry, PointNormal>
 {
   ScopedCudaDevice device_scope{m_device};
   cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
   if (m_count == 0) {
-    if (epsilon_gradient != nullptr) {
+    if (epsilon_gradient != nullptr && per_prim_eps == nullptr) {
       CUDA_CHECK(
           cudaMemsetAsync(epsilon_gradient, 0, sizeof(float), compute_stream));
     }
@@ -1007,8 +1029,9 @@ auto WindingFieldImpl<Geometry>::geometry_gradients(
   if (query_count == 0) {
     CUDA_CHECK(cudaMemsetAsync(out_gradients, 0, m_count * 6 * sizeof(float),
                                compute_stream));
-    CUDA_CHECK(
-        cudaMemsetAsync(epsilon_gradient, 0, sizeof(float), compute_stream));
+    const size_t eps_out_count = per_prim_eps != nullptr ? m_count : 1;
+    CUDA_CHECK(cudaMemsetAsync(
+        epsilon_gradient, 0, eps_out_count * sizeof(float), compute_stream));
     return;
   }
 
@@ -1050,10 +1073,20 @@ auto WindingFieldImpl<Geometry>::geometry_gradients(
   }
   epsilon = std::max(0.F, epsilon);
 
-  float *epsilon_gradients;
-  CUDA_CHECK(cudaMallocAsync(&epsilon_gradients, m_count * sizeof(float),
-                             compute_stream));
+  const uint32_t leaf_count = (m_count + LEAF_SIZE - 1) / LEAF_SIZE;
   const auto view = twostage_view();
+  ScopedPerPrimEps<PointNormal> eps_buffers(
+      view.bvh8_nodes, view.node_parents, view.leaf_parents,
+      view.bvh8_leaf_pointers, view.nodes_child_count,
+      SoAView<PointNormal>{view.sorted_geometry, view.count}, view.to_internal,
+      static_cast<uint32_t>(m_count), leaf_count, view.max_bvh8_nodes,
+      view.norm.scale, per_prim_eps, eps_area_scale, compute_stream);
+
+  float *epsilon_gradients = epsilon_gradient;
+  if (per_prim_eps == nullptr) {
+    CUDA_CHECK(cudaMallocAsync(&epsilon_gradients, m_count * sizeof(float),
+                               compute_stream));
+  }
   TwoStageAdjointParams ts{
       .sorted_queries =
           SoAView<Vec3>{.base_ptr = sorted_queries, .stride = query_count},
@@ -1075,12 +1108,14 @@ auto WindingFieldImpl<Geometry>::geometry_gradients(
       .beta = beta,
       .epsilon = epsilon,
       .harm_rank = 5U,
-      .harm_rank_n = exact_transpose ? 3U : 5U};
+      .harm_rank_n = exact_transpose ? 3U : 5U,
+      .per_prim_eps = eps_buffers.config};
   winding_field_adjoint_twostage_point_normal(ts, m_device, compute_stream);
-  reduce_async(epsilon_gradients, epsilon_gradient,
-               static_cast<uint32_t>(m_count), compute_stream);
-
-  CUDA_CHECK(cudaFreeAsync(epsilon_gradients, compute_stream));
+  if (per_prim_eps == nullptr) {
+    reduce_async(epsilon_gradients, epsilon_gradient,
+                 static_cast<uint32_t>(m_count), compute_stream);
+    CUDA_CHECK(cudaFreeAsync(epsilon_gradients, compute_stream));
+  }
   CUDA_CHECK(cudaFreeAsync(sorted_queries, compute_stream));
   CUDA_CHECK(cudaFreeAsync(sorted_grad_outputs, compute_stream));
 }

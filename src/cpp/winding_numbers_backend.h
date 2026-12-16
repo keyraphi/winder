@@ -43,12 +43,15 @@ public:
 
   auto evaluate(const float *queries, size_t query_count,
                 float *winding_numbers, float beta = -1.F,
-                float epsilon = 0.F, size_t stream = 0) const -> void;
+                float epsilon = 0.F, size_t stream = 0,
+                const float *per_prim_eps = nullptr,
+                float eps_area_scale = 0.F) const -> void;
 
   auto query_gradients(const float *grad_output, const float *queries,
                        size_t query_count, float *out_query_gradients,
                        float beta = -1, float epsilon = 0.F,
-                       size_t stream = 0) const -> void;
+                       size_t stream = 0, const float *per_prim_eps = nullptr,
+                       float eps_area_scale = 0.F) const -> void;
 
   // Two-stage geometry gradient (point-normal only): reuses this field's
   // geometry BVH without building a query BVH.
@@ -56,7 +59,9 @@ public:
                           size_t query_count, float *out_gradients,
                           float *epsilon_gradient, float beta = -1.F,
                           float epsilon = 0.F, size_t stream = 0,
-                          bool exact_transpose = false) const -> void
+                          bool exact_transpose = false,
+                          const float *per_prim_eps = nullptr,
+                          float eps_area_scale = 0.F) const -> void
     requires std::is_same_v<Geometry, PointNormal>;
 
   [[nodiscard]] auto point_count() const -> size_t { return m_count; }
@@ -72,9 +77,11 @@ public:
                                 m_binary_aabbs + leaf_count - 1,
                                 m_node_parents,
                                 m_leaf_parents,
+                                m_nodes_child_count,
                                 m_sorted_geometry,
                                 m_to_internal,
                                 m_node_count_host,
+                                m_max_bvh8_nodes,
                                 m_count,
                                 m_norm,
                                 m_tree_construction_finished_event};
@@ -100,10 +107,12 @@ private:
 
   const size_t m_count;
 
-  // kept for the two-stage adjoint (point-normal only; null otherwise)
+  // kept for two-stage adjoint and per-primitive epsilon subtree max-band build
   uint32_t *m_node_parents = nullptr;
   uint32_t *m_leaf_parents = nullptr;
+  uint32_t *m_nodes_child_count = nullptr;
   uint32_t m_node_count_host = 0;
+  uint32_t m_max_bvh8_nodes = 0;
 
   // --- Geometric Data & Permutation Maps ---
   uint32_t *m_to_internal;  // [N] Map: Original index -> Morton sorted index

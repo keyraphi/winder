@@ -31,7 +31,9 @@ auto brute_force_point_normal_impl(const float *points,
                                    const size_t query_count,
                                    float *winding_numbers, float epsilon,
                                    const int device_id, const uint64_t stream,
-                                   const bool use_kahan) -> void {
+                                   const bool use_kahan,
+                                   const float *per_prim_eps,
+                                   float eps_area_scale) -> void {
   ScopedCudaDevice device_scope{device_id};
   const auto *queries_vec3 = reinterpret_cast<const Vec3 *>(queries);
   const auto *points_vec3 = reinterpret_cast<const Vec3 *>(points);
@@ -48,11 +50,13 @@ auto brute_force_point_normal_impl(const float *points,
 
   epsilon = std::max(0.F, epsilon);
   constexpr float max_dim = 1.F;
+  const PerPrimEpsConfig eps_cfg{.prim_eps = per_prim_eps,
+                                 .area_scale = std::max(0.F, eps_area_scale)};
 
   compute_brute_force_point_normal(
       queries_vec3, points_vec3, normals_vec3,
       static_cast<uint32_t>(query_count), static_cast<uint32_t>(geometry_count),
-      winding_numbers, epsilon, max_dim, compute_stream, use_kahan);
+      winding_numbers, epsilon, max_dim, compute_stream, use_kahan, eps_cfg);
 
   CUDA_CHECK(cudaEventRecord(finish, compute_stream));
   // free events
@@ -66,7 +70,8 @@ auto brute_force_mesh_impl(const float *vertices,
                            const size_t vertex_count, const size_t query_count,
                            float *winding_numbers, float epsilon,
                            const int device_id, const uint64_t stream,
-                           const bool use_kahan) -> void {
+                           const bool use_kahan, const float *per_prim_eps,
+                           float eps_area_scale) -> void {
   if (geometry_count == 0) {
     return;
   }
@@ -97,7 +102,7 @@ auto brute_force_mesh_impl(const float *vertices,
   // use regular triangle computation
   brute_force_triangle_impl(triangles, queries, geometry_count, query_count,
                             winding_numbers, epsilon, device_id, stream,
-                            use_kahan);
+                            use_kahan, per_prim_eps, eps_area_scale);
   // release temporary triangle array
   CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
 }
@@ -106,7 +111,8 @@ auto brute_force_triangle_impl(const float *triangles_float,
                                const float *queries, size_t geometry_count,
                                size_t query_count, float *winding_numbers,
                                float epsilon, int device_id, uint64_t stream,
-                               const bool use_kahan) -> void {
+                               const bool use_kahan, const float *per_prim_eps,
+                               float eps_area_scale) -> void {
   ScopedCudaDevice device_scope{device_id};
   const auto *queries_vec3 = reinterpret_cast<const Vec3 *>(queries);
   const auto *triangles = reinterpret_cast<const Triangle *>(triangles_float);
@@ -121,11 +127,13 @@ auto brute_force_triangle_impl(const float *triangles_float,
   CUDA_CHECK(cudaEventRecord(start, compute_stream));
   epsilon = std::max(0.F, epsilon);
   constexpr float max_dim = 1.F;
+  const PerPrimEpsConfig eps_cfg{.prim_eps = per_prim_eps,
+                                 .area_scale = std::max(0.F, eps_area_scale)};
 
   compute_brute_force_triangle(
       queries_vec3, triangles, static_cast<uint32_t>(query_count),
       static_cast<uint32_t>(geometry_count), winding_numbers, epsilon, max_dim,
-      compute_stream, use_kahan);
+      compute_stream, use_kahan, eps_cfg);
 
   CUDA_CHECK(cudaEventRecord(finish, compute_stream));
   // free events
@@ -138,7 +146,8 @@ auto brute_force_point_normal_payload_impl(
     const float *points, const float *scaled_normals, const float *payload,
     const float *queries, size_t geometry_count, size_t query_count,
     size_t payload_size, float *out_payload, float epsilon, int device_id,
-    uint64_t stream, const bool use_kahan) -> void {
+    uint64_t stream, const bool use_kahan, const float *per_prim_eps,
+    float eps_area_scale) -> void {
   ScopedCudaDevice device_scope{device_id};
   const auto *queries_vec3 = reinterpret_cast<const Vec3 *>(queries);
   const auto *points_vec3 = reinterpret_cast<const Vec3 *>(points);
@@ -155,12 +164,14 @@ auto brute_force_point_normal_payload_impl(
 
   epsilon = std::max(0.F, epsilon);
   constexpr float max_dim = 1.F;
+  const PerPrimEpsConfig eps_cfg{.prim_eps = per_prim_eps,
+                                 .area_scale = std::max(0.F, eps_area_scale)};
 
   compute_brute_force_point_normal_with_payload(
       queries_vec3, points_vec3, normals_vec3, payload,
       static_cast<uint32_t>(query_count), static_cast<uint32_t>(geometry_count),
       static_cast<uint32_t>(payload_size), out_payload, epsilon, max_dim,
-      compute_stream, use_kahan, /*use_vectorized_loads=*/false);
+      compute_stream, use_kahan, /*use_vectorized_loads=*/false, eps_cfg);
 
   CUDA_CHECK(cudaEventRecord(finish, compute_stream));
   // free events
@@ -175,7 +186,9 @@ auto brute_force_mesh_payload_impl(const float *vertices,
                                    size_t query_count, size_t payload_size,
                                    float *out_payload, float epsilon,
                                    int device_id, uint64_t stream,
-                                   const bool use_kahan) -> void {
+                                   const bool use_kahan,
+                                   const float *per_prim_eps,
+                                   float eps_area_scale) -> void {
   if (geometry_count == 0) {
     return;
   }
@@ -206,7 +219,8 @@ auto brute_force_mesh_payload_impl(const float *vertices,
   // use regular triangle computation
   brute_force_payload_field_triangle_impl(
       triangles, payload, queries, geometry_count, query_count, payload_size,
-      out_payload, epsilon, device_id, stream, use_kahan);
+      out_payload, epsilon, device_id, stream, use_kahan, per_prim_eps,
+      eps_area_scale);
   // release temporary triangle array
   CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
 }
@@ -215,7 +229,8 @@ auto brute_force_payload_field_triangle_impl(
     const float *triangles_float, const float *payload, const float *queries,
     size_t geometry_count, size_t query_count, size_t payload_size,
     float *out_payload, float epsilon, int device_id, uint64_t stream,
-    const bool use_kahan) -> void {
+    const bool use_kahan, const float *per_prim_eps, float eps_area_scale)
+    -> void {
   ScopedCudaDevice device_scope{device_id};
   const auto *queries_vec3 = reinterpret_cast<const Vec3 *>(queries);
   const auto *triangles = reinterpret_cast<const Triangle *>(triangles_float);
@@ -230,12 +245,14 @@ auto brute_force_payload_field_triangle_impl(
   CUDA_CHECK(cudaEventRecord(start, compute_stream));
   epsilon = std::max(0.F, epsilon);
   constexpr float max_dim = 1.F;
+  const PerPrimEpsConfig eps_cfg{.prim_eps = per_prim_eps,
+                                 .area_scale = std::max(0.F, eps_area_scale)};
 
   compute_brute_force_triangle_with_payload(
       queries_vec3, triangles, payload, static_cast<uint32_t>(query_count),
       static_cast<uint32_t>(geometry_count),
       static_cast<uint32_t>(payload_size), out_payload, epsilon, max_dim,
-      compute_stream, use_kahan, /*use_vectorized_loads=*/false);
+      compute_stream, use_kahan, /*use_vectorized_loads=*/false, eps_cfg);
 
   CUDA_CHECK(cudaEventRecord(finish, compute_stream));
   // free events
@@ -248,7 +265,8 @@ auto brute_force_winding_number_gradients_wrt_point_normal_impl(
     const float *queries, const size_t geometry_count, const size_t query_count,
     float *gradients, float *epsilon_gradient, float epsilon,
     const int device_id, const uint64_t stream, const bool use_kahan,
-    const bool compute_geometry) -> void {
+    const bool compute_geometry, const float *per_prim_eps,
+    float eps_area_scale) -> void {
   ScopedCudaDevice device_scope{device_id};
 
   const Vec3 *points_vec3 = reinterpret_cast<const Vec3 *>(points);
@@ -265,22 +283,32 @@ auto brute_force_winding_number_gradients_wrt_point_normal_impl(
 
   epsilon = std::max(0.F, epsilon);
   constexpr float max_dim = 1.F;
+  const PerPrimEpsConfig eps_cfg{.prim_eps = per_prim_eps,
+                                 .area_scale = std::max(0.F, eps_area_scale)};
 
   CUDA_CHECK(cudaEventRecord(start, compute_stream));
 
-  float *epsilon_gradients;
-  CUDA_CHECK(cudaMallocAsync(&epsilon_gradients, geometry_count * sizeof(float),
-                             compute_stream));
+  if (per_prim_eps != nullptr) {
+    compute_brute_force_winding_number_grad_wrt_geometry_point_normals(
+        grad_output, points_vec3, scaled_normals_vec3, queries_vec3,
+        (uint32_t)geometry_count, (uint32_t)query_count, gradients,
+        epsilon_gradient, epsilon, max_dim, compute_stream, use_kahan,
+        compute_geometry, eps_cfg);
+  } else {
+    float *epsilon_gradients;
+    CUDA_CHECK(cudaMallocAsync(&epsilon_gradients,
+                               geometry_count * sizeof(float), compute_stream));
 
-  compute_brute_force_winding_number_grad_wrt_geometry_point_normals(
-      grad_output, points_vec3, scaled_normals_vec3, queries_vec3,
-      (uint32_t)geometry_count, (uint32_t)query_count, gradients,
-      epsilon_gradients, epsilon, max_dim, compute_stream, use_kahan,
-      compute_geometry);
-  // reduce epslon gradients
-  reduce_async(epsilon_gradients, epsilon_gradient, geometry_count,
-               compute_stream);
-  CUDA_CHECK(cudaFreeAsync(epsilon_gradients, compute_stream));
+    compute_brute_force_winding_number_grad_wrt_geometry_point_normals(
+        grad_output, points_vec3, scaled_normals_vec3, queries_vec3,
+        (uint32_t)geometry_count, (uint32_t)query_count, gradients,
+        epsilon_gradients, epsilon, max_dim, compute_stream, use_kahan,
+        compute_geometry, eps_cfg);
+    // reduce epsilon gradients
+    reduce_async(epsilon_gradients, epsilon_gradient, geometry_count,
+                 compute_stream);
+    CUDA_CHECK(cudaFreeAsync(epsilon_gradients, compute_stream));
+  }
 
   CUDA_CHECK(cudaEventRecord(finish, compute_stream));
   // free events
@@ -292,7 +320,8 @@ auto brute_force_winding_number_gradients_wrt_queries_point_normal_impl(
     const float *grad_output, const float *points, const float *scaled_normals,
     const float *queries, const size_t geometry_count, const size_t query_count,
     float *query_gradients, float epsilon, const int device_id,
-    const uint64_t stream, const bool use_kahan) -> void {
+    const uint64_t stream, const bool use_kahan, const float *per_prim_eps,
+    float eps_area_scale) -> void {
 
   ScopedCudaDevice device_scope{device_id};
 
@@ -305,11 +334,13 @@ auto brute_force_winding_number_gradients_wrt_queries_point_normal_impl(
 
   epsilon = std::max(0.F, epsilon);
   constexpr float max_dim = 1.F;
+  const PerPrimEpsConfig eps_cfg{.prim_eps = per_prim_eps,
+                                 .area_scale = std::max(0.F, eps_area_scale)};
 
   compute_brute_force_winding_number_grad_wrt_queries_point_normals(
       grad_output, points_vec3, scaled_normals_vec3, queries_vec3,
       (uint32_t)geometry_count, (uint32_t)query_count, query_gradients, epsilon,
-      max_dim, compute_stream, use_kahan);
+      max_dim, compute_stream, use_kahan, eps_cfg);
 }
 
 auto brute_force_winding_number_gradients_wrt_triangle_impl(
@@ -317,7 +348,8 @@ auto brute_force_winding_number_gradients_wrt_triangle_impl(
     const float *queries, const size_t geometry_count, const size_t query_count,
     float *gradients, float *epsilon_gradient, float epsilon,
     const int device_id, const uint64_t stream, const bool use_kahan,
-    const bool compute_geometry) -> void {
+    const bool compute_geometry, const float *per_prim_eps,
+    float eps_area_scale) -> void {
 
   const Vec3 *queries_vec3 = reinterpret_cast<const Vec3 *>(queries);
   const auto *triangles = reinterpret_cast<const Triangle *>(triangles_float);
@@ -334,18 +366,27 @@ auto brute_force_winding_number_gradients_wrt_triangle_impl(
 
   epsilon = std::max(0.F, epsilon);
   constexpr float max_dim = 1.F;
+  const PerPrimEpsConfig eps_cfg{.prim_eps = per_prim_eps,
+                                 .area_scale = std::max(0.F, eps_area_scale)};
 
-  float *epsilon_gradients;
-  CUDA_CHECK(cudaMallocAsync(&epsilon_gradients, geometry_count * sizeof(float),
-                             compute_stream));
-  compute_brute_force_winding_number_grad_wrt_geometry_triangles(
-      grad_output, triangles, queries_vec3, (uint32_t)geometry_count,
-      (uint32_t)query_count, gradients, epsilon_gradients, epsilon, max_dim,
-      compute_stream, use_kahan, compute_geometry);
-  // reduce epslon gradients
-  reduce_async(epsilon_gradients, epsilon_gradient, geometry_count,
-               compute_stream);
-  CUDA_CHECK(cudaFreeAsync(epsilon_gradients, compute_stream));
+  if (per_prim_eps != nullptr) {
+    compute_brute_force_winding_number_grad_wrt_geometry_triangles(
+        grad_output, triangles, queries_vec3, (uint32_t)geometry_count,
+        (uint32_t)query_count, gradients, epsilon_gradient, epsilon, max_dim,
+        compute_stream, use_kahan, compute_geometry, eps_cfg);
+  } else {
+    float *epsilon_gradients;
+    CUDA_CHECK(cudaMallocAsync(&epsilon_gradients,
+                               geometry_count * sizeof(float), compute_stream));
+    compute_brute_force_winding_number_grad_wrt_geometry_triangles(
+        grad_output, triangles, queries_vec3, (uint32_t)geometry_count,
+        (uint32_t)query_count, gradients, epsilon_gradients, epsilon, max_dim,
+        compute_stream, use_kahan, compute_geometry, eps_cfg);
+    // reduce epsilon gradients
+    reduce_async(epsilon_gradients, epsilon_gradient, geometry_count,
+                 compute_stream);
+    CUDA_CHECK(cudaFreeAsync(epsilon_gradients, compute_stream));
+  }
 
   CUDA_CHECK(cudaEventRecord(finish, compute_stream));
   // free events
@@ -357,7 +398,8 @@ auto brute_force_winding_number_gradients_wrt_queries_triangle_impl(
     const float *grad_output, const float *triangles_float,
     const float *queries, const size_t geometry_count, const size_t query_count,
     float *query_gradients, float epsilon, const int device_id,
-    const uint64_t stream, const bool use_kahan) -> void {
+    const uint64_t stream, const bool use_kahan, const float *per_prim_eps,
+    float eps_area_scale) -> void {
 
   ScopedCudaDevice device_scope{device_id};
 
@@ -368,11 +410,13 @@ auto brute_force_winding_number_gradients_wrt_queries_triangle_impl(
 
   epsilon = std::max(0.F, epsilon);
   constexpr float max_dim = 1.F;
+  const PerPrimEpsConfig eps_cfg{.prim_eps = per_prim_eps,
+                                 .area_scale = std::max(0.F, eps_area_scale)};
 
   compute_brute_force_winding_number_grad_wrt_queries_triangles(
       grad_output, triangles, queries_vec3,
       static_cast<uint32_t>(geometry_count), static_cast<uint32_t>(query_count),
-      query_gradients, epsilon, max_dim, compute_stream, use_kahan);
+      query_gradients, epsilon, max_dim, compute_stream, use_kahan, eps_cfg);
 }
 
 auto brute_force_winding_number_gradients_wrt_mesh_impl(
@@ -381,7 +425,8 @@ auto brute_force_winding_number_gradients_wrt_mesh_impl(
     const size_t geometry_count, const size_t query_count,
     const size_t vertex_count, float *vertice_grads, float *epsilon_gradient,
     float epsilon, const int device_id, const uint64_t stream,
-    const bool use_kahan, const bool compute_geometry) -> void {
+    const bool use_kahan, const bool compute_geometry,
+    const float *per_prim_eps, float eps_area_scale) -> void {
 
   if (geometry_count == 0) {
     return;
@@ -419,7 +464,7 @@ auto brute_force_winding_number_gradients_wrt_mesh_impl(
     brute_force_winding_number_gradients_wrt_triangle_impl(
         grad_output, triangles, queries, geometry_count, query_count,
         triangle_gradients, epsilon_gradient, epsilon, device_id, stream,
-        use_kahan, true);
+        use_kahan, true, per_prim_eps, eps_area_scale);
     // release temporary triangle array
     CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
 
@@ -432,7 +477,8 @@ auto brute_force_winding_number_gradients_wrt_mesh_impl(
   } else {
     brute_force_winding_number_gradients_wrt_triangle_impl(
         grad_output, triangles, queries, geometry_count, query_count, nullptr,
-        epsilon_gradient, epsilon, device_id, stream, use_kahan, false);
+        epsilon_gradient, epsilon, device_id, stream, use_kahan, false,
+        per_prim_eps, eps_area_scale);
     CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
   }
 }
@@ -442,7 +488,8 @@ auto brute_force_winding_number_gradients_wrt_queries_mesh_impl(
     const uint32_t *triangle_indices, const float *queries,
     const size_t geometry_count, const size_t query_count,
     const size_t vertex_count, float *query_gradients, float epsilon,
-    const int device_id, const uint64_t stream, const bool use_kahan) -> void {
+    const int device_id, const uint64_t stream, const bool use_kahan,
+    const float *per_prim_eps, float eps_area_scale) -> void {
   if (geometry_count == 0) {
     return;
   }
@@ -473,7 +520,8 @@ auto brute_force_winding_number_gradients_wrt_queries_mesh_impl(
   // Delegate to the triangle-soup query gradient
   brute_force_winding_number_gradients_wrt_queries_triangle_impl(
       grad_output, triangles, queries, geometry_count, query_count,
-      query_gradients, epsilon, device_id, stream, use_kahan);
+      query_gradients, epsilon, device_id, stream, use_kahan, per_prim_eps,
+      eps_area_scale);
 
   CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
 }
@@ -484,7 +532,8 @@ auto brute_force_payload_field_grad_wrt_payload_point_normal_impl(
     const float *grad_output, const float *points, const float *scaled_normals,
     const float *queries, const size_t geometry_count, const size_t query_count,
     const size_t payload_size, float *out_grad, float epsilon,
-    const int device_id, const uint64_t stream, const bool use_kahan) -> void {
+    const int device_id, const uint64_t stream, const bool use_kahan,
+    const float *per_prim_eps, float eps_area_scale) -> void {
   ScopedCudaDevice device_scope{device_id};
   const auto *queries_vec3 = reinterpret_cast<const Vec3 *>(queries);
   const auto *points_vec3 = reinterpret_cast<const Vec3 *>(points);
@@ -494,13 +543,15 @@ auto brute_force_payload_field_grad_wrt_payload_point_normal_impl(
 
   epsilon = std::max(0.F, epsilon);
   constexpr float max_dim = 1.F;
+  const PerPrimEpsConfig eps_cfg{.prim_eps = per_prim_eps,
+                                 .area_scale = std::max(0.F, eps_area_scale)};
 
   compute_brute_force_payload_field_grad_wrt_payload_point_normal(
       queries_vec3, points_vec3, normals_vec3, grad_output,
       static_cast<uint32_t>(query_count), static_cast<uint32_t>(geometry_count),
       static_cast<uint32_t>(payload_size), out_grad, epsilon, max_dim,
       compute_stream, use_kahan,
-      /*use_vectorized_loads=*/false);
+      /*use_vectorized_loads=*/false, eps_cfg);
 }
 
 auto brute_force_payload_field_grad_wrt_payload_mesh_impl(
@@ -509,7 +560,8 @@ auto brute_force_payload_field_grad_wrt_payload_mesh_impl(
     const size_t geometry_count, const size_t vertex_count,
     const size_t query_count, const size_t payload_size, float *out_grad,
     float epsilon, const int device_id, const uint64_t stream,
-    const bool use_kahan) -> void {
+    const bool use_kahan, const float *per_prim_eps, float eps_area_scale)
+    -> void {
   if (geometry_count == 0) {
     return;
   }
@@ -537,7 +589,8 @@ auto brute_force_payload_field_grad_wrt_payload_mesh_impl(
 
   brute_force_payload_field_grad_wrt_payload_triangle_impl(
       grad_output, triangles, queries, geometry_count, query_count,
-      payload_size, out_grad, epsilon, device_id, stream, use_kahan);
+      payload_size, out_grad, epsilon, device_id, stream, use_kahan,
+      per_prim_eps, eps_area_scale);
 
   CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
 }
@@ -546,7 +599,8 @@ auto brute_force_payload_field_grad_wrt_payload_triangle_impl(
     const float *grad_output, const float *triangles_float,
     const float *queries, const size_t geometry_count, const size_t query_count,
     const size_t payload_size, float *out_grad, float epsilon,
-    const int device_id, const uint64_t stream, const bool use_kahan) -> void {
+    const int device_id, const uint64_t stream, const bool use_kahan,
+    const float *per_prim_eps, float eps_area_scale) -> void {
   ScopedCudaDevice device_scope{device_id};
   const auto *queries_vec3 = reinterpret_cast<const Vec3 *>(queries);
   const auto *triangles = reinterpret_cast<const Triangle *>(triangles_float);
@@ -555,13 +609,15 @@ auto brute_force_payload_field_grad_wrt_payload_triangle_impl(
 
   epsilon = std::max(0.F, epsilon);
   constexpr float max_dim = 1.F;
+  const PerPrimEpsConfig eps_cfg{.prim_eps = per_prim_eps,
+                                 .area_scale = std::max(0.F, eps_area_scale)};
 
   compute_brute_force_payload_field_grad_wrt_payload_triangle(
       queries_vec3, triangles, grad_output, static_cast<uint32_t>(query_count),
       static_cast<uint32_t>(geometry_count),
       static_cast<uint32_t>(payload_size), out_grad, epsilon, max_dim,
       compute_stream, use_kahan,
-      /*use_vectorized_loads=*/false);
+      /*use_vectorized_loads=*/false, eps_cfg);
 }
 
 ////////////////////////////////// GEOMETRY GRADIENT WITH PAYLOAD //////////
@@ -571,7 +627,8 @@ auto brute_force_payload_field_grad_wrt_point_normal_impl(
     const float *payload, const float *queries, const size_t geometry_count,
     const size_t query_count, const size_t payload_size, float *gradients,
     float *epsilon_gradient, float epsilon, const int device_id,
-    const uint64_t stream, const bool use_kahan) -> void {
+    const uint64_t stream, const bool use_kahan, const float *per_prim_eps,
+    float eps_area_scale) -> void {
   ScopedCudaDevice device_scope{device_id};
 
   const Vec3 *points_vec3 = reinterpret_cast<const Vec3 *>(points);
@@ -582,20 +639,32 @@ auto brute_force_payload_field_grad_wrt_point_normal_impl(
 
   epsilon = std::max(0.F, epsilon);
   constexpr float max_dim = 1.F;
+  const PerPrimEpsConfig eps_cfg{.prim_eps = per_prim_eps,
+                                 .area_scale = std::max(0.F, eps_area_scale)};
 
-  float *epsilon_gradients;
-  CUDA_CHECK(cudaMallocAsync(&epsilon_gradients, geometry_count * sizeof(float),
-                             compute_stream));
+  if (per_prim_eps != nullptr) {
+    compute_brute_force_geometry_gradients_with_payload_point_normal(
+        grad_output, points_vec3, normals_vec3, payload, queries_vec3,
+        static_cast<uint32_t>(geometry_count),
+        static_cast<uint32_t>(query_count), static_cast<uint32_t>(payload_size),
+        gradients, epsilon_gradient, epsilon, max_dim, compute_stream,
+        use_kahan, eps_cfg);
+  } else {
+    float *epsilon_gradients;
+    CUDA_CHECK(cudaMallocAsync(&epsilon_gradients,
+                               geometry_count * sizeof(float), compute_stream));
 
-  compute_brute_force_geometry_gradients_with_payload_point_normal(
-      grad_output, points_vec3, normals_vec3, payload, queries_vec3,
-      static_cast<uint32_t>(geometry_count), static_cast<uint32_t>(query_count),
-      static_cast<uint32_t>(payload_size), gradients, epsilon_gradients,
-      epsilon, max_dim, compute_stream, use_kahan);
+    compute_brute_force_geometry_gradients_with_payload_point_normal(
+        grad_output, points_vec3, normals_vec3, payload, queries_vec3,
+        static_cast<uint32_t>(geometry_count),
+        static_cast<uint32_t>(query_count), static_cast<uint32_t>(payload_size),
+        gradients, epsilon_gradients, epsilon, max_dim, compute_stream,
+        use_kahan, eps_cfg);
 
-  reduce_async(epsilon_gradients, epsilon_gradient, geometry_count,
-               compute_stream);
-  CUDA_CHECK(cudaFreeAsync(epsilon_gradients, compute_stream));
+    reduce_async(epsilon_gradients, epsilon_gradient, geometry_count,
+                 compute_stream);
+    CUDA_CHECK(cudaFreeAsync(epsilon_gradients, compute_stream));
+  }
 }
 
 auto brute_force_payload_field_grad_wrt_mesh_impl(
@@ -604,7 +673,8 @@ auto brute_force_payload_field_grad_wrt_mesh_impl(
     const float *queries, const size_t geometry_count, const size_t query_count,
     const size_t vertex_count, const size_t payload_size, float *vertice_grads,
     float *epsilon_gradient, float epsilon, const int device_id,
-    const uint64_t stream, const bool use_kahan) -> void {
+    const uint64_t stream, const bool use_kahan, const float *per_prim_eps,
+    float eps_area_scale) -> void {
   if (geometry_count == 0) {
     return;
   }
@@ -635,7 +705,7 @@ auto brute_force_payload_field_grad_wrt_mesh_impl(
     brute_force_payload_field_grad_wrt_triangle_impl(
         grad_output, triangles, payload, queries, geometry_count, query_count,
         payload_size, /*gradients=*/nullptr, epsilon_gradient, epsilon,
-        device_id, stream, use_kahan);
+        device_id, stream, use_kahan, per_prim_eps, eps_area_scale);
     CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
     return;
   }
@@ -647,7 +717,7 @@ auto brute_force_payload_field_grad_wrt_mesh_impl(
   brute_force_payload_field_grad_wrt_triangle_impl(
       grad_output, triangles, payload, queries, geometry_count, query_count,
       payload_size, triangle_gradients, epsilon_gradient, epsilon, device_id,
-      stream, use_kahan);
+      stream, use_kahan, per_prim_eps, eps_area_scale);
 
   CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
 
@@ -664,7 +734,8 @@ auto brute_force_payload_field_grad_wrt_triangle_impl(
     const float *payload, const float *queries, const size_t geometry_count,
     const size_t query_count, const size_t payload_size, float *gradients,
     float *epsilon_gradient, float epsilon, const int device_id,
-    const uint64_t stream, const bool use_kahan) -> void {
+    const uint64_t stream, const bool use_kahan, const float *per_prim_eps,
+    float eps_area_scale) -> void {
   ScopedCudaDevice device_scope{device_id};
 
   const Vec3 *queries_vec3 = reinterpret_cast<const Vec3 *>(queries);
@@ -674,20 +745,32 @@ auto brute_force_payload_field_grad_wrt_triangle_impl(
 
   epsilon = std::max(0.F, epsilon);
   constexpr float max_dim = 1.F;
+  const PerPrimEpsConfig eps_cfg{.prim_eps = per_prim_eps,
+                                 .area_scale = std::max(0.F, eps_area_scale)};
 
-  float *epsilon_gradients;
-  CUDA_CHECK(cudaMallocAsync(&epsilon_gradients, geometry_count * sizeof(float),
-                             compute_stream));
+  if (per_prim_eps != nullptr) {
+    compute_brute_force_geometry_gradients_with_payload_triangle(
+        grad_output, triangles, payload, queries_vec3,
+        static_cast<uint32_t>(geometry_count),
+        static_cast<uint32_t>(query_count), static_cast<uint32_t>(payload_size),
+        gradients, epsilon_gradient, epsilon, max_dim, compute_stream,
+        use_kahan, eps_cfg);
+  } else {
+    float *epsilon_gradients;
+    CUDA_CHECK(cudaMallocAsync(&epsilon_gradients,
+                               geometry_count * sizeof(float), compute_stream));
 
-  compute_brute_force_geometry_gradients_with_payload_triangle(
-      grad_output, triangles, payload, queries_vec3,
-      static_cast<uint32_t>(geometry_count), static_cast<uint32_t>(query_count),
-      static_cast<uint32_t>(payload_size), gradients, epsilon_gradients,
-      epsilon, max_dim, compute_stream, use_kahan);
+    compute_brute_force_geometry_gradients_with_payload_triangle(
+        grad_output, triangles, payload, queries_vec3,
+        static_cast<uint32_t>(geometry_count),
+        static_cast<uint32_t>(query_count), static_cast<uint32_t>(payload_size),
+        gradients, epsilon_gradients, epsilon, max_dim, compute_stream,
+        use_kahan, eps_cfg);
 
-  reduce_async(epsilon_gradients, epsilon_gradient, geometry_count,
-               compute_stream);
-  CUDA_CHECK(cudaFreeAsync(epsilon_gradients, compute_stream));
+    reduce_async(epsilon_gradients, epsilon_gradient, geometry_count,
+                 compute_stream);
+    CUDA_CHECK(cudaFreeAsync(epsilon_gradients, compute_stream));
+  }
 }
 
 ////////////////////////////////// QUERY GRADIENT WITH PAYLOAD //////////////
@@ -697,7 +780,8 @@ auto brute_force_payload_field_grad_wrt_queries_point_normal_impl(
     const float *payload, const float *queries, const size_t geometry_count,
     const size_t query_count, const size_t payload_size, float *query_gradients,
     float epsilon, const int device_id, const uint64_t stream,
-    const bool use_kahan) -> void {
+    const bool use_kahan, const float *per_prim_eps, float eps_area_scale)
+    -> void {
   ScopedCudaDevice device_scope{device_id};
 
   const Vec3 *points_vec3 = reinterpret_cast<const Vec3 *>(points);
@@ -708,12 +792,14 @@ auto brute_force_payload_field_grad_wrt_queries_point_normal_impl(
 
   epsilon = std::max(0.F, epsilon);
   constexpr float max_dim = 1.F;
+  const PerPrimEpsConfig eps_cfg{.prim_eps = per_prim_eps,
+                                 .area_scale = std::max(0.F, eps_area_scale)};
 
   compute_brute_force_payload_field_grad_wrt_queries_point_normal(
       grad_output, points_vec3, normals_vec3, payload, queries_vec3,
       static_cast<uint32_t>(geometry_count), static_cast<uint32_t>(query_count),
       static_cast<uint32_t>(payload_size), query_gradients, epsilon, max_dim,
-      compute_stream, use_kahan);
+      compute_stream, use_kahan, eps_cfg);
 }
 
 auto brute_force_payload_field_grad_wrt_queries_mesh_impl(
@@ -722,7 +808,8 @@ auto brute_force_payload_field_grad_wrt_queries_mesh_impl(
     const float *queries, const size_t geometry_count, const size_t query_count,
     const size_t vertex_count, const size_t payload_size,
     float *query_gradients, float epsilon, const int device_id,
-    const uint64_t stream, const bool use_kahan) -> void {
+    const uint64_t stream, const bool use_kahan, const float *per_prim_eps,
+    float eps_area_scale) -> void {
   if (geometry_count == 0) {
     return;
   }
@@ -749,7 +836,8 @@ auto brute_force_payload_field_grad_wrt_queries_mesh_impl(
 
   brute_force_payload_field_grad_wrt_queries_triangle_impl(
       grad_output, triangles, payload, queries, geometry_count, query_count,
-      payload_size, query_gradients, epsilon, device_id, stream, use_kahan);
+      payload_size, query_gradients, epsilon, device_id, stream, use_kahan,
+      per_prim_eps, eps_area_scale);
 
   CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
 }
@@ -759,7 +847,8 @@ auto brute_force_payload_field_grad_wrt_queries_triangle_impl(
     const float *payload, const float *queries, const size_t geometry_count,
     const size_t query_count, const size_t payload_size, float *query_gradients,
     float epsilon, const int device_id, const uint64_t stream,
-    const bool use_kahan) -> void {
+    const bool use_kahan, const float *per_prim_eps, float eps_area_scale)
+    -> void {
   ScopedCudaDevice device_scope{device_id};
 
   const Vec3 *queries_vec3 = reinterpret_cast<const Vec3 *>(queries);
@@ -769,10 +858,12 @@ auto brute_force_payload_field_grad_wrt_queries_triangle_impl(
 
   epsilon = std::max(0.F, epsilon);
   constexpr float max_dim = 1.F;
+  const PerPrimEpsConfig eps_cfg{.prim_eps = per_prim_eps,
+                                 .area_scale = std::max(0.F, eps_area_scale)};
 
   compute_brute_force_payload_field_grad_wrt_queries_triangle(
       grad_output, triangles, payload, queries_vec3,
       static_cast<uint32_t>(geometry_count), static_cast<uint32_t>(query_count),
       static_cast<uint32_t>(payload_size), query_gradients, epsilon, max_dim,
-      compute_stream, use_kahan);
+      compute_stream, use_kahan, eps_cfg);
 }

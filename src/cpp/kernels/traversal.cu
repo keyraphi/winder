@@ -241,7 +241,7 @@ load_shared_cooperative(T *shared_dst, const T *global_src, uint32_t lane_id) {
 // The differences are guarded with constexpr checks on the TraversalOutput type
 enum class TraversalOutput { WindingNumbersField, QueryGradient };
 
-template <IsGeometry Geometry, TraversalOutput Out>
+template <IsGeometry Geometry, TraversalOutput Out, bool PerPrimEps = false>
 __global__ void __launch_bounds__(128) traverse_geometry_tree_kernel(
     const Vec3 *__restrict__ queries,
     const uint32_t *__restrict__ sort_indirections,
@@ -256,7 +256,8 @@ __global__ void __launch_bounds__(128) traverse_geometry_tree_kernel(
     float *__restrict__ out_winding_numbers_field, // nullptr for QueryGradient
     float *__restrict__ out_query_gradients, // null for WindingNumbersField
     uint32_t *__restrict__ global_device_counter, const float beta_2,
-    const typename Geometry::Context ctx, const SceneNormalization norm) {
+    const typename Geometry::Context ctx, const SceneNormalization norm,
+    const PerPrimEpsConfig per_prim_eps) {
 
   using Accum = std::conditional_t<Out == TraversalOutput::WindingNumbersField,
                                    float, Vec3>;
@@ -356,9 +357,12 @@ __global__ void __launch_bounds__(128) traverse_geometry_tree_kernel(
       // process current node
       // Check the nodes parent_aabb. If it is too far away approximate using
       // taylor coefficients
+      const float node_reg_band =
+          PerPrimEps ? per_prim_eps.node_max_band[current_node_idx] : two_eps;
       bool need_taylor_coefficients =
-          is_active && should_node_be_approximated(
-                           my_query, current_node.getAABB(), beta_2, two_eps);
+          is_active &&
+          should_node_be_approximated(my_query, current_node.getAABB(), beta_2,
+                                      node_reg_band);
 
       uint32_t load_taylor_coefficients_mask =
           __ballot_sync(0xFFFFFFFF, need_taylor_coefficients);
@@ -433,9 +437,12 @@ __global__ void __launch_bounds__(128) traverse_geometry_tree_kernel(
           uint32_t leaf_idx = shared_leaf_ptrs[warp_id].indices[child_idx];
           AABB child_aabb = leaf_aabbs[leaf_idx];
 
+          const float leaf_reg_band =
+              PerPrimEps ? per_prim_eps.leaf_max_band[leaf_idx] : two_eps;
           bool need_taylor_coefficients =
-              is_still_active && should_node_be_approximated(
-                                     my_query, child_aabb, beta_2, two_eps);
+              is_still_active &&
+              should_node_be_approximated(my_query, child_aabb, beta_2,
+                                          leaf_reg_band);
           uint32_t load_taylor_coefficients_mask =
               __ballot_sync(0xFFFFFFFF, need_taylor_coefficients);
           if (load_taylor_coefficients_mask > 0) {
@@ -486,6 +493,13 @@ __global__ void __launch_bounds__(128) traverse_geometry_tree_kernel(
           Geometry my_geometry;
           my_geometry =
               Geometry::load(sorted_geometry, my_geometry_idx, geometry_count);
+          typename Geometry::Context my_ctx = ctx;
+          if constexpr (PerPrimEps) {
+            if (is_my_geometry_in_bounds) {
+              my_ctx = my_geometry.resolve_context(my_geometry_idx, ctx,
+                                                   per_prim_eps);
+            }
+          }
           // Use full warp to compute contributions of interested queries one
           // by one
           Vec3 shared_query;
@@ -507,7 +521,7 @@ __global__ void __launch_bounds__(128) traverse_geometry_tree_kernel(
               float my_contribution = 0.F;
               if (is_my_geometry_in_bounds) {
                 my_contribution =
-                    my_geometry.contributionToQuery(shared_query, ctx);
+                    my_geometry.contributionToQuery(shared_query, my_ctx);
               }
               // sum up all contributions in warp
               float total_contribution = warp_reduce_add_xor(my_contribution);
@@ -519,7 +533,7 @@ __global__ void __launch_bounds__(128) traverse_geometry_tree_kernel(
               Vec3 my_grad = Vec3::zero();
               if (is_my_geometry_in_bounds) {
                 my_grad =
-                    my_geometry.queryGradContribution(shared_query, 1.F, ctx);
+                    my_geometry.queryGradContribution(shared_query, 1.F, my_ctx);
               }
               Vec3 total_grad{.x = warp_reduce_add_xor(my_grad.x),
                               .y = warp_reduce_add_xor(my_grad.y),
@@ -560,7 +574,7 @@ __global__ void __launch_bounds__(128) traverse_geometry_tree_kernel(
 // BVH8 tree and every query thread simply iterates over the whole geometry
 // set. Shares the TraversalOutput template with the main traversal kernel
 // so both output kinds live in the same code path.
-template <IsGeometry Geometry, TraversalOutput Out>
+template <IsGeometry Geometry, TraversalOutput Out, bool PerPrimEps = false>
 __global__ void traverse_single_leaf_kernel(
     const Vec3 *__restrict__ queries,
     const uint32_t *__restrict__ sort_indirections,
@@ -569,7 +583,8 @@ __global__ void traverse_single_leaf_kernel(
     const uint32_t query_count, const uint32_t geometry_count,
     float *__restrict__ out_winding_numbers_field, // nullptr for QueryGradient
     float *__restrict__ out_query_gradients, // nullptr for WindingNumbersField
-    const typename Geometry::Context ctx, const SceneNormalization norm) {
+    const typename Geometry::Context ctx, const SceneNormalization norm,
+    const PerPrimEpsConfig per_prim_eps) {
 
   const uint32_t my_query_idx = blockIdx.x * blockDim.x + threadIdx.x;
 
@@ -589,20 +604,25 @@ __global__ void traverse_single_leaf_kernel(
   if constexpr (Out == TraversalOutput::WindingNumbersField) {
     float my_winding_number = 0.0F;
     for (uint32_t i = 0; i < geometry_count; ++i) {
+      const auto p_ctx = PerPrimEps
+                             ? shared_geometry[i].resolve_context(
+                                   i, ctx, per_prim_eps)
+                             : ctx;
       my_winding_number +=
-          shared_geometry[i].contributionToQuery(my_query, ctx);
+          shared_geometry[i].contributionToQuery(my_query, p_ctx);
     }
     out_winding_numbers_field[original_idx] = my_winding_number;
   } else {
-    // Query-gradient accumulation uses Kahan since it is new code and the
-    // extra accuracy is free.
     Vec3 my_grad = Vec3::zero();
     for (uint32_t i = 0; i < geometry_count; ++i) {
+      const auto p_ctx = PerPrimEps
+                             ? shared_geometry[i].resolve_context(
+                                   i, ctx, per_prim_eps)
+                             : ctx;
       const Vec3 contrib =
-          shared_geometry[i].queryGradContribution(my_query, 1.F, ctx);
+          shared_geometry[i].queryGradContribution(my_query, 1.F, p_ctx);
       my_grad += contrib;
     }
-    // Adjoint is applied once at the end, matching the main traversal.
     const float g_j_scaled = grad_output[original_idx] * norm.scale;
     const size_t out_idx = static_cast<size_t>(original_idx) * 3;
     out_query_gradients[out_idx] = my_grad.x * g_j_scaled;
@@ -619,49 +639,83 @@ void winding_field(const WindingFieldParams<Geometry> &params, int device_id,
   }
 
   auto ctx = Geometry::Context::make(params.epsilon, params.scene_scale);
-  // There i no tree if there is only one leaf
+  const bool per_prim = params.per_prim_eps.is_active();
   if (params.geometry_count <= 32) {
     uint32_t threads = 256;
     uint32_t blocks = (params.query_count + threads - 1) / threads;
-    traverse_single_leaf_kernel<Geometry, TraversalOutput::WindingNumbersField>
-        <<<blocks, threads, 0, stream>>>(
-            params.queries, params.sort_indirections, params.sorted_geometry,
-            /*grad_output=*/nullptr, params.query_count, params.geometry_count,
-            params.winding_numbers,
-            /*out_query_gradients=*/nullptr, ctx, params.norm);
+    if (per_prim) {
+      traverse_single_leaf_kernel<Geometry,
+                                  TraversalOutput::WindingNumbersField, true>
+          <<<blocks, threads, 0, stream>>>(
+              params.queries, params.sort_indirections, params.sorted_geometry,
+              /*grad_output=*/nullptr, params.query_count,
+              params.geometry_count, params.winding_numbers,
+              /*out_query_gradients=*/nullptr, ctx, params.norm,
+              params.per_prim_eps);
+    } else {
+      traverse_single_leaf_kernel<Geometry,
+                                  TraversalOutput::WindingNumbersField, false>
+          <<<blocks, threads, 0, stream>>>(
+              params.queries, params.sort_indirections, params.sorted_geometry,
+              /*grad_output=*/nullptr, params.query_count,
+              params.geometry_count, params.winding_numbers,
+              /*out_query_gradients=*/nullptr, ctx, params.norm,
+              params.per_prim_eps);
+    }
     CUDA_CHECK(cudaGetLastError());
     return;
   }
 
   float beta_2 = params.beta * params.beta;
-
   int threads = 128;
   int blocks_per_sm = 0;
 
-  // Set global counter to 0
   uint32_t global_device_counter_reset = 0;
   CUDA_CHECK(cudaMemcpyAsync(params.global_device_counter,
                              &global_device_counter_reset, sizeof(uint32_t),
                              cudaMemcpyHostToDevice, stream));
 
-  cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-      &blocks_per_sm,
-      traverse_geometry_tree_kernel<Geometry,
-                                    TraversalOutput::WindingNumbersField>,
-      threads, 0);
+  if (per_prim) {
+    cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+        &blocks_per_sm,
+        traverse_geometry_tree_kernel<
+            Geometry, TraversalOutput::WindingNumbersField, true>,
+        threads, 0);
+  } else {
+    cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+        &blocks_per_sm,
+        traverse_geometry_tree_kernel<
+            Geometry, TraversalOutput::WindingNumbersField, false>,
+        threads, 0);
+  }
 
   cudaDeviceProp deviceProp;
   cudaGetDeviceProperties(&deviceProp, device_id);
   int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
 
-  traverse_geometry_tree_kernel<Geometry, TraversalOutput::WindingNumbersField>
-      <<<blocks, threads, 0, stream>>>(
-          params.queries, params.sort_indirections, params.bvh8_nodes,
-          params.bvh8_leaf_pointers, params.node_coefficients,
-          params.leaf_coefficients, params.leaf_aabbs, params.sorted_geometry,
-          /*grad_output=*/nullptr, params.query_count, params.geometry_count,
-          params.winding_numbers, /*out_query_gradients=*/nullptr,
-          params.global_device_counter, beta_2, ctx, params.norm);
+  if (per_prim) {
+    traverse_geometry_tree_kernel<Geometry,
+                                  TraversalOutput::WindingNumbersField, true>
+        <<<blocks, threads, 0, stream>>>(
+            params.queries, params.sort_indirections, params.bvh8_nodes,
+            params.bvh8_leaf_pointers, params.node_coefficients,
+            params.leaf_coefficients, params.leaf_aabbs, params.sorted_geometry,
+            /*grad_output=*/nullptr, params.query_count, params.geometry_count,
+            params.winding_numbers, /*out_query_gradients=*/nullptr,
+            params.global_device_counter, beta_2, ctx, params.norm,
+            params.per_prim_eps);
+  } else {
+    traverse_geometry_tree_kernel<Geometry,
+                                  TraversalOutput::WindingNumbersField, false>
+        <<<blocks, threads, 0, stream>>>(
+            params.queries, params.sort_indirections, params.bvh8_nodes,
+            params.bvh8_leaf_pointers, params.node_coefficients,
+            params.leaf_coefficients, params.leaf_aabbs, params.sorted_geometry,
+            /*grad_output=*/nullptr, params.query_count, params.geometry_count,
+            params.winding_numbers, /*out_query_gradients=*/nullptr,
+            params.global_device_counter, beta_2, ctx, params.norm,
+            params.per_prim_eps);
+  }
   CUDA_CHECK(cudaGetLastError());
 }
 
@@ -674,53 +728,81 @@ void winding_field_grad_wrt_queries(
   }
 
   auto ctx = Geometry::Context::make(params.epsilon, params.scene_scale);
-  // There i no tree if there is only one leaf
+  const bool per_prim = params.per_prim_eps.is_active();
   if (params.geometry_count <= 32) {
     uint32_t threads = 256;
     uint32_t blocks = (params.query_count + threads - 1) / threads;
-    traverse_single_leaf_kernel<Geometry,
-                                TraversalOutput::QueryGradient> // TODO
-        <<<blocks, threads, 0, stream>>>(
-            params.queries, params.sort_indirections, params.sorted_geometry,
-            params.grad_output, params.query_count, params.geometry_count,
-            /*winding_numbers=*/nullptr, params.out_query_gradients, ctx,
-            params.norm);
+    if (per_prim) {
+      traverse_single_leaf_kernel<Geometry, TraversalOutput::QueryGradient,
+                                  true><<<blocks, threads, 0, stream>>>(
+          params.queries, params.sort_indirections, params.sorted_geometry,
+          params.grad_output, params.query_count, params.geometry_count,
+          /*winding_numbers=*/nullptr, params.out_query_gradients, ctx,
+          params.norm, params.per_prim_eps);
+    } else {
+      traverse_single_leaf_kernel<Geometry, TraversalOutput::QueryGradient,
+                                  false><<<blocks, threads, 0, stream>>>(
+          params.queries, params.sort_indirections, params.sorted_geometry,
+          params.grad_output, params.query_count, params.geometry_count,
+          /*winding_numbers=*/nullptr, params.out_query_gradients, ctx,
+          params.norm, params.per_prim_eps);
+    }
     CUDA_CHECK(cudaGetLastError());
     return;
   }
 
   float beta_2 = params.beta * params.beta;
-
   int threads = 128;
   int blocks_per_sm = 0;
 
-  // Set global counter to 0
   uint32_t global_device_counter_reset = 0;
   CUDA_CHECK(cudaMemcpyAsync(params.global_device_counter,
                              &global_device_counter_reset, sizeof(uint32_t),
                              cudaMemcpyHostToDevice, stream));
 
-  cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-      &blocks_per_sm,
-      traverse_geometry_tree_kernel<Geometry, TraversalOutput::QueryGradient>,
-      threads, 0);
+  if (per_prim) {
+    cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+        &blocks_per_sm,
+        traverse_geometry_tree_kernel<Geometry, TraversalOutput::QueryGradient,
+                                      true>,
+        threads, 0);
+  } else {
+    cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+        &blocks_per_sm,
+        traverse_geometry_tree_kernel<Geometry, TraversalOutput::QueryGradient,
+                                      false>,
+        threads, 0);
+  }
 
   cudaDeviceProp deviceProp;
   cudaGetDeviceProperties(&deviceProp, device_id);
   int blocks = blocks_per_sm * deviceProp.multiProcessorCount;
 
-  traverse_geometry_tree_kernel<Geometry, TraversalOutput::QueryGradient>
-      <<<blocks, threads, 0, stream>>>(
-          params.queries, params.sort_indirections, params.bvh8_nodes,
-          params.bvh8_leaf_pointers, params.node_coefficients,
-          params.leaf_coefficients, params.leaf_aabbs, params.sorted_geometry,
-          params.grad_output, params.query_count, params.geometry_count,
-          /*winding_numbers=*/nullptr, params.out_query_gradients,
-          params.global_device_counter, beta_2, ctx, params.norm);
+  if (per_prim) {
+    traverse_geometry_tree_kernel<Geometry, TraversalOutput::QueryGradient,
+                                  true><<<blocks, threads, 0, stream>>>(
+        params.queries, params.sort_indirections, params.bvh8_nodes,
+        params.bvh8_leaf_pointers, params.node_coefficients,
+        params.leaf_coefficients, params.leaf_aabbs, params.sorted_geometry,
+        params.grad_output, params.query_count, params.geometry_count,
+        /*winding_numbers=*/nullptr, params.out_query_gradients,
+        params.global_device_counter, beta_2, ctx, params.norm,
+        params.per_prim_eps);
+  } else {
+    traverse_geometry_tree_kernel<Geometry, TraversalOutput::QueryGradient,
+                                  false><<<blocks, threads, 0, stream>>>(
+        params.queries, params.sort_indirections, params.bvh8_nodes,
+        params.bvh8_leaf_pointers, params.node_coefficients,
+        params.leaf_coefficients, params.leaf_aabbs, params.sorted_geometry,
+        params.grad_output, params.query_count, params.geometry_count,
+        /*winding_numbers=*/nullptr, params.out_query_gradients,
+        params.global_device_counter, beta_2, ctx, params.norm,
+        params.per_prim_eps);
+  }
   CUDA_CHECK(cudaGetLastError());
 }
 
-template <bool ComputeGeometry>
+template <bool ComputeGeometry, bool PerPrimEps = false>
 __global__ void winding_field_grad_wrt_geometry_point_normal_single_leaf_kernel(
     const Vec3 *__restrict__ points, const Vec3 *__restrict__ normals,
     const uint32_t *__restrict__ sort_indirections,
@@ -728,8 +810,7 @@ __global__ void winding_field_grad_wrt_geometry_point_normal_single_leaf_kernel(
     const float *__restrict__ sorted_grad_outputs, const uint32_t query_count,
     const uint32_t geometry_count, float *__restrict__ gradients,
     float *__restrict__ epsilon_gradients, const PointNormalContext ctx,
-    const SceneNormalization norm) {
-  // Global index of the geometry this thread is responsible for
+    const SceneNormalization norm, const PerPrimEpsConfig per_prim_eps) {
   uint32_t my_geometry_idx = blockIdx.x * blockDim.x + threadIdx.x;
 
   __shared__ Vec3 shared_query[32];
@@ -745,27 +826,32 @@ __global__ void winding_field_grad_wrt_geometry_point_normal_single_leaf_kernel(
     return;
   }
 
-  // Load geometry
   uint32_t original_idx = sort_indirections[my_geometry_idx];
   const auto my_geometry = norm.to_normalized(
       PointNormal{.p = points[original_idx], .n = normals[original_idx]});
+  const PointNormalContext my_ctx =
+      PerPrimEps
+          ? my_geometry.resolve_context(original_idx, ctx, per_prim_eps)
+          : ctx;
   PointNormal my_grad{.p = Vec3::zero(), .n = Vec3::zero()};
   float my_epsilon = 0.F;
 
-  // Since there is only one leaf, all queries (1-32 elements)
-  // are stored at the beginning of sorted_queries.
-  // Every thread iterates through all available queries for its
-  // PointNormal.
   for (uint32_t i = 0; i < query_count; ++i) {
     GeometryGradient<PointNormal> contrib = my_geometry.gradContributionOfQuery(
-        shared_query[i], shared_grad_output[i], ctx);
+        shared_query[i], shared_grad_output[i], my_ctx);
     if constexpr (ComputeGeometry) {
       my_grad += contrib.geometry;
     }
     my_epsilon += contrib.epsilon;
   }
 
-  // Write out results
+  if constexpr (PerPrimEps) {
+    if (per_prim_eps.is_area_derived()) {
+      my_geometry.apply_area_scale_chain_rule(
+          my_grad, my_epsilon, per_prim_eps.area_scale, norm.scale);
+    }
+  }
+
   if constexpr (ComputeGeometry) {
     gradients[original_idx * 6] = my_grad.n.x * norm.scale2;
     gradients[original_idx * 6 + 1] = my_grad.n.y * norm.scale2;
@@ -801,9 +887,10 @@ struct WindingFieldGradWrtPointNormalKernelParams {
   const uint32_t *frontier_count; // device scalar
   uint32_t geometry_tiles;
   bool atomic_out;
+  PerPrimEpsConfig per_prim_eps{};
 };
 
-template <bool ComputeGeometry>
+template <bool ComputeGeometry, bool PerPrimEps = false>
 __global__ void
 __launch_bounds__(128) winding_field_grad_wrt_geometry_point_normal_kernel(
     __grid_constant__ const WindingFieldGradWrtPointNormalKernelParams params) {
@@ -844,6 +931,7 @@ __launch_bounds__(128) winding_field_grad_wrt_geometry_point_normal_kernel(
 
     PointNormal my_geometry{Vec3::zero(), Vec3::zero()};
     uint32_t original_geometry_idx = 0xFFFFFFFF;
+    PointNormalContext my_ctx = params.reg_context;
     if (my_geometry_idx >= params.geometry_count) {
       // This thread has no geometry, but still needs to help the others in the
       // warp with their computations
@@ -854,6 +942,10 @@ __launch_bounds__(128) winding_field_grad_wrt_geometry_point_normal_kernel(
       my_geometry = params.norm.to_normalized(
           PointNormal{.p = params.points[original_geometry_idx],
                       .n = params.normals[original_geometry_idx]});
+      if constexpr (PerPrimEps) {
+        my_ctx = my_geometry.resolve_context(
+            original_geometry_idx, params.reg_context, params.per_prim_eps);
+      }
     }
     PointNormal my_gradient{.p = Vec3::zero(), .n = Vec3::zero()};
     float my_epsilon = 0.F;
@@ -881,8 +973,7 @@ __launch_bounds__(128) winding_field_grad_wrt_geometry_point_normal_kernel(
             Vec3::load(params.sorted_queries, query_idx, params.query_count);
         float grad_output = params.sorted_grad_outputs[query_idx];
         GeometryGradient<PointNormal> grad_contribution =
-            my_geometry.gradContributionOfQuery(query, grad_output,
-                                                params.reg_context);
+            my_geometry.gradContributionOfQuery(query, grad_output, my_ctx);
         if constexpr (ComputeGeometry) {
           kahan_add(my_gradient, grad_contribution.geometry, geo_compensation);
         }
@@ -929,7 +1020,7 @@ __launch_bounds__(128) winding_field_grad_wrt_geometry_point_normal_kernel(
       bool need_taylor_coefficients =
           is_active &&
           should_node_be_approximated(my_geometry, current_node.getAABB(),
-                                      params.beta, params.reg_context);
+                                      params.beta, my_ctx);
 
       uint32_t load_taylor_coefficients_mask =
           __ballot_sync(0xFFFFFFFF, need_taylor_coefficients);
@@ -997,7 +1088,7 @@ __launch_bounds__(128) winding_field_grad_wrt_geometry_point_normal_kernel(
               float grad_output = params.sorted_grad_outputs[query_idx];
               GeometryGradient<PointNormal> grad_contribution =
                   my_geometry.gradContributionOfQuery(query, grad_output,
-                                                      params.reg_context);
+                                                      my_ctx);
 
               if constexpr (ComputeGeometry) {
                 kahan_add(my_gradient, grad_contribution.geometry,
@@ -1023,6 +1114,13 @@ __launch_bounds__(128) winding_field_grad_wrt_geometry_point_normal_kernel(
     } // traversal while
     // winding number computation is complete
     if (my_required_stack_depth >= 0) {
+      if constexpr (PerPrimEps) {
+        if (params.per_prim_eps.is_area_derived()) {
+          my_geometry.apply_area_scale_chain_rule(
+              my_gradient, my_epsilon, params.per_prim_eps.area_scale,
+              params.norm.scale);
+        }
+      }
       // With a query split (atomic_out) several work items contribute to the
       // same geometry item, so partial results are accumulated atomically
       // into zero-initialised outputs.
@@ -1063,24 +1161,30 @@ void winding_field_grad_wrt_point_normal(
   }
 
   const auto ctx = PointNormalContext::make(params.epsilon, params.scene_scale);
-  // There is no tree if there is only one leaf
+  const bool per_prim = params.per_prim_eps.is_active();
   if (params.query_count <= 32) {
     uint32_t threads = 256;
     uint32_t blocks = (params.geometry_count + threads - 1) / threads;
+    auto launch_sl = [&]<bool CG, bool PP>() {
+      winding_field_grad_wrt_geometry_point_normal_single_leaf_kernel<CG, PP>
+          <<<blocks, threads, 0, stream>>>(
+              params.points, params.normals, params.sort_indirections,
+              params.sorted_queries, params.sorted_grad_outputs,
+              params.query_count, params.geometry_count, params.gradients,
+              params.epsilon_gradients, ctx, params.norm, params.per_prim_eps);
+    };
     if (params.compute_geometry) {
-      winding_field_grad_wrt_geometry_point_normal_single_leaf_kernel<true>
-          <<<blocks, threads, 0, stream>>>(
-              params.points, params.normals, params.sort_indirections,
-              params.sorted_queries, params.sorted_grad_outputs,
-              params.query_count, params.geometry_count, params.gradients,
-              params.epsilon_gradients, ctx, params.norm);
+      if (per_prim) {
+        launch_sl.template operator()<true, true>();
+      } else {
+        launch_sl.template operator()<true, false>();
+      }
     } else {
-      winding_field_grad_wrt_geometry_point_normal_single_leaf_kernel<false>
-          <<<blocks, threads, 0, stream>>>(
-              params.points, params.normals, params.sort_indirections,
-              params.sorted_queries, params.sorted_grad_outputs,
-              params.query_count, params.geometry_count, params.gradients,
-              params.epsilon_gradients, ctx, params.norm);
+      if (per_prim) {
+        launch_sl.template operator()<false, true>();
+      } else {
+        launch_sl.template operator()<false, false>();
+      }
     }
     CUDA_CHECK(cudaGetLastError());
     return;
@@ -1089,20 +1193,29 @@ void winding_field_grad_wrt_point_normal(
   int threads = 128;
   int blocks_per_sm = 0;
 
-  // Set global counter to 0
   uint32_t global_device_counter_reset = 0;
   CUDA_CHECK(cudaMemcpyAsync(params.global_device_counter,
                              &global_device_counter_reset, sizeof(uint32_t),
                              cudaMemcpyHostToDevice, stream));
 
+  auto query_occ = [&]<bool CG, bool PP>() {
+    cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+        &blocks_per_sm,
+        winding_field_grad_wrt_geometry_point_normal_kernel<CG, PP>, threads,
+        0);
+  };
   if (params.compute_geometry) {
-    cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-        &blocks_per_sm,
-        winding_field_grad_wrt_geometry_point_normal_kernel<true>, threads, 0);
+    if (per_prim) {
+      query_occ.template operator()<true, true>();
+    } else {
+      query_occ.template operator()<true, false>();
+    }
   } else {
-    cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-        &blocks_per_sm,
-        winding_field_grad_wrt_geometry_point_normal_kernel<false>, threads, 0);
+    if (per_prim) {
+      query_occ.template operator()<false, true>();
+    } else {
+      query_occ.template operator()<false, false>();
+    }
   }
 
   int sm_count = 0;
@@ -1147,19 +1260,30 @@ void winding_field_grad_wrt_point_normal(
       .frontier = frontier,
       .frontier_count = frontier + kFrontierCap,
       .geometry_tiles = (params.geometry_count + 31) / 32,
-      .atomic_out = atomic_out};
+      .atomic_out = atomic_out,
+      .per_prim_eps = params.per_prim_eps};
+  auto launch = [&]<bool CG, bool PP>() {
+    winding_field_grad_wrt_geometry_point_normal_kernel<CG, PP>
+        <<<blocks, threads, 0, stream>>>(kernel_params);
+  };
   if (params.compute_geometry) {
-    winding_field_grad_wrt_geometry_point_normal_kernel<true>
-        <<<blocks, threads, 0, stream>>>(kernel_params);
+    if (per_prim) {
+      launch.template operator()<true, true>();
+    } else {
+      launch.template operator()<true, false>();
+    }
   } else {
-    winding_field_grad_wrt_geometry_point_normal_kernel<false>
-        <<<blocks, threads, 0, stream>>>(kernel_params);
+    if (per_prim) {
+      launch.template operator()<false, true>();
+    } else {
+      launch.template operator()<false, false>();
+    }
   }
   CUDA_CHECK(cudaGetLastError());
   CUDA_CHECK(cudaFreeAsync(frontier, stream));
 }
 
-template <bool ComputeGeometry>
+template <bool ComputeGeometry, bool PerPrimEps = false>
 __global__ void winding_field_grad_wrt_geometry_triangle_single_leaf_kernel(
     const Triangle *__restrict__ triangles,
     const uint32_t *__restrict__ sort_indirections,
@@ -1167,8 +1291,7 @@ __global__ void winding_field_grad_wrt_geometry_triangle_single_leaf_kernel(
     const float *__restrict__ sorted_grad_outputs, const uint32_t query_count,
     const uint32_t geometry_count, float *__restrict__ gradients,
     float *__restrict__ epsilon_gradients, const typename Triangle::Context ctx,
-    const SceneNormalization norm) {
-  // Global index of the geometry this thread is responsible for
+    const SceneNormalization norm, const PerPrimEpsConfig per_prim_eps) {
   uint32_t my_geometry_idx = blockIdx.x * blockDim.x + threadIdx.x;
 
   __shared__ Vec3 shared_query[32];
@@ -1184,28 +1307,32 @@ __global__ void winding_field_grad_wrt_geometry_triangle_single_leaf_kernel(
     return;
   }
 
-  // Load geometry
   uint32_t original_idx = sort_indirections[my_geometry_idx];
   const Triangle my_geometry = norm.to_normalized(triangles[original_idx]);
+  const typename Triangle::Context my_ctx =
+      PerPrimEps
+          ? my_geometry.resolve_context(original_idx, ctx, per_prim_eps)
+          : ctx;
 
-  // Accumulators
   Triangle my_grad{.v0 = Vec3::zero(), .v1 = Vec3::zero(), .v2 = Vec3::zero()};
   float my_epsilon = 0.F;
 
-  // Since there is only one leaf, all queries (1-32 elements)
-  // are stored at the beginning of sorted_queries.
-  // Every thread iterates through all available queries for its
-  // PointNormal.
   for (uint32_t i = 0; i < query_count; ++i) {
     GeometryGradient<Triangle> contrib = my_geometry.gradContributionOfQuery(
-        shared_query[i], shared_grad_output[i], ctx);
+        shared_query[i], shared_grad_output[i], my_ctx);
     if constexpr (ComputeGeometry) {
       my_grad += contrib.geometry;
     }
     my_epsilon += contrib.epsilon;
   }
 
-  // Write out results
+  if constexpr (PerPrimEps) {
+    if (per_prim_eps.is_area_derived()) {
+      my_geometry.apply_area_scale_chain_rule(
+          my_grad, my_epsilon, per_prim_eps.area_scale, norm.scale);
+    }
+  }
+
   if constexpr (ComputeGeometry) {
     gradients[original_idx * 9] = my_grad.v0.x * norm.scale;
     gradients[original_idx * 9 + 1] = my_grad.v0.y * norm.scale;
@@ -1239,10 +1366,11 @@ struct WindingFieldGradWRTTriangleKernelParams {
   typename Triangle::Context reg_context;
   SceneNormalization norm;
   bool compute_geometry;
+  PerPrimEpsConfig per_prim_eps{};
 };
 
 // Kernel signature using __grid_constant__
-template <bool ComputeGeometry>
+template <bool ComputeGeometry, bool PerPrimEps = false>
 __global__ void
 __launch_bounds__(128) winding_field_grad_wrt_geometry_triangle_kernel(
     __grid_constant__ const WindingFieldGradWRTTriangleKernelParams params) {
@@ -1279,6 +1407,7 @@ __launch_bounds__(128) winding_field_grad_wrt_geometry_triangle_kernel(
 
     uint32_t my_geometry_idx = warp_tile_base + lane_id;
 
+    typename Triangle::Context my_ctx = params.reg_context;
     if (my_geometry_idx >= params.geometry_count) {
       // This thread has no geometry, but still needs to help the others in the
       // warp with their computations
@@ -1291,6 +1420,10 @@ __launch_bounds__(128) winding_field_grad_wrt_geometry_triangle_kernel(
           params.sort_indirections[my_geometry_idx];
       shared_warp_geometry[warp_id][lane_id] =
           params.norm.to_normalized(params.triangles[original_geometry_idx]);
+      if constexpr (PerPrimEps) {
+        my_ctx = shared_warp_geometry[warp_id][lane_id].resolve_context(
+            original_geometry_idx, params.reg_context, params.per_prim_eps);
+      }
     }
     Triangle my_gradient{
         .v0 = Vec3::zero(), .v1 = Vec3::zero(), .v2 = Vec3::zero()};
@@ -1348,7 +1481,7 @@ __launch_bounds__(128) winding_field_grad_wrt_geometry_triangle_kernel(
           is_active &&
           should_node_be_approximated(shared_warp_geometry[warp_id][lane_id],
                                       current_node.getAABB(), params.beta,
-                                      params.reg_context);
+                                      my_ctx);
 
       uint32_t load_taylor_coefficients_mask =
           __ballot_sync(0xFFFFFFFF, need_taylor_coefficients);
@@ -1415,8 +1548,7 @@ __launch_bounds__(128) winding_field_grad_wrt_geometry_triangle_kernel(
               float grad_output = params.sorted_grad_outputs[query_idx];
               const GeometryGradient<Triangle> grad_contribution =
                   shared_warp_geometry[warp_id][lane_id]
-                      .gradContributionOfQuery(query, grad_output,
-                                               params.reg_context);
+                      .gradContributionOfQuery(query, grad_output, my_ctx);
               if constexpr (ComputeGeometry) {
                 kahan_add(my_gradient, grad_contribution.geometry,
                           geo_compensation);
@@ -1441,6 +1573,13 @@ __launch_bounds__(128) winding_field_grad_wrt_geometry_triangle_kernel(
     if (my_required_stack_depth >= 0) {
       uint32_t original_geometry_idx =
           params.sort_indirections[my_geometry_idx];
+      if constexpr (PerPrimEps) {
+        if (params.per_prim_eps.is_area_derived()) {
+          shared_warp_geometry[warp_id][lane_id].apply_area_scale_chain_rule(
+              my_gradient, my_epsilon, params.per_prim_eps.area_scale,
+              params.norm.scale);
+        }
+      }
       if constexpr (ComputeGeometry) {
         float *out_ptr = params.gradients + original_geometry_idx * 9;
         const auto *grad_ptr = reinterpret_cast<const float *>(&my_gradient);
@@ -1462,25 +1601,31 @@ void winding_field_grad_wrt_triangle(
   }
 
   const auto ctx = Triangle::Context::make(params.epsilon, params.scene_scale);
+  const bool per_prim = params.per_prim_eps.is_active();
 
-  // There is no tree if there is only one leaf
   if (params.query_count <= 32) {
     uint32_t threads = 256;
     uint32_t blocks = (params.geometry_count + threads - 1) / threads;
+    auto launch_sl = [&]<bool CG, bool PP>() {
+      winding_field_grad_wrt_geometry_triangle_single_leaf_kernel<CG, PP>
+          <<<blocks, threads, 0, stream>>>(
+              params.triangles, params.sort_indirections, params.sorted_queries,
+              params.sorted_grad_outputs, params.query_count,
+              params.geometry_count, params.gradients, params.epsilon_gradients,
+              ctx, params.norm, params.per_prim_eps);
+    };
     if (params.compute_geometry) {
-      winding_field_grad_wrt_geometry_triangle_single_leaf_kernel<true>
-          <<<blocks, threads, 0, stream>>>(
-              params.triangles, params.sort_indirections, params.sorted_queries,
-              params.sorted_grad_outputs, params.query_count,
-              params.geometry_count, params.gradients, params.epsilon_gradients,
-              ctx, params.norm);
+      if (per_prim) {
+        launch_sl.template operator()<true, true>();
+      } else {
+        launch_sl.template operator()<true, false>();
+      }
     } else {
-      winding_field_grad_wrt_geometry_triangle_single_leaf_kernel<false>
-          <<<blocks, threads, 0, stream>>>(
-              params.triangles, params.sort_indirections, params.sorted_queries,
-              params.sorted_grad_outputs, params.query_count,
-              params.geometry_count, params.gradients, params.epsilon_gradients,
-              ctx, params.norm);
+      if (per_prim) {
+        launch_sl.template operator()<false, true>();
+      } else {
+        launch_sl.template operator()<false, false>();
+      }
     }
     return;
   }
@@ -1488,20 +1633,28 @@ void winding_field_grad_wrt_triangle(
   int threads = 128;
   int blocks_per_sm = 0;
 
-  // Set global counter to 0
   uint32_t global_device_counter_reset = 0;
   CUDA_CHECK(cudaMemcpyAsync(params.global_device_counter,
                              &global_device_counter_reset, sizeof(uint32_t),
                              cudaMemcpyHostToDevice, stream));
 
+  auto query_occ = [&]<bool CG, bool PP>() {
+    cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+        &blocks_per_sm,
+        winding_field_grad_wrt_geometry_triangle_kernel<CG, PP>, threads, 0);
+  };
   if (params.compute_geometry) {
-    cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-        &blocks_per_sm, winding_field_grad_wrt_geometry_triangle_kernel<true>,
-        threads, 0);
+    if (per_prim) {
+      query_occ.template operator()<true, true>();
+    } else {
+      query_occ.template operator()<true, false>();
+    }
   } else {
-    cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-        &blocks_per_sm, winding_field_grad_wrt_geometry_triangle_kernel<false>,
-        threads, 0);
+    if (per_prim) {
+      query_occ.template operator()<false, true>();
+    } else {
+      query_occ.template operator()<false, false>();
+    }
   }
 
   cudaDeviceProp deviceProp;
@@ -1525,13 +1678,24 @@ void winding_field_grad_wrt_triangle(
       .beta = params.beta,
       .reg_context = ctx,
       .norm = params.norm,
-      .compute_geometry = params.compute_geometry};
+      .compute_geometry = params.compute_geometry,
+      .per_prim_eps = params.per_prim_eps};
+  auto launch = [&]<bool CG, bool PP>() {
+    winding_field_grad_wrt_geometry_triangle_kernel<CG, PP>
+        <<<blocks, threads, 0, stream>>>(kernel_params);
+  };
   if (params.compute_geometry) {
-    winding_field_grad_wrt_geometry_triangle_kernel<true>
-        <<<blocks, threads, 0, stream>>>(kernel_params);
+    if (per_prim) {
+      launch.template operator()<true, true>();
+    } else {
+      launch.template operator()<true, false>();
+    }
   } else {
-    winding_field_grad_wrt_geometry_triangle_kernel<false>
-        <<<blocks, threads, 0, stream>>>(kernel_params);
+    if (per_prim) {
+      launch.template operator()<false, true>();
+    } else {
+      launch.template operator()<false, false>();
+    }
   }
   CUDA_CHECK(cudaGetLastError());
 }
@@ -1578,7 +1742,8 @@ __global__ void __launch_bounds__(128) payload_field_kernel(
     const uint32_t query_count, const uint32_t geometry_count,
     float *__restrict__ out_payload,
     uint32_t *__restrict__ global_device_counter, const float beta_2,
-    const typename Geometry::Context ctx, const SceneNormalization norm) {
+    const typename Geometry::Context ctx, const SceneNormalization norm,
+    const PerPrimEpsConfig per_prim_eps) {
 
   constexpr uint32_t COMPONENTS_PER_THREAD = components_per_thread<D>;
   constexpr uint32_t THREADS_PER_QUERY = threads_per_query<D>;
@@ -1655,9 +1820,14 @@ __global__ void __launch_bounds__(128) payload_field_kernel(
       if (is_active)
         my_required_stack_depth = std::numeric_limits<int>::max();
 
+      const float node_reg_band =
+          per_prim_eps.node_max_band != nullptr
+              ? per_prim_eps.node_max_band[current_node_idx]
+              : two_eps;
       bool need_coeffs =
-          is_active && should_node_be_approximated(
-                           my_query, current_node.getAABB(), beta_2, two_eps);
+          is_active &&
+          should_node_be_approximated(my_query, current_node.getAABB(), beta_2,
+                                      node_reg_band);
 
       uint32_t load_mask = __ballot_sync(0xFFFFFFFF, need_coeffs);
       if (load_mask > 0) {
@@ -1726,9 +1896,14 @@ __global__ void __launch_bounds__(128) payload_field_kernel(
               shared_leaf_ptrs[warp_id].indices[child_idx];
           const AABB child_aabb = leaf_aabbs[leaf_idx];
 
+          const float leaf_reg_band =
+              per_prim_eps.leaf_max_band != nullptr
+                  ? per_prim_eps.leaf_max_band[leaf_idx]
+                  : two_eps;
           bool need_leaf_coeffs =
-              is_still_active && should_node_be_approximated(
-                                     my_query, child_aabb, beta_2, two_eps);
+              is_still_active &&
+              should_node_be_approximated(my_query, child_aabb, beta_2,
+                                          leaf_reg_band);
           uint32_t load_mask_l = __ballot_sync(0xFFFFFFFF, need_leaf_coeffs);
           if (load_mask_l > 0) {
             load_shared_cooperative<PayloadTaylorCoefficientsF16<D>>(
@@ -1798,9 +1973,14 @@ __global__ void __launch_bounds__(128) payload_field_kernel(
                 .z = __shfl_sync(0xFFFFFFFF, my_query.z, leader_lane),
             };
 
+            const auto my_ctx =
+                (my_geom_in_bounds && per_prim_eps.is_active())
+                    ? my_geometry.resolve_context(my_geom_idx, ctx,
+                                                  per_prim_eps)
+                    : ctx;
             float my_w = 0.F;
             if (my_geom_in_bounds) {
-              my_w = my_geometry.contributionToQuery(shared_query, ctx);
+              my_w = my_geometry.contributionToQuery(shared_query, my_ctx);
             }
             w_leaf_values[warp_id][lane_id] = my_w;
             __syncwarp();
@@ -1867,7 +2047,7 @@ __global__ void payload_field_single_leaf_kernel(
     const float *__restrict__ sorted_payload, const uint32_t payload_dim_user,
     const uint32_t query_count, const uint32_t geometry_count,
     float *__restrict__ out_payload, const typename Geometry::Context ctx,
-    const SceneNormalization norm) {
+    const SceneNormalization norm, const PerPrimEpsConfig per_prim_eps) {
 
   constexpr uint32_t COMPONENTS_PER_THREAD = components_per_thread<D>;
   constexpr uint32_t THREADS_PER_QUERY = threads_per_query<D>;
@@ -1929,7 +2109,12 @@ __global__ void payload_field_single_leaf_kernel(
 
     float my_w = 0.F;
     if (lane_id < geometry_count) {
-      my_w = shared_geometry[lane_id].contributionToQuery(shared_query, ctx);
+      const auto p_ctx =
+          per_prim_eps.is_active()
+              ? shared_geometry[lane_id].resolve_context(lane_id, ctx,
+                                                         per_prim_eps)
+              : ctx;
+      my_w = shared_geometry[lane_id].contributionToQuery(shared_query, p_ctx);
     }
     w_leaf_values[warp_id][lane_id] = my_w;
     __syncwarp();
@@ -1985,14 +2170,14 @@ void payload_field(const PayloadFieldParams<Geometry, D> &params, int device_id,
               params.queries, params.sort_indirections, params.sorted_geometry,
               params.sorted_payload, params.payload_dim_user,
               params.query_count, params.geometry_count, params.out_payload,
-              ctx, params.norm);
+              ctx, params.norm, params.per_prim_eps);
     } else {
       payload_field_single_leaf_kernel<Geometry, D, false>
           <<<blocks, threads, 0, stream>>>(
               params.queries, params.sort_indirections, params.sorted_geometry,
               params.sorted_payload, params.payload_dim_user,
               params.query_count, params.geometry_count, params.out_payload,
-              ctx, params.norm);
+              ctx, params.norm, params.per_prim_eps);
     }
     CUDA_CHECK(cudaGetLastError());
     return;
@@ -2020,7 +2205,7 @@ void payload_field(const PayloadFieldParams<Geometry, D> &params, int device_id,
         params.leaf_coefficients, params.leaf_aabbs, params.sorted_geometry,
         params.sorted_payload, params.payload_dim_user, params.query_count,
         params.geometry_count, params.out_payload, params.global_device_counter,
-        beta_2, ctx, params.norm);
+        beta_2, ctx, params.norm, params.per_prim_eps);
   } else {
     cudaOccupancyMaxActiveBlocksPerMultiprocessor(
         &blocks_per_sm, payload_field_kernel<Geometry, D, false>, threads, 0);
@@ -2031,7 +2216,7 @@ void payload_field(const PayloadFieldParams<Geometry, D> &params, int device_id,
         params.leaf_coefficients, params.leaf_aabbs, params.sorted_geometry,
         params.sorted_payload, params.payload_dim_user, params.query_count,
         params.geometry_count, params.out_payload, params.global_device_counter,
-        beta_2, ctx, params.norm);
+        beta_2, ctx, params.norm, params.per_prim_eps);
   }
   CUDA_CHECK(cudaGetLastError());
 }
@@ -2051,7 +2236,8 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_query_kernel(
     const float *__restrict__ grad_output, const uint32_t query_count,
     const uint32_t geometry_count, float *__restrict__ out_query_gradients,
     uint32_t *__restrict__ global_device_counter, const float beta_2,
-    const typename Geometry::Context ctx, const SceneNormalization norm) {
+    const typename Geometry::Context ctx, const SceneNormalization norm,
+    const PerPrimEpsConfig per_prim_eps) {
 
   constexpr uint32_t COMPONENTS_PER_THREAD = components_per_thread<D>;
   constexpr uint32_t THREADS_PER_QUERY = threads_per_query<D>;
@@ -2140,9 +2326,14 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_query_kernel(
         my_required_stack_depth = std::numeric_limits<int>::max();
       }
 
+      const float node_reg_band =
+          per_prim_eps.node_max_band != nullptr
+              ? per_prim_eps.node_max_band[current_node_idx]
+              : two_eps;
       bool need_coeffs =
-          is_active && should_node_be_approximated(
-                           my_query, current_node.getAABB(), beta_2, two_eps);
+          is_active &&
+          should_node_be_approximated(my_query, current_node.getAABB(), beta_2,
+                                      node_reg_band);
       uint32_t load_mask = __ballot_sync(0xFFFFFFFF, need_coeffs);
       if (load_mask > 0) {
         load_shared_cooperative<PayloadTaylorCoefficientsF16<D>>(
@@ -2218,9 +2409,14 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_query_kernel(
               shared_leaf_ptrs[warp_id].indices[child_idx];
           const AABB child_aabb = leaf_aabbs[leaf_idx];
 
+          const float leaf_reg_band =
+              per_prim_eps.leaf_max_band != nullptr
+                  ? per_prim_eps.leaf_max_band[leaf_idx]
+                  : two_eps;
           bool need_leaf_coeffs =
-              is_still_active && should_node_be_approximated(
-                                     my_query, child_aabb, beta_2, two_eps);
+              is_still_active &&
+              should_node_be_approximated(my_query, child_aabb, beta_2,
+                                          leaf_reg_band);
           uint32_t load_mask_l = __ballot_sync(0xFFFFFFFF, need_leaf_coeffs);
           if (load_mask_l > 0) {
             load_shared_cooperative<PayloadTaylorCoefficientsF16<D>>(
@@ -2296,10 +2492,15 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_query_kernel(
                 .z = __shfl_sync(0xFFFFFFFF, my_query.z, leader_lane),
             };
 
+            const auto my_ctx =
+                (my_geom_in_bounds && per_prim_eps.is_active())
+                    ? my_geometry.resolve_context(my_geom_idx, ctx,
+                                                  per_prim_eps)
+                    : ctx;
             Vec3 my_grad = Vec3::zero();
             if (my_geom_in_bounds) {
               my_grad =
-                  my_geometry.queryGradContribution(shared_query, 1.F, ctx);
+                  my_geometry.queryGradContribution(shared_query, 1.F, my_ctx);
             }
             grad_leaf_values[warp_id][lane_id] =
                 make_float4(my_grad.x, my_grad.y, my_grad.z, 0.F);
@@ -2368,7 +2569,8 @@ __global__ void payload_field_grad_wrt_query_single_leaf_kernel(
     const float *__restrict__ sorted_payload, const uint32_t payload_dim_user,
     const float *__restrict__ grad_output, const uint32_t query_count,
     const uint32_t geometry_count, float *__restrict__ out_query_gradients,
-    const typename Geometry::Context ctx, const SceneNormalization norm) {
+    const typename Geometry::Context ctx, const SceneNormalization norm,
+    const PerPrimEpsConfig per_prim_eps) {
 
   constexpr uint32_t COMPONENTS_PER_THREAD = components_per_thread<D>;
   constexpr uint32_t THREADS_PER_QUERY = threads_per_query<D>;
@@ -2440,8 +2642,14 @@ __global__ void payload_field_grad_wrt_query_single_leaf_kernel(
     for (uint32_t p_base = 0; p_base < geometry_count; p_base += LEAF_SIZE) {
       Vec3 my_grad = Vec3::zero();
       if (p_base + lane_id < geometry_count) {
-        my_grad = shared_geometry[p_base + lane_id].queryGradContribution(
-            shared_query, 1.F, ctx);
+        const uint32_t g_idx = p_base + lane_id;
+        const auto p_ctx =
+            per_prim_eps.is_active()
+                ? shared_geometry[g_idx].resolve_context(g_idx, ctx,
+                                                         per_prim_eps)
+                : ctx;
+        my_grad = shared_geometry[g_idx].queryGradContribution(shared_query,
+                                                               1.F, p_ctx);
       }
       grad_values[warp_id][lane_id] = my_grad;
       __syncwarp();
@@ -2507,14 +2715,16 @@ void payload_field_grad_wrt_queries(
               params.queries, params.sort_indirections, params.sorted_geometry,
               params.sorted_payload, params.payload_dim_user,
               params.grad_output, params.query_count, params.geometry_count,
-              params.out_query_gradients, ctx, params.norm);
+              params.out_query_gradients, ctx, params.norm,
+              params.per_prim_eps);
     } else {
       payload_field_grad_wrt_query_single_leaf_kernel<Geometry, D, false>
           <<<blocks, threads, 0, stream>>>(
               params.queries, params.sort_indirections, params.sorted_geometry,
               params.sorted_payload, params.payload_dim_user,
               params.grad_output, params.query_count, params.geometry_count,
-              params.out_query_gradients, ctx, params.norm);
+              params.out_query_gradients, ctx, params.norm,
+              params.per_prim_eps);
     }
     CUDA_CHECK(cudaGetLastError());
     return;
@@ -2546,7 +2756,7 @@ void payload_field_grad_wrt_queries(
             params.sorted_payload, params.payload_dim_user, params.grad_output,
             params.query_count, params.geometry_count,
             params.out_query_gradients, params.global_device_counter, beta_2,
-            ctx, params.norm);
+            ctx, params.norm, params.per_prim_eps);
   } else {
     cudaOccupancyMaxActiveBlocksPerMultiprocessor(
         &blocks_per_sm, payload_field_grad_wrt_query_kernel<Geometry, D, false>,
@@ -2560,7 +2770,7 @@ void payload_field_grad_wrt_queries(
             params.sorted_payload, params.payload_dim_user, params.grad_output,
             params.query_count, params.geometry_count,
             params.out_query_gradients, params.global_device_counter, beta_2,
-            ctx, params.norm);
+            ctx, params.norm, params.per_prim_eps);
   }
   CUDA_CHECK(cudaGetLastError());
 }
@@ -2626,6 +2836,7 @@ template <uint32_t D> struct PayloadFieldGradWRTPointNormalKernelParams {
   float beta;
   PointNormalContext reg_context;
   SceneNormalization norm;
+  PerPrimEpsConfig per_prim_eps{};
 };
 
 // ===========================================================================
@@ -2660,6 +2871,11 @@ __global__ void payload_field_grad_wrt_geometry_point_normal_single_leaf_kernel(
   const uint32_t original_idx = params.sort_indirections[my_geometry_idx];
   const auto my_geometry = params.norm.to_normalized(PointNormal{
       .p = params.points[original_idx], .n = params.normals[original_idx]});
+  const PointNormalContext my_ctx =
+      params.per_prim_eps.is_active()
+          ? my_geometry.resolve_context(original_idx, params.reg_context,
+                                        params.per_prim_eps)
+          : params.reg_context;
 
   PointNormal my_grad{.p = Vec3::zero(), .n = Vec3::zero()};
   PointNormal geo_compensation{.p = Vec3::zero(), .n = Vec3::zero()};
@@ -2677,12 +2893,17 @@ __global__ void payload_field_grad_wrt_geometry_point_normal_single_leaf_kernel(
       g_hat += g_i[c] * my_payload[c];
     }
 
-    GeometryGradient<PointNormal> contrib = my_geometry.gradContributionOfQuery(
-        shared_queries[i], g_hat, params.reg_context);
+    GeometryGradient<PointNormal> contrib =
+        my_geometry.gradContributionOfQuery(shared_queries[i], g_hat, my_ctx);
     if constexpr (ComputeGeometry) {
       accum_point_normal<UseKahan>(my_grad, contrib.geometry, geo_compensation);
     }
     accum_float<UseKahan>(my_epsilon, contrib.epsilon, eps_compensation);
+  }
+
+  if (params.per_prim_eps.is_area_derived()) {
+    my_geometry.apply_area_scale_chain_rule(
+        my_grad, my_epsilon, params.per_prim_eps.area_scale, params.norm.scale);
   }
 
   if constexpr (ComputeGeometry) {
@@ -2732,6 +2953,7 @@ __global__ void __launch_bounds__(128)
 
     uint32_t my_geometry_idx = warp_tile_base + lane_id;
 
+    PointNormalContext my_ctx = params.reg_context;
     if (my_geometry_idx >= params.geometry_count) {
       my_required_stack_depth = -1;
       shared_warp_geometry[warp_id][lane_id] =
@@ -2750,6 +2972,10 @@ __global__ void __launch_bounds__(128)
               .p = params.points[original_geometry_idx],
               .n = params.normals[original_geometry_idx],
           });
+      if (params.per_prim_eps.is_active()) {
+        my_ctx = shared_warp_geometry[warp_id][lane_id].resolve_context(
+            original_geometry_idx, params.reg_context, params.per_prim_eps);
+      }
       if constexpr (use_shared_payload_cache<D>()) {
         const float *src =
             params.sorted_payload + static_cast<size_t>(my_geometry_idx) * D;
@@ -2801,7 +3027,7 @@ __global__ void __launch_bounds__(128)
           is_active &&
           should_node_be_approximated(shared_warp_geometry[warp_id][lane_id],
                                       current_node.getAABB(), params.beta,
-                                      params.reg_context);
+                                      my_ctx);
 
       uint32_t load_taylor_coefficients_mask =
           __ballot_sync(0xFFFFFFFF, need_taylor_coefficients);
@@ -2879,7 +3105,7 @@ __global__ void __launch_bounds__(128)
               is_still_active &&
               should_node_be_approximated(
                   shared_warp_geometry[warp_id][lane_id], child_aabb,
-                  params.beta, params.reg_context);
+                  params.beta, my_ctx);
           uint32_t needs_taylor_coefficients_mask =
               __ballot_sync(0xFFFFFFFF, need_taylor_coefficients);
 
@@ -2956,8 +3182,7 @@ __global__ void __launch_bounds__(128)
 
               GeometryGradient<PointNormal> grad_contribution =
                   shared_warp_geometry[warp_id][lane_id]
-                      .gradContributionOfQuery(query, g_hat,
-                                               params.reg_context);
+                      .gradContributionOfQuery(query, g_hat, my_ctx);
               if constexpr (ComputeGeometry) {
                 accum_point_normal<UseKahan>(
                     my_gradient, grad_contribution.geometry, geo_compensation);
@@ -2981,6 +3206,11 @@ __global__ void __launch_bounds__(128)
     if (my_required_stack_depth >= 0) {
       const uint32_t original_geometry_idx =
           params.sort_indirections[my_geometry_idx];
+      if (params.per_prim_eps.is_area_derived()) {
+        shared_warp_geometry[warp_id][lane_id].apply_area_scale_chain_rule(
+            my_gradient, my_epsilon, params.per_prim_eps.area_scale,
+            params.norm.scale);
+      }
 
       if constexpr (ComputeGeometry) {
         params.gradients[original_geometry_idx * 6 + 0] =
@@ -3035,7 +3265,8 @@ void payload_field_grad_wrt_geometry_point_normal(
       .payload_dim_user = params.payload_dim_user,
       .beta = params.beta,
       .reg_context = ctx,
-      .norm = params.norm};
+      .norm = params.norm,
+      .per_prim_eps = params.per_prim_eps};
 
   const bool compute_geometry = params.gradients != nullptr;
 
@@ -3182,6 +3413,7 @@ template <uint32_t D> struct PayloadFieldGradWRTTriangleKernelParams {
   float beta;
   typename Triangle::Context reg_context;
   SceneNormalization norm;
+  PerPrimEpsConfig per_prim_eps{};
 };
 
 // ===========================================================================
@@ -3214,6 +3446,11 @@ __global__ void payload_field_grad_wrt_geometry_triangle_single_leaf_kernel(
   const uint32_t original_idx = params.sort_indirections[my_geometry_idx];
   const Triangle my_geometry =
       params.norm.to_normalized(params.triangles[original_idx]);
+  const typename Triangle::Context my_ctx =
+      params.per_prim_eps.is_active()
+          ? my_geometry.resolve_context(original_idx, params.reg_context,
+                                        params.per_prim_eps)
+          : params.reg_context;
 
   Triangle my_grad{.v0 = Vec3::zero(), .v1 = Vec3::zero(), .v2 = Vec3::zero()};
   Triangle geo_compensation{
@@ -3231,12 +3468,17 @@ __global__ void payload_field_grad_wrt_geometry_triangle_single_leaf_kernel(
       g_hat += g_i[c] * my_payload[c];
     }
 
-    GeometryGradient<Triangle> contrib = my_geometry.gradContributionOfQuery(
-        shared_queries[i], g_hat, params.reg_context);
+    GeometryGradient<Triangle> contrib =
+        my_geometry.gradContributionOfQuery(shared_queries[i], g_hat, my_ctx);
     if constexpr (ComputeGeometry) {
       accum_triangle<UseKahan>(my_grad, contrib.geometry, geo_compensation);
     }
     accum_float<UseKahan>(my_epsilon, contrib.epsilon, eps_compensation);
+  }
+
+  if (params.per_prim_eps.is_area_derived()) {
+    my_geometry.apply_area_scale_chain_rule(
+        my_grad, my_epsilon, params.per_prim_eps.area_scale, params.norm.scale);
   }
 
   if constexpr (ComputeGeometry) {
@@ -3285,6 +3527,7 @@ __launch_bounds__(128) payload_field_grad_wrt_geometry_triangle_kernel(
 
     uint32_t my_geometry_idx = warp_tile_base + lane_id;
 
+    typename Triangle::Context my_ctx = params.reg_context;
     if (my_geometry_idx >= params.geometry_count) {
       my_required_stack_depth = -1;
       shared_warp_geometry[warp_id][lane_id] =
@@ -3300,6 +3543,10 @@ __launch_bounds__(128) payload_field_grad_wrt_geometry_triangle_kernel(
           params.sort_indirections[my_geometry_idx];
       shared_warp_geometry[warp_id][lane_id] =
           params.norm.to_normalized(params.triangles[original_geometry_idx]);
+      if (params.per_prim_eps.is_active()) {
+        my_ctx = shared_warp_geometry[warp_id][lane_id].resolve_context(
+            original_geometry_idx, params.reg_context, params.per_prim_eps);
+      }
       if constexpr (use_shared_payload_cache_triangle<D>()) {
         const float *src =
             params.sorted_payload + static_cast<size_t>(my_geometry_idx) *
@@ -3354,7 +3601,7 @@ __launch_bounds__(128) payload_field_grad_wrt_geometry_triangle_kernel(
           is_active &&
           should_node_be_approximated(shared_warp_geometry[warp_id][lane_id],
                                       current_node.getAABB(), params.beta,
-                                      params.reg_context);
+                                      my_ctx);
 
       uint32_t load_taylor_coefficients_mask =
           __ballot_sync(0xFFFFFFFF, need_taylor_coefficients);
@@ -3432,7 +3679,7 @@ __launch_bounds__(128) payload_field_grad_wrt_geometry_triangle_kernel(
               is_still_active &&
               should_node_be_approximated(
                   shared_warp_geometry[warp_id][lane_id], child_aabb,
-                  params.beta, params.reg_context);
+                  params.beta, my_ctx);
           uint32_t needs_taylor_coefficients_mask =
               __ballot_sync(0xFFFFFFFF, need_taylor_coefficients);
 
@@ -3510,8 +3757,7 @@ __launch_bounds__(128) payload_field_grad_wrt_geometry_triangle_kernel(
 
               const GeometryGradient<Triangle> grad_contribution =
                   shared_warp_geometry[warp_id][lane_id]
-                      .gradContributionOfQuery(query, g_hat,
-                                               params.reg_context);
+                      .gradContributionOfQuery(query, g_hat, my_ctx);
               if constexpr (ComputeGeometry) {
                 accum_triangle<UseKahan>(
                     my_gradient, grad_contribution.geometry, geo_compensation);
@@ -3535,6 +3781,11 @@ __launch_bounds__(128) payload_field_grad_wrt_geometry_triangle_kernel(
     if (my_required_stack_depth >= 0) {
       const uint32_t original_geometry_idx =
           params.sort_indirections[my_geometry_idx];
+      if (params.per_prim_eps.is_area_derived()) {
+        shared_warp_geometry[warp_id][lane_id].apply_area_scale_chain_rule(
+            my_gradient, my_epsilon, params.per_prim_eps.area_scale,
+            params.norm.scale);
+      }
       if constexpr (ComputeGeometry) {
         float *out_ptr = params.gradients + original_geometry_idx * 9;
         const auto *grad_ptr = reinterpret_cast<const float *>(&my_gradient);
@@ -3583,6 +3834,7 @@ void payload_field_grad_wrt_geometry_triangle(
       .beta = params.beta,
       .reg_context = ctx,
       .norm = params.norm,
+      .per_prim_eps = params.per_prim_eps,
   };
 
   if (params.query_count <= 32) {
@@ -3819,6 +4071,7 @@ struct PayloadFieldGradWRTPayloadKernelParams {
   const uint32_t *frontier_count = nullptr; // device scalar
   uint32_t geometry_tiles = 0;
   bool atomic_out = false;
+  PerPrimEpsConfig per_prim_eps{};
 };
 
 // Shared-memory slice of the node coefficients for the MaxAcc channels of the
@@ -3950,6 +4203,11 @@ __global__ void payload_field_grad_wrt_payload_single_leaf_kernel(
   const uint32_t original_idx = params.sort_indirections[my_geometry_idx];
   const Geometry my_geom =
       params.geometry_input.load_normalized(original_idx, params.norm);
+  const typename Geometry::Context my_ctx =
+      params.per_prim_eps.is_active()
+          ? my_geom.resolve_context(original_idx, params.reg_context,
+                                    params.per_prim_eps)
+          : params.reg_context;
 
   const uint32_t d_total = params.payload_dim_user;
   for (uint32_t base_d = 0; base_d < d_total; base_d += MaxAcc) {
@@ -3964,8 +4222,7 @@ __global__ void payload_field_grad_wrt_payload_single_leaf_kernel(
     }
 
     for (uint32_t i = 0; i < params.query_count; ++i) {
-      const float w_i =
-          my_geom.contributionToQuery(shared_queries[i], params.reg_context);
+      const float w_i = my_geom.contributionToQuery(shared_queries[i], my_ctx);
 #pragma unroll
       for (uint32_t d = 0; d < MaxAcc; ++d) {
         if (d >= d_count) {
@@ -4028,14 +4285,20 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_payload_kernel(
     const uint32_t my_geometry_idx = warp_tile_base + lane_id;
     const bool my_active = my_geometry_idx < params.geometry_count;
     uint32_t original_geometry_idx = 0xFFFFFFFF;
+    typename Geometry::Context my_ctx = params.reg_context;
 
     if (!my_active) {
       shared_warp_geometry[warp_id][lane_id] = Geometry{};
     } else {
       original_geometry_idx = params.sort_indirections[my_geometry_idx];
-      shared_warp_geometry[warp_id][lane_id] =
-          params.geometry_input.load_normalized(original_geometry_idx,
-                                                params.norm);
+      const Geometry loaded = params.geometry_input.load_normalized(
+          original_geometry_idx, params.norm);
+      shared_warp_geometry[warp_id][lane_id] = loaded;
+      if (params.per_prim_eps.is_active()) {
+        my_ctx = loaded.resolve_context(original_geometry_idx,
+                                        params.reg_context,
+                                        params.per_prim_eps);
+      }
     }
     __syncwarp();
 
@@ -4075,8 +4338,7 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_payload_kernel(
           }
           const Vec3 query =
               Vec3::load(params.sorted_queries, query_idx, params.query_count);
-          const float w_i =
-              my_geom.contributionToQuery(query, params.reg_context);
+          const float w_i = my_geom.contributionToQuery(query, my_ctx);
           const float *g_j = params.sorted_grad_outputs +
                              static_cast<size_t>(query_idx) * D + base_d;
 #pragma unroll
@@ -4118,7 +4380,7 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_payload_kernel(
             is_active &&
             should_node_be_approximated(shared_warp_geometry[warp_id][lane_id],
                                         current_node.getAABB(), params.beta,
-                                        params.reg_context);
+                                        my_ctx);
 
         uint32_t load_taylor_coefficients_mask =
             __ballot_sync(0xFFFFFFFF, need_taylor_coefficients);
@@ -4135,7 +4397,7 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_payload_kernel(
           payload_grad_taylor_accumulate<Geometry, MaxAcc, UseKahan>(
               shared_warp_geometry[warp_id][lane_id],
               current_node.getAABB().center_of_mass, coeff_slice_cache[warp_id],
-              d_count, params.reg_context, acc, comp);
+              d_count, my_ctx, acc, comp);
           my_required_stack_depth = stack_ptr;
         }
 
@@ -4172,7 +4434,7 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_payload_kernel(
                 is_still_active &&
                 should_node_be_approximated(
                     shared_warp_geometry[warp_id][lane_id], child_aabb,
-                    params.beta, params.reg_context);
+                    params.beta, my_ctx);
             uint32_t needs_mask = __ballot_sync(0xFFFFFFFF, need_leaf_coeffs);
             if (needs_mask > 0) {
               __syncwarp(); // earlier readers of the slice cache are done
@@ -4189,7 +4451,7 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_payload_kernel(
               payload_grad_taylor_accumulate<Geometry, MaxAcc, UseKahan>(
                   shared_warp_geometry[warp_id][lane_id],
                   child_aabb.center_of_mass, coeff_slice_cache[warp_id],
-                  d_count, params.reg_context, acc, comp);
+                  d_count, my_ctx, acc, comp);
               is_detail_eval_needed = false;
             }
 
@@ -4204,8 +4466,7 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_payload_kernel(
                 }
                 const Vec3 query = Vec3::load(params.sorted_queries, query_idx,
                                               params.query_count);
-                const float w_i =
-                    my_geom.contributionToQuery(query, params.reg_context);
+                const float w_i = my_geom.contributionToQuery(query, my_ctx);
                 const float *g_j = params.sorted_grad_outputs +
                                    static_cast<size_t>(query_idx) * D + base_d;
 
@@ -4335,6 +4596,7 @@ void payload_field_grad_wrt_payload_point_normal(
       .beta = params.beta,
       .reg_context = ctx,
       .norm = params.norm,
+      .per_prim_eps = params.per_prim_eps,
   };
 
   if (use_kahan) {
@@ -4372,7 +4634,8 @@ void payload_field_grad_wrt_payload_triangle(
       .payload_dim_user = params.payload_dim_user,
       .beta = params.beta,
       .reg_context = ctx,
-      .norm = params.norm};
+      .norm = params.norm,
+      .per_prim_eps = params.per_prim_eps};
 
   if (use_kahan) {
     launch_gradient_wrt_payload<Triangle, D, true>(kernel_params, device_id,
@@ -4452,6 +4715,7 @@ struct TwoStageKernelParams {
   uint32_t *near_counter;
   uint32_t near_capacity;
   uint32_t near_split;
+  PerPrimEpsConfig per_prim_eps{};
 };
 
 // g * derivative of the order-2 node approximation w.r.t. its (symmetrised)
@@ -4600,9 +4864,13 @@ __global__ void __launch_bounds__(128)
       }
 
       const AABB node_aabb = current_node.getAABB();
+      const float node_band =
+          params.per_prim_eps.node_max_band != nullptr
+              ? params.per_prim_eps.node_max_band[current_node_idx]
+              : two_eps;
       const bool accept_node =
           is_active &&
-          should_node_be_approximated(my_query, node_aabb, beta_2, two_eps);
+          should_node_be_approximated(my_query, node_aabb, beta_2, node_band);
       const uint32_t accept_node_mask = __ballot_sync(0xFFFFFFFF, accept_node);
       if (accept_node_mask != 0) {
         float v[kTsCompsMax];
@@ -4642,9 +4910,13 @@ __global__ void __launch_bounds__(128)
           const uint32_t leaf_idx =
               shared_leaf_ptrs[warp_id].indices[child_idx];
           const AABB child_aabb = params.leaf_aabbs[leaf_idx];
+          const float leaf_band =
+              params.per_prim_eps.leaf_max_band != nullptr
+                  ? params.per_prim_eps.leaf_max_band[leaf_idx]
+                  : two_eps;
           const bool accept_leaf =
               is_still_active && should_node_be_approximated(
-                                     my_query, child_aabb, beta_2, two_eps);
+                                     my_query, child_aabb, beta_2, leaf_band);
           const uint32_t accept_leaf_mask =
               __ballot_sync(0xFFFFFFFF, accept_leaf);
           if (accept_leaf_mask != 0) {
@@ -4695,6 +4967,11 @@ __global__ void __launch_bounds__(128)
           const bool in_bounds = my_geometry_idx < params.geometry_count;
           const PointNormal my_geometry = PointNormal::load(
               params.sorted_geometry, my_geometry_idx, params.geometry_count);
+          const PointNormalContext my_ctx =
+              (in_bounds && params.per_prim_eps.is_active())
+                  ? my_geometry.resolve_context(my_geometry_idx, params.ctx,
+                                                params.per_prim_eps)
+                  : params.ctx;
           Vec3 acc_p = Vec3::zero();
           Vec3 acc_n = Vec3::zero();
           float acc_e = 0.F;
@@ -4707,7 +4984,7 @@ __global__ void __launch_bounds__(128)
             const float g = __shfl_sync(0xFFFFFFFF, my_g, leader);
             if (in_bounds) {
               const auto c =
-                  my_geometry.gradContributionOfQuery(q, g, params.ctx);
+                  my_geometry.gradContributionOfQuery(q, g, my_ctx);
               acc_p += c.geometry.p;
               acc_n += c.geometry.n;
               acc_e += c.epsilon;
@@ -4722,7 +4999,7 @@ __global__ void __launch_bounds__(128)
             atomicAdd(row + 3, acc_n.x);
             atomicAdd(row + 4, acc_n.y);
             atomicAdd(row + 5, acc_n.z);
-            if (params.ctx.inv_eps_length > 0.F) {
+            if (my_ctx.inv_eps_length > 0.F) {
               atomicAdd(row + 6, acc_e);
             }
           }
@@ -4764,6 +5041,11 @@ __global__ void __launch_bounds__(128)
     const bool in_bounds = my_geometry_idx < params.geometry_count;
     const PointNormal my_geometry = PointNormal::load(
         params.sorted_geometry, my_geometry_idx, params.geometry_count);
+    const PointNormalContext my_ctx =
+        (in_bounds && params.per_prim_eps.is_active())
+            ? my_geometry.resolve_context(my_geometry_idx, params.ctx,
+                                          params.per_prim_eps)
+            : params.ctx;
     Vec3 acc_p = Vec3::zero();
     Vec3 acc_n = Vec3::zero();
     float acc_e = 0.F;
@@ -4780,7 +5062,7 @@ __global__ void __launch_bounds__(128)
                        params.q_offset;
         const float g = params.sorted_grad_outputs[j];
         if (in_bounds) {
-          const auto c = my_geometry.gradContributionOfQuery(q, g, params.ctx);
+          const auto c = my_geometry.gradContributionOfQuery(q, g, my_ctx);
           acc_p += c.geometry.p;
           acc_n += c.geometry.n;
           acc_e += c.epsilon;
@@ -4842,7 +5124,7 @@ __global__ void winding_field_twostage_pushdown_kernel(
     const float *__restrict__ exact_acc, const uint32_t geometry_count,
     const SceneNormalization norm, float *__restrict__ gradients,
     float *__restrict__ epsilon_gradients, const uint32_t harm_rank_n,
-    const uint32_t harm_rank_p) {
+    const uint32_t harm_rank_p, const PerPrimEpsConfig per_prim_eps) {
   const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
   if (i >= geometry_count) {
     return;
@@ -4867,6 +5149,14 @@ __global__ void winding_field_twostage_pushdown_kernel(
     }
     node = node_parents[node];
   }
+  float grad_eps = e[6];
+  if (per_prim_eps.is_area_derived()) {
+    PointNormal grad_pn{.p = gp, .n = gn};
+    pn.apply_area_scale_chain_rule(grad_pn, grad_eps, per_prim_eps.area_scale,
+                                   norm.scale);
+    gp = grad_pn.p;
+    gn = grad_pn.n;
+  }
   const uint32_t o = sort_indirections[i];
   float *out = gradients + static_cast<size_t>(o) * 6;
   out[0] = gn.x * norm.scale2;
@@ -4875,7 +5165,7 @@ __global__ void winding_field_twostage_pushdown_kernel(
   out[3] = gp.x * norm.scale;
   out[4] = gp.y * norm.scale;
   out[5] = gp.z * norm.scale;
-  epsilon_gradients[o] = e[6];
+  epsilon_gradients[o] = grad_eps;
 }
 
 // Single-leaf exact fallback for geometry_count <= LEAF_SIZE (node_count == 0).
@@ -4885,7 +5175,8 @@ __global__ void __launch_bounds__(128)
         const float *__restrict__ sorted_grad_outputs,
         const uint32_t query_count, const SoAView<PointNormal> sorted_geometry,
         const uint32_t geometry_count, const float q_scale, const Vec3 q_offset,
-        const PointNormalContext ctx, float *__restrict__ exact_acc) {
+        const PointNormalContext ctx, const PerPrimEpsConfig per_prim_eps,
+        float *__restrict__ exact_acc) {
   const uint32_t warp_id = (blockIdx.x * blockDim.x + threadIdx.x) / 32;
   const uint32_t lane_id = threadIdx.x % 32;
   const uint32_t num_warps = (gridDim.x * blockDim.x) / 32;
@@ -4893,6 +5184,10 @@ __global__ void __launch_bounds__(128)
   const bool in_bounds = lane_id < geometry_count;
   const PointNormal my_geometry =
       PointNormal::load(sorted_geometry, lane_id, geometry_count);
+  const PointNormalContext my_ctx =
+      (in_bounds && per_prim_eps.is_active())
+          ? my_geometry.resolve_context(lane_id, ctx, per_prim_eps)
+          : ctx;
   Vec3 acc_p = Vec3::zero();
   Vec3 acc_n = Vec3::zero();
   float acc_e = 0.F;
@@ -4921,7 +5216,7 @@ __global__ void __launch_bounds__(128)
                    __shfl_sync(0xFFFFFFFF, my_q.z, leader)};
       const float g = __shfl_sync(0xFFFFFFFF, my_g, leader);
       if (in_bounds) {
-        const auto c = my_geometry.gradContributionOfQuery(q, g, ctx);
+        const auto c = my_geometry.gradContributionOfQuery(q, g, my_ctx);
         acc_p += c.geometry.p;
         acc_n += c.geometry.n;
         acc_e += c.epsilon;
@@ -4936,7 +5231,7 @@ __global__ void __launch_bounds__(128)
     atomicAdd(row + 3, acc_n.x);
     atomicAdd(row + 4, acc_n.y);
     atomicAdd(row + 5, acc_n.z);
-    if (ctx.inv_eps_length > 0.F) {
+    if (my_ctx.inv_eps_length > 0.F) {
       atomicAdd(row + 6, acc_e);
     }
   }
@@ -4944,23 +5239,37 @@ __global__ void __launch_bounds__(128)
 
 __global__ void winding_field_twostage_single_leaf_scatter_kernel(
     const float *__restrict__ exact_acc,
+    const SoAView<PointNormal> sorted_geometry,
     const uint32_t *__restrict__ sort_indirections,
     const uint32_t geometry_count, const SceneNormalization norm,
-    float *__restrict__ gradients, float *__restrict__ epsilon_gradients) {
+    const PerPrimEpsConfig per_prim_eps, float *__restrict__ gradients,
+    float *__restrict__ epsilon_gradients) {
   const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
   if (i >= geometry_count) {
     return;
   }
   const float *e = exact_acc + static_cast<size_t>(i) * kTsExactStride;
+  Vec3 gp{e[0], e[1], e[2]};
+  Vec3 gn{e[3], e[4], e[5]};
+  float grad_eps = e[6];
+  if (per_prim_eps.is_area_derived()) {
+    const PointNormal pn =
+        PointNormal::load(sorted_geometry, i, geometry_count);
+    PointNormal grad_pn{.p = gp, .n = gn};
+    pn.apply_area_scale_chain_rule(grad_pn, grad_eps, per_prim_eps.area_scale,
+                                   norm.scale);
+    gp = grad_pn.p;
+    gn = grad_pn.n;
+  }
   const uint32_t o = sort_indirections[i];
   float *out = gradients + static_cast<size_t>(o) * 6;
-  out[0] = e[3] * norm.scale2;
-  out[1] = e[4] * norm.scale2;
-  out[2] = e[5] * norm.scale2;
-  out[3] = e[0] * norm.scale;
-  out[4] = e[1] * norm.scale;
-  out[5] = e[2] * norm.scale;
-  epsilon_gradients[o] = e[6];
+  out[0] = gn.x * norm.scale2;
+  out[1] = gn.y * norm.scale2;
+  out[2] = gn.z * norm.scale2;
+  out[3] = gp.x * norm.scale;
+  out[4] = gp.y * norm.scale;
+  out[5] = gp.z * norm.scale;
+  epsilon_gradients[o] = grad_eps;
 }
 } // namespace
 
@@ -4990,10 +5299,12 @@ void winding_field_adjoint_twostage_point_normal(
     winding_field_twostage_single_leaf_kernel<<<blocks, threads, 0, stream>>>(
         params.sorted_queries, params.sorted_grad_outputs, params.query_count,
         params.sorted_geometry, params.geometry_count, q_scale, q_offset,
-        PointNormalContext::make(params.epsilon, params.norm.scale), exact_acc);
+        PointNormalContext::make(params.epsilon, params.norm.scale),
+        params.per_prim_eps, exact_acc);
     CUDA_CHECK(cudaGetLastError());
     winding_field_twostage_single_leaf_scatter_kernel<<<1, 32, 0, stream>>>(
-        exact_acc, params.sort_indirections, params.geometry_count, params.norm,
+        exact_acc, params.sorted_geometry, params.sort_indirections,
+        params.geometry_count, params.norm, params.per_prim_eps,
         params.gradients, params.epsilon_gradients);
     CUDA_CHECK(cudaGetLastError());
     CUDA_CHECK(cudaFreeAsync(exact_acc, stream));
@@ -5041,7 +5352,8 @@ void winding_field_adjoint_twostage_point_normal(
                           .near_heads = nullptr,
                           .near_counter = nullptr,
                           .near_capacity = 0,
-                          .near_split = 1};
+                          .near_split = 1,
+                          .per_prim_eps = params.per_prim_eps};
 
   int threads = 128;
   int blocks_per_sm = 0;
@@ -5110,7 +5422,8 @@ void winding_field_adjoint_twostage_point_normal(
       params.bvh8_nodes, params.leaf_aabbs, params.node_parents,
       params.leaf_parents, params.sorted_geometry, params.sort_indirections,
       node_acc, leaf_acc, exact_acc, params.geometry_count, params.norm,
-      params.gradients, params.epsilon_gradients, harm_rank_n, harm_rank);
+      params.gradients, params.epsilon_gradients, harm_rank_n, harm_rank,
+      params.per_prim_eps);
   CUDA_CHECK(cudaGetLastError());
 
   CUDA_CHECK(cudaFreeAsync(node_acc, stream));
@@ -5142,6 +5455,7 @@ struct TwoStagePayloadKernelParams {
   PointNormalContext ctx;
   float q_scale;
   Vec3 q_offset;
+  PerPrimEpsConfig per_prim_eps{};
 };
 
 __device__ __forceinline__ void
@@ -5257,9 +5571,13 @@ __global__ void __launch_bounds__(128) payload_field_twostage_gather_kernel(
       }
 
       const AABB node_aabb = current_node.getAABB();
+      const float node_band =
+          params.per_prim_eps.node_max_band != nullptr
+              ? params.per_prim_eps.node_max_band[current_node_idx]
+              : two_eps;
       const bool accept_node =
           is_active &&
-          should_node_be_approximated(my_query, node_aabb, beta_2, two_eps);
+          should_node_be_approximated(my_query, node_aabb, beta_2, node_band);
       const uint32_t accept_node_mask = __ballot_sync(0xFFFFFFFF, accept_node);
       if (accept_node_mask != 0) {
         float v[19];
@@ -5299,9 +5617,13 @@ __global__ void __launch_bounds__(128) payload_field_twostage_gather_kernel(
           const uint32_t leaf_idx =
               shared_leaf_ptrs[warp_id].indices[child_idx];
           const AABB child_aabb = params.leaf_aabbs[leaf_idx];
+          const float leaf_band =
+              params.per_prim_eps.leaf_max_band != nullptr
+                  ? params.per_prim_eps.leaf_max_band[leaf_idx]
+                  : two_eps;
           const bool accept_leaf =
               is_still_active && should_node_be_approximated(
-                                     my_query, child_aabb, beta_2, two_eps);
+                                     my_query, child_aabb, beta_2, leaf_band);
           const uint32_t accept_leaf_mask =
               __ballot_sync(0xFFFFFFFF, accept_leaf);
           if (accept_leaf_mask != 0) {
@@ -5322,6 +5644,11 @@ __global__ void __launch_bounds__(128) payload_field_twostage_gather_kernel(
           const bool in_bounds = my_geometry_idx < params.geometry_count;
           const PointNormal my_geometry = PointNormal::load(
               params.sorted_geometry, my_geometry_idx, params.geometry_count);
+          const PointNormalContext my_ctx =
+              (in_bounds && params.per_prim_eps.is_active())
+                  ? my_geometry.resolve_context(my_geometry_idx, params.ctx,
+                                                params.per_prim_eps)
+                  : params.ctx;
           float acc[kTwoStagePayloadMaxDim];
 #pragma unroll
           for (uint32_t c = 0; c < kTwoStagePayloadMaxDim; ++c) {
@@ -5333,9 +5660,8 @@ __global__ void __launch_bounds__(128) payload_field_twostage_gather_kernel(
             const Vec3 q{__shfl_sync(0xFFFFFFFF, my_query.x, leader),
                          __shfl_sync(0xFFFFFFFF, my_query.y, leader),
                          __shfl_sync(0xFFFFFFFF, my_query.z, leader)};
-            const float w = in_bounds
-                                ? my_geometry.contributionToQuery(q, params.ctx)
-                                : 0.F;
+            const float w =
+                in_bounds ? my_geometry.contributionToQuery(q, my_ctx) : 0.F;
 #pragma unroll
             for (uint32_t c = 0; c < kTwoStagePayloadMaxDim; ++c) {
               if (c < dim) {
@@ -5413,7 +5739,8 @@ __global__ void __launch_bounds__(128)
         const uint32_t query_count, const uint32_t bucket, const uint32_t dim,
         const SoAView<PointNormal> sorted_geometry,
         const uint32_t geometry_count, const float q_scale, const Vec3 q_offset,
-        const PointNormalContext ctx, float *__restrict__ exact_acc) {
+        const PointNormalContext ctx, const PerPrimEpsConfig per_prim_eps,
+        float *__restrict__ exact_acc) {
   const uint32_t warp_id = (blockIdx.x * blockDim.x + threadIdx.x) / 32;
   const uint32_t lane_id = threadIdx.x % 32;
   const uint32_t num_warps = (gridDim.x * blockDim.x) / 32;
@@ -5421,6 +5748,10 @@ __global__ void __launch_bounds__(128)
   const bool in_bounds = lane_id < geometry_count;
   const PointNormal my_geometry =
       PointNormal::load(sorted_geometry, lane_id, geometry_count);
+  const PointNormalContext my_ctx =
+      (in_bounds && per_prim_eps.is_active())
+          ? my_geometry.resolve_context(lane_id, ctx, per_prim_eps)
+          : ctx;
   float acc[kTwoStagePayloadMaxDim];
 #pragma unroll
   for (uint32_t c = 0; c < kTwoStagePayloadMaxDim; ++c) {
@@ -5460,7 +5791,8 @@ __global__ void __launch_bounds__(128)
       const Vec3 q{__shfl_sync(0xFFFFFFFF, my_q.x, leader),
                    __shfl_sync(0xFFFFFFFF, my_q.y, leader),
                    __shfl_sync(0xFFFFFFFF, my_q.z, leader)};
-      const float w = in_bounds ? my_geometry.contributionToQuery(q, ctx) : 0.F;
+      const float w =
+          in_bounds ? my_geometry.contributionToQuery(q, my_ctx) : 0.F;
 #pragma unroll
       for (uint32_t c = 0; c < kTwoStagePayloadMaxDim; ++c) {
         if (c < dim) {
@@ -5523,7 +5855,8 @@ void payload_field_adjoint_twostage_point_normal(
         params.bucket, dim, params.sorted_geometry, params.geometry_count,
         params.norm.scale / params.query_norm.scale,
         (params.query_norm.min_p - params.norm.min_p) * params.norm.scale,
-        PointNormalContext::make(params.epsilon, params.norm.scale), exact_acc);
+        PointNormalContext::make(params.epsilon, params.norm.scale),
+        params.per_prim_eps, exact_acc);
     CUDA_CHECK(cudaGetLastError());
     payload_field_twostage_single_leaf_scatter_kernel<<<1, 32, 0, stream>>>(
         exact_acc, params.sort_indirections, params.geometry_count, dim,
@@ -5567,7 +5900,8 @@ void payload_field_adjoint_twostage_point_normal(
       .ctx = PointNormalContext::make(params.epsilon, params.norm.scale),
       .q_scale = params.norm.scale / params.query_norm.scale,
       .q_offset =
-          (params.query_norm.min_p - params.norm.min_p) * params.norm.scale};
+          (params.query_norm.min_p - params.norm.min_p) * params.norm.scale,
+      .per_prim_eps = params.per_prim_eps};
 
   int threads = 128;
   int blocks_per_sm = 0;

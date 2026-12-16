@@ -289,7 +289,8 @@ template <IsGeometry Geometry, uint32_t D>
 auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
     const Vec3 *points, const Vec3 *scaled_normals, const float *payload,
     size_t geometry_count, float *gradients, float *epsilon_gradient,
-    float beta, float epsilon, uint64_t stream, bool use_kahan) const -> void
+    float beta, float epsilon, uint64_t stream, bool use_kahan,
+    const float *per_prim_eps, float eps_area_scale) const -> void
   requires std::is_same_v<Geometry, PointNormal>
 {
 
@@ -336,15 +337,19 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
   }
   epsilon = std::max(0.F, epsilon);
   float scene_scale = m_norm.scale;
+  const PerPrimEpsConfig eps_cfg{.prim_eps = per_prim_eps,
+                                 .area_scale = std::max(0.F, eps_area_scale)};
 
   uint32_t leaf_count = (m_query_count + LEAF_SIZE - 1) / LEAF_SIZE;
   uint32_t *global_counter;
   CUDA_CHECK(
       cudaMallocAsync(&global_counter, sizeof(uint32_t), compute_stream));
 
-  float *epsilon_gradients;
-  CUDA_CHECK(cudaMallocAsync(&epsilon_gradients, geometry_count * sizeof(float),
-                             compute_stream));
+  float *epsilon_gradients = epsilon_gradient;
+  if (per_prim_eps == nullptr) {
+    CUDA_CHECK(cudaMallocAsync(&epsilon_gradients,
+                               geometry_count * sizeof(float), compute_stream));
+  }
 
   PayloadFieldGradWRTPointNormalParams<D> params{
       .points = points,
@@ -368,7 +373,8 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
       .beta = beta,
       .epsilon = epsilon,
       .scene_scale = scene_scale,
-      .norm = m_norm};
+      .norm = m_norm,
+      .per_prim_eps = eps_cfg};
 
   payload_field_grad_wrt_geometry_point_normal<D>(params, m_device,
                                                   compute_stream, use_kahan);
@@ -377,9 +383,11 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
   CUDA_CHECK(cudaFreeAsync(geometry_to_internal, compute_stream));
   CUDA_CHECK(cudaFreeAsync(global_counter, compute_stream));
 
-  reduce_async(epsilon_gradients, epsilon_gradient, geometry_count,
-               compute_stream);
-  CUDA_CHECK(cudaFreeAsync(epsilon_gradients, compute_stream));
+  if (per_prim_eps == nullptr) {
+    reduce_async(epsilon_gradients, epsilon_gradient, geometry_count,
+                 compute_stream);
+    CUDA_CHECK(cudaFreeAsync(epsilon_gradients, compute_stream));
+  }
 }
 
 // ===========================================================================
@@ -389,7 +397,8 @@ template <IsGeometry Geometry, uint32_t D>
 auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
     const Triangle *triangles, const float *payload, size_t geometry_count,
     float *gradients, float *epsilon_gradient, float beta, float epsilon,
-    uint64_t stream, bool use_kahan) const -> void
+    uint64_t stream, bool use_kahan, const float *per_prim_eps,
+    float eps_area_scale) const -> void
   requires std::is_same_v<Geometry, Triangle>
 {
 
@@ -433,15 +442,19 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
   }
   epsilon = std::max(0.F, epsilon);
   float scene_scale = m_norm.scale;
+  const PerPrimEpsConfig eps_cfg{.prim_eps = per_prim_eps,
+                                 .area_scale = std::max(0.F, eps_area_scale)};
 
   uint32_t leaf_count = (m_query_count + LEAF_SIZE - 1) / LEAF_SIZE;
   uint32_t *global_counter;
   CUDA_CHECK(
       cudaMallocAsync(&global_counter, sizeof(uint32_t), compute_stream));
 
-  float *epsilon_gradients;
-  CUDA_CHECK(cudaMallocAsync(&epsilon_gradients, geometry_count * sizeof(float),
-                             compute_stream));
+  float *epsilon_gradients = epsilon_gradient;
+  if (per_prim_eps == nullptr) {
+    CUDA_CHECK(cudaMallocAsync(&epsilon_gradients,
+                               geometry_count * sizeof(float), compute_stream));
+  }
 
   PayloadFieldGradWRTTriangleParams<D> params{
       .triangles = triangles,
@@ -464,7 +477,8 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
       .beta = beta,
       .epsilon = epsilon,
       .scene_scale = scene_scale,
-      .norm = m_norm};
+      .norm = m_norm,
+      .per_prim_eps = eps_cfg};
 
   // NOTE: needs `compute_payload_triangle_gradients<D>` dispatcher.
   payload_field_grad_wrt_geometry_triangle<D>(params, m_device, compute_stream,
@@ -474,9 +488,11 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
   CUDA_CHECK(cudaFreeAsync(geometry_to_internal, compute_stream));
   CUDA_CHECK(cudaFreeAsync(global_counter, compute_stream));
 
-  reduce_async(epsilon_gradients, epsilon_gradient, geometry_count,
-               compute_stream);
-  CUDA_CHECK(cudaFreeAsync(epsilon_gradients, compute_stream));
+  if (per_prim_eps == nullptr) {
+    reduce_async(epsilon_gradients, epsilon_gradient, geometry_count,
+                 compute_stream);
+    CUDA_CHECK(cudaFreeAsync(epsilon_gradients, compute_stream));
+  }
 }
 
 // ===========================================================================
@@ -487,7 +503,8 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
     const float *vertices, const uint32_t *triangle_indices,
     const float *payload, size_t vertex_count, size_t triangle_count,
     float *vertex_gradients, float *epsilon_gradient, float beta, float epsilon,
-    uint64_t stream, bool use_kahan) const -> void
+    uint64_t stream, bool use_kahan, const float *per_prim_eps,
+    float eps_area_scale) const -> void
   requires std::is_same_v<Geometry, Triangle>
 {
 
@@ -509,7 +526,8 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
     // Epsilon-only: skip per-primitive accumulation + output scatter.
     this->evaluate(reinterpret_cast<const Triangle *>(triangles), payload,
                    triangle_count, /*gradients=*/nullptr, epsilon_gradient,
-                   beta, epsilon, stream, use_kahan);
+                   beta, epsilon, stream, use_kahan, per_prim_eps,
+                   eps_area_scale);
     CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
     return;
   }
@@ -522,7 +540,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
   // Delegate to the triangle-soup overload.
   this->evaluate(reinterpret_cast<const Triangle *>(triangles), payload,
                  triangle_count, triangle_gradients, epsilon_gradient, beta,
-                 epsilon, stream, use_kahan);
+                 epsilon, stream, use_kahan, per_prim_eps, eps_area_scale);
 
   CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
 
@@ -575,7 +593,8 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
     const Vec3 *points, const Vec3 *scaled_normals, size_t geometry_count,
     float *payload_gradients, float beta, float epsilon, uint64_t stream,
     bool use_kahan, AdjointMethod method,
-    const TwoStageGeometryView *geometry_view) const -> void
+    const TwoStageGeometryView *geometry_view, const float *per_prim_eps,
+    float eps_area_scale) const -> void
   requires std::is_same_v<Geometry, PointNormal>
 {
   ScopedCudaDevice device_scope{m_device};
@@ -625,6 +644,15 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
     if (beta < 0.F) {
       beta = GeometryTraits<PointNormal>::default_twostage_payload_beta;
     }
+    const uint32_t geom_leaf_count =
+        (static_cast<uint32_t>(geometry_count) + LEAF_SIZE - 1) / LEAF_SIZE;
+    ScopedPerPrimEps<PointNormal> eps_buffers(
+        view.bvh8_nodes, view.node_parents, view.leaf_parents,
+        view.bvh8_leaf_pointers, view.nodes_child_count,
+        SoAView<PointNormal>{view.sorted_geometry, view.count},
+        view.to_internal, static_cast<uint32_t>(geometry_count),
+        geom_leaf_count, view.max_bvh8_nodes, view.norm.scale, per_prim_eps,
+        eps_area_scale, compute_stream);
     TwoStagePayloadParams ts{
         .sorted_queries = SoAView<Vec3>{.base_ptr = m_sorted_queries,
                                         .stride = m_query_count},
@@ -646,7 +674,8 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
         .norm = view.norm,
         .payload_gradients = payload_gradients,
         .beta = beta,
-        .epsilon = std::max(0.F, epsilon)};
+        .epsilon = std::max(0.F, epsilon),
+        .per_prim_eps = eps_buffers.config};
     payload_field_adjoint_twostage_point_normal(ts, m_device, compute_stream);
     return;
   }
@@ -662,6 +691,8 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
   }
   epsilon = std::max(0.F, epsilon);
   const float scene_scale = m_norm.scale;
+  const PerPrimEpsConfig eps_cfg{.prim_eps = per_prim_eps,
+                                 .area_scale = std::max(0.F, eps_area_scale)};
 
   const uint32_t leaf_count = (m_query_count + LEAF_SIZE - 1) / LEAF_SIZE;
   uint32_t *global_counter;
@@ -689,6 +720,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
       .epsilon = epsilon,
       .scene_scale = scene_scale,
       .norm = m_norm,
+      .per_prim_eps = eps_cfg,
   };
 
   payload_field_grad_wrt_payload_point_normal<D>(params, m_device,
@@ -704,7 +736,8 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
 template <IsGeometry Geometry, uint32_t D>
 auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
     const Triangle *triangles, size_t geometry_count, float *payload_gradients,
-    float beta, float epsilon, uint64_t stream, bool use_kahan) const -> void
+    float beta, float epsilon, uint64_t stream, bool use_kahan,
+    const float *per_prim_eps, float eps_area_scale) const -> void
   requires std::is_same_v<Geometry, Triangle>
 {
   ScopedCudaDevice device_scope{m_device};
@@ -731,6 +764,8 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
   }
   epsilon = std::max(0.F, epsilon);
   const float scene_scale = m_norm.scale;
+  const PerPrimEpsConfig eps_cfg{.prim_eps = per_prim_eps,
+                                 .area_scale = std::max(0.F, eps_area_scale)};
 
   const uint32_t leaf_count = (m_query_count + LEAF_SIZE - 1) / LEAF_SIZE;
   uint32_t *global_counter;
@@ -757,6 +792,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
       .epsilon = epsilon,
       .scene_scale = scene_scale,
       .norm = m_norm,
+      .per_prim_eps = eps_cfg,
   };
 
   payload_field_grad_wrt_payload_triangle<D>(params, m_device, compute_stream,
@@ -773,7 +809,8 @@ template <IsGeometry Geometry, uint32_t D>
 auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
     const float *vertices, const uint32_t *triangle_indices,
     size_t triangle_count, float *payload_gradients, float beta, float epsilon,
-    uint64_t stream, bool use_kahan) const -> void
+    uint64_t stream, bool use_kahan, const float *per_prim_eps,
+    float eps_area_scale) const -> void
   requires std::is_same_v<Geometry, Triangle>
 {
   if (triangle_count == 0) {
@@ -791,7 +828,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
 
   this->payload_gradients(reinterpret_cast<const Triangle *>(triangles),
                           triangle_count, payload_gradients, beta, epsilon,
-                          stream, use_kahan);
+                          stream, use_kahan, per_prim_eps, eps_area_scale);
 
   CUDA_CHECK(cudaFreeAsync(triangles, compute_stream));
 }
