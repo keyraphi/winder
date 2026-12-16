@@ -392,6 +392,63 @@ __device__ __forceinline__ void kahan_add(Vec3 &sum, Vec3 x,
   sum = t;
 }
 
+// Ultra-lean, pure-float32, zero-stack cancellation-free Van Oosterom-Strackee
+// helper operating exclusively on the already-computed normalized rays (u, v, w).
+// When |1 + cos_ab + cos_ac + cos_bc| < 0.0625, selects the cyclic permutation
+// (p, q, r) of (u, v, w) whose first pair is most anti-parallel, refines unit
+// lengths by 1 Newton-Raphson step (eliminating fast rsqrtf ~22-bit error on
+// sharp rays), and evaluates:
+//   s = ieee_add(p, q)
+//   Q = 0.5 * (def + |s|^2) + s . r
+//   P = s . (q x r)   (exact since (p, q, r) is always an even/cyclic perm!)
+__host__ __device__ __forceinline__ void
+van_oosterom_PQ_precise_inline(Vec3 u, Vec3 v, Vec3 w, const float cos_ab,
+                               const float cos_ac, const float cos_bc,
+                               const bool all_sharp, float &P, float &Q) {
+  if (all_sharp) {
+    u *= (1.5F - 0.5F * u.length2());
+    v *= (1.5F - 0.5F * v.length2());
+    w *= (1.5F - 0.5F * w.length2());
+  }
+  // Pick cyclic permutation (p, q, r) with minimum dot(p, q).
+  Vec3 p = u;
+  Vec3 q = v;
+  Vec3 r = w;
+  if (cos_ac < cos_ab && cos_ac <= cos_bc) {
+    p = w;
+    q = u;
+    r = v;
+  } else if (cos_bc < cos_ab && cos_bc < cos_ac) {
+    p = v;
+    q = w;
+    r = u;
+  }
+  const Vec3 s{
+      .x = ieee_add(p.x, q.x),
+      .y = ieee_add(p.y, q.y),
+      .z = ieee_add(p.z, q.z),
+  };
+  const float def = all_sharp
+                        ? 0.F
+                        : (fmaxf(0.F, 1.F - p.length2()) +
+                           fmaxf(0.F, 1.F - q.length2()));
+  Q = ieee_add(0.5F * (def + s.length2()), s.dot(r));
+  P = s.dot(Vec3::cross(q, r));
+}
+
+template <typename Reg>
+__host__ __device__ __forceinline__ auto
+all_edges_sharp(const TriangleContext<Reg> ctx) -> bool {
+  if constexpr (std::is_same_v<Reg, RegSharp>) {
+    (void)ctx;
+    return true;
+  } else if constexpr (std::is_same_v<Reg, RegPlummer>) {
+    return ctx.eps_length2 <= 0.F;
+  } else {
+    return ctx.eps_length <= 0.F;
+  }
+}
+
 template <typename Geometry> struct GeometryGradient {
   Geometry geometry;
   float epsilon;
@@ -682,15 +739,20 @@ struct Triangle {
     const float inv_b = regularize_edge<Reg, false>(b2, ctx).inv_r;
     const float inv_c = regularize_edge<Reg, false>(c2, ctx).inv_r;
 
-    const float cos_ab = a.dot(b) * inv_a * inv_b;
-    const float cos_ac = a.dot(c) * inv_a * inv_c;
-    const float cos_bc = b.dot(c) * inv_b * inv_c;
+    const Vec3 u = a * inv_a;
+    const Vec3 v = b * inv_b;
+    const Vec3 w = c * inv_c;
 
-    const float det_norm = a.dot(Vec3::cross(b, c)) * inv_a * inv_b * inv_c;
-    const float div_norm = 1.F + cos_ab + cos_ac + cos_bc;
+    const float cos_ab = u.dot(v);
+    const float cos_ac = u.dot(w);
+    const float cos_bc = v.dot(w);
 
-    float P = det_norm;
-    float Q = div_norm;
+    float P = u.dot(Vec3::cross(v, w));
+    float Q = 1.F + cos_ab + cos_ac + cos_bc;
+    if (fabsf(Q) < 0.03125F) {
+      van_oosterom_PQ_precise_inline(u, v, w, cos_ab, cos_ac, cos_bc,
+                                     all_edges_sharp(ctx), P, Q);
+    }
 
     if constexpr (!std::is_same_v<Reg, RegSharp>) {
       if (ctx.inv_eps_length2 > 0.F) {
@@ -701,8 +763,8 @@ struct Triangle {
       }
     }
     if constexpr (std::is_same_v<Reg, RegSharp>) {
-      if (fabsf(Q) < 1e-6F) {
-        return 0.5F;
+      if (P * P + Q * Q < 1e-24F) {
+        return 0.F;
       }
     }
     return atan2f(P, Q) * INV_TWO_PI;
@@ -738,20 +800,25 @@ struct Triangle {
     const Vec3 hat_b = b * rb.hat_scale;
     const Vec3 hat_c = c * rc.hat_scale;
 
-    const float cos_ab = a.dot(b) * inv_a * inv_b;
-    const float cos_ac = a.dot(c) * inv_a * inv_c;
-    const float cos_bc = b.dot(c) * inv_b * inv_c;
+    const float b_dot_c = b.dot(c);
+    const float c_dot_a = c.dot(a);
+    const float a_dot_b = a.dot(b);
 
-    const float det_norm = a.dot(Vec3::cross(b, c)) * inv_a * inv_b * inv_c;
-    const float div_norm = 1.F + cos_ab + cos_ac + cos_bc;
+    const float cos_ab = a_dot_b * inv_a * inv_b;
+    const float cos_ac = c_dot_a * inv_a * inv_c;
+    const float cos_bc = b_dot_c * inv_b * inv_c;
+
+    float det_norm = a.dot(Vec3::cross(b, c)) * inv_a * inv_b * inv_c;
+    float div_norm = 1.F + cos_ab + cos_ac + cos_bc;
+    if (fabsf(div_norm) < 0.03125F) {
+      van_oosterom_PQ_precise_inline(a * inv_a, b * inv_b, c * inv_c, cos_ab,
+                                     cos_ac, cos_bc, all_edges_sharp(ctx),
+                                     det_norm, div_norm);
+    }
 
     const Vec3 dN_dv0 = Vec3::cross(b, c);
     const Vec3 dN_dv1 = Vec3::cross(c, a);
     const Vec3 dN_dv2 = Vec3::cross(a, b);
-
-    const float b_dot_c = b.dot(c);
-    const float c_dot_a = c.dot(a);
-    const float a_dot_b = a.dot(b);
 
     const Vec3 dD_dv0 =
         hat_a * (b_len * c_len + b_dot_c) + b * c_len + c * b_len;
@@ -860,20 +927,22 @@ struct Triangle {
     const Vec3 hat_b = b * rb.hat_scale;
     const Vec3 hat_c = c * rc.hat_scale;
 
-    const float cos_ab = a.dot(b) * inv_a * inv_b;
-    const float cos_ac = a.dot(c) * inv_a * inv_c;
-    const float cos_bc = b.dot(c) * inv_b * inv_c;
-
-    const float det_norm = a.dot(Vec3::cross(b, c)) * inv_a * inv_b * inv_c;
-    const float div_norm = 1.F + cos_ab + cos_ac + cos_bc;
-
-    const Vec3 dN_dv0 = Vec3::cross(b, c);
-    const Vec3 dN_dv1 = Vec3::cross(c, a);
-    const Vec3 dN_dv2 = Vec3::cross(a, b);
-
     const float b_dot_c = b.dot(c);
     const float c_dot_a = c.dot(a);
     const float a_dot_b = a.dot(b);
+
+    const float cos_ab = a_dot_b * inv_a * inv_b;
+    const float cos_ac = c_dot_a * inv_a * inv_c;
+    const float cos_bc = b_dot_c * inv_b * inv_c;
+
+    const Vec3 sum_dN = Vec3::cross(v1 - v0, v2 - v0);
+    float det_norm = a.dot(sum_dN) * inv_a * inv_b * inv_c;
+    float div_norm = 1.F + cos_ab + cos_ac + cos_bc;
+    if (fabsf(div_norm) < 0.03125F) {
+      van_oosterom_PQ_precise_inline(a * inv_a, b * inv_b, c * inv_c, cos_ab,
+                                     cos_ac, cos_bc, all_edges_sharp(ctx),
+                                     det_norm, div_norm);
+    }
 
     const Vec3 dD_dv0 =
         hat_a * (b_len * c_len + b_dot_c) + b * c_len + c * b_len;
@@ -882,7 +951,6 @@ struct Triangle {
     const Vec3 dD_dv2 =
         hat_c * (a_len * b_len + a_dot_b) + a * b_len + b * a_len;
 
-    const Vec3 sum_dN = dN_dv0 + dN_dv1 + dN_dv2;
     const Vec3 sum_dD = dD_dv0 + dD_dv1 + dD_dv2;
 
     const float P = det_norm;
@@ -970,18 +1038,25 @@ struct Triangle {
     const float b_dot_c = b.dot(c);
     const float c_dot_a = c.dot(a);
 
-    const float L = inv_a * inv_b * inv_c;
-    const float P = a.dot(Vec3::cross(b, c)) * L;
-    const float Q = 1.F + a_dot_b * inv_a * inv_b + c_dot_a * inv_a * inv_c +
-                    b_dot_c * inv_b * inv_c;
-
-    const float T_bc = r_b * r_c + b_dot_c;
-    const float T_ca = r_c * r_a + c_dot_a;
-    const float T_ab = r_a * r_b + a_dot_b;
+    const float cos_ab = a_dot_b * inv_a * inv_b;
+    const float cos_ac = c_dot_a * inv_a * inv_c;
+    const float cos_bc = b_dot_c * inv_b * inv_c;
 
     // m = sum_dN = bxc + cxa + axb = (v1-v0)x(v2-v0): independent of q, and
     // better conditioned in float than summing the three cross products.
     const Vec3 m = Vec3::cross(v1 - v0, v2 - v0);
+    const float L = inv_a * inv_b * inv_c;
+    float P = a.dot(m) * L;
+    float Q = 1.F + cos_ab + cos_ac + cos_bc;
+    if (fabsf(Q) < 0.03125F) {
+      van_oosterom_PQ_precise_inline(a * inv_a, b * inv_b, c * inv_c, cos_ab,
+                                     cos_ac, cos_bc, all_edges_sharp(ctx), P,
+                                     Q);
+    }
+
+    const float T_bc = r_b * r_c + b_dot_c;
+    const float T_ca = r_c * r_a + c_dot_a;
+    const float T_ab = r_a * r_b + a_dot_b;
     const Vec3 sD = hat_a * T_bc + b * r_c + c * r_b + hat_b * T_ca + c * r_a +
                     a * r_c + hat_c * T_ab + a * r_b + b * r_a;
     const Vec3 Sigma = hat_a * inv_a + hat_b * inv_b + hat_c * inv_c;
