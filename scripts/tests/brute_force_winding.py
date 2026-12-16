@@ -63,15 +63,9 @@ def mesh_to_point_surfels(
 
 
 def scene_scale(vertices: np.ndarray) -> float:
-    """Characteristic length used to convert epsilon fraction to world units.
-
-    Matches the C++ scene normalization: max extent along any axis.
-    """
-    extent = vertices.max(axis=0) - vertices.min(axis=0)
-    scale = float(np.max(extent))
-    if scale < 1e-20 or not np.isfinite(scale):
-        scale = 1.0
-    return scale
+    """World-space scale factor for epsilon (1.0 since epsilon is in world units)."""
+    _ = vertices
+    return 1.0
 
 
 def generate_queries(

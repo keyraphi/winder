@@ -4992,7 +4992,7 @@ void winding_field_adjoint_twostage_point_normal(
     winding_field_twostage_single_leaf_kernel<<<blocks, threads, 0, stream>>>(
         params.sorted_queries, params.sorted_grad_outputs, params.query_count,
         params.sorted_geometry, params.geometry_count, q_scale, q_offset,
-        PointNormalContext::make(params.epsilon, 1.F), exact_acc);
+        PointNormalContext::make(params.epsilon, params.norm.scale), exact_acc);
     CUDA_CHECK(cudaGetLastError());
     winding_field_twostage_single_leaf_scatter_kernel<<<1, 32, 0, stream>>>(
         exact_acc, params.sort_indirections, params.geometry_count, params.norm,
@@ -5034,7 +5034,7 @@ void winding_field_adjoint_twostage_point_normal(
                           .exact_acc = exact_acc,
                           .global_device_counter = counter,
                           .beta_2 = params.beta * params.beta,
-                          .ctx = PointNormalContext::make(params.epsilon, 1.F),
+                          .ctx = PointNormalContext::make(params.epsilon, params.norm.scale),
                           .q_scale = q_scale,
                           .q_offset = q_offset,
                           .comps = harm_rank * harm_rank + 2 * harm_rank,
@@ -5525,7 +5525,7 @@ void payload_field_adjoint_twostage_point_normal(
         params.bucket, dim, params.sorted_geometry, params.geometry_count,
         params.norm.scale / params.query_norm.scale,
         (params.query_norm.min_p - params.norm.min_p) * params.norm.scale,
-        PointNormalContext::make(params.epsilon, 1.F), exact_acc);
+        PointNormalContext::make(params.epsilon, params.norm.scale), exact_acc);
     CUDA_CHECK(cudaGetLastError());
     payload_field_twostage_single_leaf_scatter_kernel<<<1, 32, 0, stream>>>(
         exact_acc, params.sort_indirections, params.geometry_count, dim,
@@ -5566,7 +5566,7 @@ void payload_field_adjoint_twostage_point_normal(
       .exact_acc = exact_acc,
       .global_device_counter = counter,
       .beta_2 = params.beta * params.beta,
-      .ctx = PointNormalContext::make(params.epsilon, 1.F),
+      .ctx = PointNormalContext::make(params.epsilon, params.norm.scale),
       .q_scale = params.norm.scale / params.query_norm.scale,
       .q_offset =
           (params.query_norm.min_p - params.norm.min_p) * params.norm.scale};

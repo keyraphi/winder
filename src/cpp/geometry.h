@@ -110,20 +110,23 @@ template <> struct TriangleContext<RegPlummer> {
   float eps_angle;
   float inv_eps_angle;
   float inv_eps_angle2;
-  float scene_scale;
+  float d_eps_angle;
+  float norm_scale;
 
-  __host__ __device__ __forceinline__ static auto make(float eps_fraction,
-                                                       float scene_scale)
+  __host__ __device__ __forceinline__ static auto make(float eps_world,
+                                                       float norm_scale = 1.F)
       -> TriangleContext {
+    constexpr float kMaxAngularEps = 0.004F;
     TriangleContext ctx{};
-    ctx.eps_angle = eps_fraction;
-    ctx.inv_eps_angle = eps_fraction > 0.F ? 1.F / eps_fraction : 0.F;
+    ctx.eps_angle = fminf(fmaxf(eps_world, 0.F), kMaxAngularEps);
+    ctx.inv_eps_angle = ctx.eps_angle > 0.F ? 1.F / ctx.eps_angle : 0.F;
     ctx.inv_eps_angle2 =
-        eps_fraction > 0.F ? 1.F / (eps_fraction * eps_fraction) : 0.F;
-    ctx.eps_length = eps_fraction * scene_scale;
+        ctx.eps_angle > 0.F ? 1.F / (ctx.eps_angle * ctx.eps_angle) : 0.F;
+    ctx.d_eps_angle = (eps_world > 0.F && eps_world < kMaxAngularEps) ? 1.F : 0.F;
+    ctx.eps_length = fmaxf(eps_world, 0.F) * norm_scale;
     ctx.eps_length2 = ctx.eps_length * ctx.eps_length;
     ctx.inv_eps_length2 = ctx.eps_length > 0.F ? 1.F / ctx.eps_length2 : 0.F;
-    ctx.scene_scale = scene_scale;
+    ctx.norm_scale = norm_scale;
     return ctx;
   }
 };
@@ -136,17 +139,20 @@ template <> struct TriangleContext<RegCompact> {
   float eps_angle;
   float inv_eps_angle;
   float inv_eps_angle2;
-  float scene_scale;
+  float d_eps_angle;
+  float norm_scale;
 
-  __host__ __device__ __forceinline__ static auto make(float eps_fraction,
-                                                       float scene_scale)
+  __host__ __device__ __forceinline__ static auto make(float eps_world,
+                                                       float norm_scale = 1.F)
       -> TriangleContext {
+    constexpr float kMaxAngularEps = 0.004F;
     TriangleContext ctx{};
-    ctx.eps_angle = eps_fraction;
-    ctx.inv_eps_angle = eps_fraction > 0.F ? 1.F / eps_fraction : 0.F;
+    ctx.eps_angle = fminf(fmaxf(eps_world, 0.F), kMaxAngularEps);
+    ctx.inv_eps_angle = ctx.eps_angle > 0.F ? 1.F / ctx.eps_angle : 0.F;
     ctx.inv_eps_angle2 =
-        eps_fraction > 0.F ? 1.F / (eps_fraction * eps_fraction) : 0.F;
-    ctx.eps_length = eps_fraction * scene_scale;
+        ctx.eps_angle > 0.F ? 1.F / (ctx.eps_angle * ctx.eps_angle) : 0.F;
+    ctx.d_eps_angle = (eps_world > 0.F && eps_world < kMaxAngularEps) ? 1.F : 0.F;
+    ctx.eps_length = fmaxf(eps_world, 0.F) * norm_scale;
     ctx.eps_length2 = ctx.eps_length * ctx.eps_length;
     if (ctx.eps_length > 0.F) {
       ctx.inv_eps_length = 1.F / ctx.eps_length;
@@ -155,7 +161,7 @@ template <> struct TriangleContext<RegCompact> {
       ctx.inv_eps_length = 0.F;
       ctx.inv_eps_length2 = 0.F;
     }
-    ctx.scene_scale = scene_scale;
+    ctx.norm_scale = norm_scale;
     return ctx;
   }
 };
@@ -166,24 +172,24 @@ template <> struct TriangleContext<RegCompact> {
 struct PointNormalContext {
   float eps_length;
   float inv_eps_length;
-  float inv_eps_angle;
+  float inv_eps_world;
   float reg_term_const;
   float near_field_g_denum;
-  float scene_scale;
+  float norm_scale;
 
-  __host__ __device__ __forceinline__ static auto make(float eps_fraction,
-                                                       float scene_scale)
+  __host__ __device__ __forceinline__ static auto make(float eps_world,
+                                                       float norm_scale = 1.F)
       -> PointNormalContext {
     constexpr float INV_PI_1_5 = 0.179587122F; // 1/(pi*sqrt(pi))
-    const float eps_length = eps_fraction * scene_scale;
+    const float eps_length = eps_world * norm_scale;
     if (eps_length <= 0.F) {
       return PointNormalContext{
           .eps_length = 0.F,
           .inv_eps_length = 0.F,
-          .inv_eps_angle = 0.F,
+          .inv_eps_world = 0.F,
           .reg_term_const = 0.F,
           .near_field_g_denum = 0.F,
-          .scene_scale = scene_scale,
+          .norm_scale = norm_scale,
       };
     }
     const float inv_eps = 1.F / eps_length;
@@ -191,10 +197,10 @@ struct PointNormalContext {
     return PointNormalContext{
         .eps_length = eps_length,
         .inv_eps_length = inv_eps,
-        .inv_eps_angle = 1.F / eps_fraction,
+        .inv_eps_world = 1.F / eps_world,
         .reg_term_const = inv_eps3 * INV_PI_1_5,
         .near_field_g_denum = (INV_PI_1_5 / 3.F) * inv_eps3,
-        .scene_scale = scene_scale,
+        .norm_scale = norm_scale,
     };
   }
 };
@@ -862,8 +868,9 @@ struct Triangle {
         const float D_coeff = (Q - P) * (INV_SQRT2 * w - SQRT2 * wp * u);
 
         const float eps_grad =
-            (ctx.scene_scale * (A * P_dot + B * Q_dot) + D_coeff) * g *
-            INV_TWO_PI / D_reg;
+            (ctx.norm_scale * (A * P_dot + B * Q_dot) +
+             ctx.d_eps_angle * D_coeff) *
+            g * INV_TWO_PI / D_reg;
         return GeometryGradient<Triangle>{
             .geometry =
                 Triangle{
@@ -1351,7 +1358,7 @@ struct PointNormal {
       scale_n = g * ctx.near_field_g_denum * poly;
       scale_d = g * n_dot_d * ctx.near_field_g_denum * inv_eps2 *
                 (-1.2F + (6.F / 7.F) * t2);
-      eps_grad = -ctx.reg_term_const * ctx.inv_eps_angle * g * n_dot_d *
+      eps_grad = -ctx.reg_term_const * ctx.inv_eps_world * g * n_dot_d *
                  exp_poly;
     } else if (t < 4.F) {
       // Mid field:
@@ -1369,7 +1376,7 @@ struct PointNormal {
       scale_d = g * n_dot_d * inv_dist2 * (reg_term - 3.F * g_denum);
 
       constexpr float FOUR_OVER_SQRT_PI = 2.2567583341910251F;
-      eps_grad = -FOUR_OVER_SQRT_PI * t * t * t * exp_t2 * ctx.inv_eps_angle *
+      eps_grad = -FOUR_OVER_SQRT_PI * t * t * t * exp_t2 * ctx.inv_eps_world *
                  g * n_dot_d * INV_FOUR_PI * inv_dist3;
 
     } else {

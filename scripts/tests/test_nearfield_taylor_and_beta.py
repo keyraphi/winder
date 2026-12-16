@@ -26,11 +26,10 @@ def _reference_dipole_f64(
     points: torch.Tensor,
     normals: torch.Tensor,
     queries: torch.Tensor,
-    eps_fraction: torch.Tensor,
+    eps_world: torch.Tensor,
 ) -> torch.Tensor:
     """Exact untruncated float64 Gaussian-regularized dipole winding number."""
-    extent = (points.max(dim=0).values - points.min(dim=0).values).max().detach()
-    eps_len = eps_fraction * extent
+    eps_len = eps_world
     d = points.unsqueeze(0) - queries.unsqueeze(1)  # (M, N, 3)
     r2 = (d * d).sum(dim=-1)
     r = torch.sqrt(r2.clamp_min(1e-60))
@@ -191,7 +190,7 @@ def test_unified_barill_beta_monotonicity_and_safety():
     nrms = pts * (4.0 * math.pi / 2048.0)
     queries = torch.randn((16384, 3), device=device) * 1.3
     g_out = torch.randn(16384, device=device)
-    eps = 0.01
+    eps = 0.02  # world-space length on unit-radius sphere (diameter = 2.0)
 
     # Brute-force reference
     p_bf = pts.clone().requires_grad_(True)

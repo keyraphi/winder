@@ -415,6 +415,7 @@ class Ctx:
     variant: AdjointVariant = ADJOINT_VARIANTS["auto"]
     gg_backend: str = "reversed"
     pg_backend: str = "reversed"
+    eps: float = 0.0
 
 
 def resolve_winding_backend(
@@ -480,12 +481,15 @@ def _payload_adjoint(ctx: Ctx, qs: QuerySet):
 def op_wn(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
     M, geo = qs.q.shape[0], ctx.geo
     out = _empty(M)
-    b = Bound(lambda: ctx.wn.evaluate(qs.q, out, ctx.beta, stream=ctx.stream), out)
+    b = Bound(
+        lambda: ctx.wn.evaluate(qs.q, out, ctx.beta, epsilon=ctx.eps, stream=ctx.stream),
+        out,
+    )
     if with_brute:
         bout = _empty(M)
         b.brute_out = bout
         b.brute = lambda: brute("winding_numbers", geo)(
-            *geo.args, qs.q, bout, stream=ctx.stream
+            *geo.args, qs.q, bout, epsilon=ctx.eps, stream=ctx.stream
         )
     return b
 
@@ -493,12 +497,15 @@ def op_wn(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
 def op_pf(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
     M, geo = qs.q.shape[0], ctx.geo
     out = _empty(M, ctx.d)
-    b = Bound(lambda: ctx.pf.evaluate(qs.q, out, ctx.beta, stream=ctx.stream), out)
+    b = Bound(
+        lambda: ctx.pf.evaluate(qs.q, out, ctx.beta, epsilon=ctx.eps, stream=ctx.stream),
+        out,
+    )
     if with_brute:
         bout = _empty(M, ctx.d)
         b.brute_out = bout
         b.brute = lambda: brute("payload_field", geo)(
-            *geo.args, ctx.payload, qs.q, bout, stream=ctx.stream
+            *geo.args, ctx.payload, qs.q, bout, epsilon=ctx.eps, stream=ctx.stream
         )
     return b
 
@@ -507,14 +514,16 @@ def op_qg(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
     M, geo = qs.q.shape[0], ctx.geo
     out = _empty(M, 3)
     b = Bound(
-        lambda: ctx.wn.query_gradients(qs.g_s, qs.q, out, ctx.beta, stream=ctx.stream),
+        lambda: ctx.wn.query_gradients(
+            qs.g_s, qs.q, out, ctx.beta, epsilon=ctx.eps, stream=ctx.stream
+        ),
         out,
     )
     if with_brute:
         bout = _empty(M, 3)
         b.brute_out = bout
         b.brute = lambda: brute("winding_numbers_grad_wrt_queries", geo)(
-            qs.g_s, *geo.args, qs.q, bout, stream=ctx.stream
+            qs.g_s, *geo.args, qs.q, bout, epsilon=ctx.eps, stream=ctx.stream
         )
     return b
 
@@ -523,14 +532,16 @@ def op_qgp(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
     M, geo = qs.q.shape[0], ctx.geo
     out = _empty(M, 3)
     b = Bound(
-        lambda: ctx.pf.query_gradients(qs.g_p, qs.q, out, ctx.beta, stream=ctx.stream),
+        lambda: ctx.pf.query_gradients(
+            qs.g_p, qs.q, out, ctx.beta, epsilon=ctx.eps, stream=ctx.stream
+        ),
         out,
     )
     if with_brute:
         bout = _empty(M, 3)
         b.brute_out = bout
         b.brute = lambda: brute("payload_field_grad_wrt_queries", geo)(
-            qs.g_p, *geo.args, ctx.payload, qs.q, bout, stream=ctx.stream
+            qs.g_p, *geo.args, ctx.payload, qs.q, bout, epsilon=ctx.eps, stream=ctx.stream
         )
     return b
 
@@ -546,6 +557,7 @@ def op_gg(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
                 out,
                 eg,
                 ctx.beta,
+                epsilon=ctx.eps,
                 stream=ctx.stream,
                 exact_transpose=ctx.variant.exact_transpose,
             )
@@ -557,6 +569,7 @@ def op_gg(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
                 out,
                 eg,
                 ctx.beta,
+                epsilon=ctx.eps,
                 stream=ctx.stream,
                 method=ctx.gg_backend,
                 exact_transpose=ctx.variant.exact_transpose,
@@ -565,13 +578,15 @@ def op_gg(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
     else:
         adj = _winding_adjoint(ctx, qs)
         method = getattr(adj, KINDS[geo.kind]["adj"])
-        fast_fn = lambda: method(*geo.args, out, eg, ctx.beta, stream=ctx.stream)
+        fast_fn = lambda: method(
+            *geo.args, out, eg, ctx.beta, epsilon=ctx.eps, stream=ctx.stream
+        )
     b = Bound(fast_fn, out, fast_eps=eg)
     if with_brute:
         bout, beg = _empty(*geo.grad_shape), _empty(1)
         b.brute_out, b.brute_eps = bout, beg
         b.brute = lambda: brute("winding_number_grad_wrt_geometry", geo)(
-            qs.g_s, *geo.args, qs.q, bout, beg, stream=ctx.stream
+            qs.g_s, *geo.args, qs.q, bout, beg, epsilon=ctx.eps, stream=ctx.stream
         )
     return b
 
@@ -582,7 +597,9 @@ def op_pgg(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
     method = getattr(adj, KINDS[geo.kind]["adj"])
     out, eg = _empty(*geo.grad_shape), _empty(1)
     b = Bound(
-        lambda: method(*geo.args, ctx.payload, out, eg, ctx.beta, stream=ctx.stream),
+        lambda: method(
+            *geo.args, ctx.payload, out, eg, ctx.beta, epsilon=ctx.eps, stream=ctx.stream
+        ),
         out,
         fast_eps=eg,
     )
@@ -590,7 +607,7 @@ def op_pgg(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
         bout, beg = _empty(*geo.grad_shape), _empty(1)
         b.brute_out, b.brute_eps = bout, beg
         b.brute = lambda: brute("payload_field_grad_wrt_geometry", geo)(
-            qs.g_p, *geo.args, ctx.payload, qs.q, bout, beg, stream=ctx.stream
+            qs.g_p, *geo.args, ctx.payload, qs.q, bout, beg, epsilon=ctx.eps, stream=ctx.stream
         )
     return b
 
@@ -601,7 +618,7 @@ def op_pg(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
     if geo.kind == "pn":
         if ctx.pg_backend == "twostage" and ctx.variant.reuse_field:
             fast_fn = lambda: ctx.pf.payload_gradients(
-                qs.g_p, qs.q, out, ctx.beta, stream=ctx.stream
+                qs.g_p, qs.q, out, ctx.beta, epsilon=ctx.eps, stream=ctx.stream
             )
         else:
             adj = _payload_adjoint(ctx, qs)
@@ -610,6 +627,7 @@ def op_pg(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
                 *geo.args,
                 out,
                 ctx.beta,
+                epsilon=ctx.eps,
                 stream=ctx.stream,
                 method=ctx.pg_backend,
                 field=field,
@@ -617,13 +635,15 @@ def op_pg(ctx: Ctx, qs: QuerySet, with_brute: bool) -> Bound:
     else:
         adj = _payload_adjoint(ctx, qs)
         method = getattr(adj, KINDS[geo.kind]["pgrad"])
-        fast_fn = lambda: method(*geo.args, out, ctx.beta, stream=ctx.stream)
+        fast_fn = lambda: method(
+            *geo.args, out, ctx.beta, epsilon=ctx.eps, stream=ctx.stream
+        )
     b = Bound(fast_fn, out)
     if with_brute:
         bout = _empty(geo.n_prim, ctx.d)
         b.brute_out = bout
         b.brute = lambda: brute("payload_field_grad_wrt_payload", geo)(
-            qs.g_p, *geo.args, qs.q, bout, stream=ctx.stream
+            qs.g_p, *geo.args, qs.q, bout, epsilon=ctx.eps, stream=ctx.stream
         )
     return b
 
@@ -926,6 +946,7 @@ def benchmark_config(
         variant=variant,
         gg_backend=gg_backend,
         pg_backend=pg_backend,
+        eps=winder.relative_epsilon(geo.args[0], 0.004),
     )
 
     base = {

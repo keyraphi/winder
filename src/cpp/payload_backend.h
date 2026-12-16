@@ -57,19 +57,19 @@ public:
 
   // --- Inference ---------------------------------------------------------
   auto evaluate(const float *queries, size_t query_count, float *out_payload,
-                float beta = -1.F, float epsilon = 0.004F, size_t stream = 0,
+                float beta = -1.F, float epsilon = 0.F, size_t stream = 0,
                 bool use_kahan = false) const -> void;
 
   auto query_gradients(const float *grad_output, const float *queries,
                        size_t query_count, float *out_query_gradients,
-                       float beta = -1.F, float epsilon = 0.004F,
+                       float beta = -1.F, float epsilon = 0.F,
                        size_t stream = 0, bool use_kahan = false) const -> void;
 
   // Two-stage payload gradient (point-normal only, payload_dim_user <= 8):
   // reuses this field's geometry BVH without building a query BVH.
   auto payload_gradients(const float *grad_output, const float *queries,
                          size_t query_count, float *out_gradients,
-                         float beta = -1.F, float epsilon = 0.004F,
+                         float beta = -1.F, float epsilon = 0.F,
                          size_t stream = 0) const -> void
     requires std::is_same_v<Geometry, PointNormal>;
 

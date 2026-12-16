@@ -127,7 +127,7 @@ auto brute_force_winding_numbers(const ConstVec3_t &points,
                                  const ConstVec3_t &scaled_normals,
                                  const ConstVec3_t &queries,
                                  Scalar_t &out_winding_numbers,
-                                 float epsilon = 0.004,
+                                 float epsilon = 0.F,
                                  const uint64_t stream = 0,
                                  const bool use_kahan = true) -> void {
   if (points.device_id() != scaled_normals.device_id()) {
@@ -156,7 +156,7 @@ auto brute_force_winding_numbers(const ConstVec3_t &vertices,
                                  const TriangleIdx_t &triangle_indices,
                                  const ConstVec3_t &queries,
                                  Scalar_t &out_winding_numbers,
-                                 float epsilon = 0.004F,
+                                 float epsilon = 0.F,
                                  const uint64_t stream = 0,
                                  const bool use_kahan = true) -> void {
   if (vertices.device_id() != triangle_indices.device_id()) {
@@ -185,7 +185,7 @@ auto brute_force_winding_numbers(const ConstVec3_t &vertices,
 auto brute_force_winding_numbers(const Triangle_t &triangles,
                                  const ConstVec3_t &queries,
                                  Scalar_t &out_winding_numbers,
-                                 float epsilon = 0.004F,
+                                 float epsilon = 0.F,
                                  const uint64_t stream = 0,
                                  const bool use_kahan = true) -> void {
   if (triangles.device_id() != queries.device_id() ||
@@ -208,7 +208,7 @@ auto brute_force_payload_field(const ConstVec3_t &points,
                                const ConstVec3_t &scaled_normals,
                                const ConstPayload_t &payload,
                                const ConstVec3_t &queries,
-                               Payload_t &out_payload, float epsilon = 0.004,
+                               Payload_t &out_payload, float epsilon = 0.F,
                                const uint64_t stream = 0,
                                const bool use_kahan = false) -> void {
   if (points.device_id() != scaled_normals.device_id()) {
@@ -253,7 +253,7 @@ auto brute_force_payload_field(const ConstVec3_t &vertices,
                                const TriangleIdx_t &triangle_indices,
                                const ConstPayload_t &payload,
                                const ConstVec3_t &queries,
-                               Payload_t &out_payload, float epsilon = 0.004F,
+                               Payload_t &out_payload, float epsilon = 0.F,
                                const uint64_t stream = 0,
                                const bool use_kahan = false) -> void {
   if (vertices.device_id() != triangle_indices.device_id()) {
@@ -290,7 +290,7 @@ auto brute_force_payload_field(const ConstVec3_t &vertices,
 auto brute_force_payload_field(const Triangle_t &triangles,
                                const ConstPayload_t &payload,
                                const ConstVec3_t &queries,
-                               Payload_t &out_payload, float epsilon = 0.004F,
+                               Payload_t &out_payload, float epsilon = 0.F,
                                const uint64_t stream = 0,
                                const bool use_kahan = false) -> void {
   if (triangles.device_id() != payload.device_id()) {
@@ -319,7 +319,7 @@ auto brute_force_winding_number_gradients_wrt_geometry(
     const ConstScalar_t &grad_output, const ConstVec3_t &points,
     const ConstVec3_t &scaled_normals, const ConstVec3_t &queries,
     GradResult_t &output_gradients, SingleScalar_t &epsilon_gradient,
-    float epsilon = 0.004F, const uint64_t stream = 0,
+    float epsilon = 0.F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
   if (points.device_id() != grad_output.device_id()) {
     throw std::runtime_error(
@@ -361,7 +361,7 @@ auto brute_force_winding_number_gradients_wrt_geometry(
     const ConstScalar_t &grad_output, const ConstVec3_t &vertices,
     const TriangleIdx_t &triangle_indices, const ConstVec3_t &queries,
     VertexGradResult_t &output_gradients, SingleScalar_t &epsilon_gradient,
-    float epsilon = 0.004F, const uint64_t stream = 0,
+    float epsilon = 0.F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
   if (vertices.device_id() != grad_output.device_id()) {
     throw std::runtime_error(
@@ -396,7 +396,7 @@ auto brute_force_winding_number_gradients_wrt_geometry(
 auto brute_force_winding_number_gradients_wrt_geometry(
     const ConstScalar_t &grad_output, const Triangle_t &triangles,
     const ConstVec3_t &queries, GradResult_t &output_gradients,
-    SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
+    SingleScalar_t &epsilon_gradient, float epsilon = 0.F,
     const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (triangles.device_id() != grad_output.device_id()) {
     throw std::runtime_error(
@@ -429,7 +429,7 @@ auto brute_force_winding_number_gradients_wrt_geometry(
 auto brute_force_winding_number_grad_wrt_epsilon_point_normal(
     const ConstScalar_t &grad_output, const ConstVec3_t &points,
     const ConstVec3_t &scaled_normals, const ConstVec3_t &queries,
-    SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
+    SingleScalar_t &epsilon_gradient, float epsilon = 0.F,
     const uint64_t stream = 0, const bool use_kahan = true) -> void {
   brute_force_winding_number_gradients_wrt_point_normal_impl(
       grad_output.data(), points.data(), scaled_normals.data(), queries.data(),
@@ -440,7 +440,7 @@ auto brute_force_winding_number_grad_wrt_epsilon_point_normal(
 auto brute_force_winding_number_grad_wrt_epsilon_mesh(
     const ConstScalar_t &grad_output, const ConstVec3_t &vertices,
     const TriangleIdx_t &triangle_indices, const ConstVec3_t &queries,
-    SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
+    SingleScalar_t &epsilon_gradient, float epsilon = 0.F,
     const uint64_t stream = 0, const bool use_kahan = true) -> void {
   brute_force_winding_number_gradients_wrt_mesh_impl(
       grad_output.data(), vertices.data(), triangle_indices.data(),
@@ -452,7 +452,7 @@ auto brute_force_winding_number_grad_wrt_epsilon_mesh(
 auto brute_force_winding_number_grad_wrt_epsilon_triangle_soup(
     const ConstScalar_t &grad_output, const Triangle_t &triangles,
     const ConstVec3_t &queries, SingleScalar_t &epsilon_gradient,
-    float epsilon = 0.004F, const uint64_t stream = 0,
+    float epsilon = 0.F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
   brute_force_winding_number_gradients_wrt_triangle_impl(
       grad_output.data(), triangles.data(), queries.data(), triangles.shape(0),
@@ -463,7 +463,7 @@ auto brute_force_winding_number_grad_wrt_epsilon_triangle_soup(
 auto brute_force_winding_number_grad_wrt_queries(
     const ConstScalar_t &grad_output, const ConstVec3_t &points,
     const ConstVec3_t &scaled_normals, const ConstVec3_t &queries,
-    Vec3_t &query_gradients, float epsilon = 0.004F, const uint64_t stream = 0,
+    Vec3_t &query_gradients, float epsilon = 0.F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
   if (points.device_id() != grad_output.device_id()) {
     throw std::runtime_error(
@@ -504,7 +504,7 @@ auto brute_force_winding_number_grad_wrt_queries(
 
 auto brute_force_winding_number_grad_wrt_queries(
     const ConstScalar_t &grad_output, const Triangle_t &triangles,
-    const ConstVec3_t &queries, Vec3_t &query_gradients, float epsilon = 0.004F,
+    const ConstVec3_t &queries, Vec3_t &query_gradients, float epsilon = 0.F,
     const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (triangles.device_id() != grad_output.device_id()) {
     throw std::runtime_error(
@@ -538,7 +538,7 @@ auto brute_force_winding_number_grad_wrt_queries(
 auto brute_force_winding_number_grad_wrt_queries(
     const ConstScalar_t &grad_output, const ConstVec3_t &vertices,
     const TriangleIdx_t &triangle_indices, const ConstVec3_t &queries,
-    Vec3_t &query_gradients, float epsilon = 0.004F, const uint64_t stream = 0,
+    Vec3_t &query_gradients, float epsilon = 0.F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
   if (vertices.device_id() != grad_output.device_id()) {
     throw std::runtime_error(
@@ -574,7 +574,7 @@ auto brute_force_winding_number_grad_wrt_queries(
 auto brute_force_payload_field_grad_wrt_payload(
     const ConstPayload_t &grad_output, const ConstVec3_t &points,
     const ConstVec3_t &scaled_normals, const ConstVec3_t &queries,
-    Payload_t &out_gradients, float epsilon = 0.004F, const uint64_t stream = 0,
+    Payload_t &out_gradients, float epsilon = 0.F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
   if (points.device_id() != scaled_normals.device_id()) {
     throw std::runtime_error(
@@ -617,7 +617,7 @@ auto brute_force_payload_field_grad_wrt_payload(
 auto brute_force_payload_field_grad_wrt_payload(
     const ConstPayload_t &grad_output, const ConstVec3_t &vertices,
     const TriangleIdx_t &triangle_indices, const ConstVec3_t &queries,
-    Payload_t &out_gradients, float epsilon = 0.004F, const uint64_t stream = 0,
+    Payload_t &out_gradients, float epsilon = 0.F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
   if (vertices.device_id() != triangle_indices.device_id()) {
     throw std::runtime_error(
@@ -657,7 +657,7 @@ auto brute_force_payload_field_grad_wrt_payload(
 auto brute_force_payload_field_grad_wrt_payload(
     const ConstPayload_t &grad_output, const Triangle_t &triangles,
     const ConstVec3_t &queries, Payload_t &out_gradients,
-    float epsilon = 0.004F, const uint64_t stream = 0,
+    float epsilon = 0.F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
   if (triangles.device_id() != grad_output.device_id()) {
     throw std::runtime_error(
@@ -694,7 +694,7 @@ auto brute_force_payload_field_grad_wrt_geometry(
     const ConstPayload_t &grad_output, const ConstVec3_t &points,
     const ConstVec3_t &scaled_normals, const ConstPayload_t &payload,
     const ConstVec3_t &queries, GradResult_t &output_gradients,
-    SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
+    SingleScalar_t &epsilon_gradient, float epsilon = 0.F,
     const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (points.device_id() != scaled_normals.device_id()) {
     throw std::runtime_error(
@@ -750,7 +750,7 @@ auto brute_force_payload_field_grad_wrt_geometry(
     const ConstPayload_t &grad_output, const ConstVec3_t &vertices,
     const TriangleIdx_t &triangle_indices, const ConstPayload_t &payload,
     const ConstVec3_t &queries, VertexGradResult_t &output_gradients,
-    SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
+    SingleScalar_t &epsilon_gradient, float epsilon = 0.F,
     const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (vertices.device_id() != triangle_indices.device_id()) {
     throw std::runtime_error(
@@ -803,7 +803,7 @@ auto brute_force_payload_field_grad_wrt_geometry(
     const ConstPayload_t &grad_output, const Triangle_t &triangles,
     const ConstPayload_t &payload, const ConstVec3_t &queries,
     GradResult_t &output_gradients, SingleScalar_t &epsilon_gradient,
-    float epsilon = 0.004F, const uint64_t stream = 0,
+    float epsilon = 0.F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
   if (triangles.device_id() != payload.device_id()) {
     throw std::runtime_error(
@@ -852,7 +852,7 @@ auto brute_force_payload_field_grad_wrt_epsilon_point_normal(
     const ConstPayload_t &grad_output, const ConstVec3_t &points,
     const ConstVec3_t &scaled_normals, const ConstPayload_t &payload,
     const ConstVec3_t &queries, SingleScalar_t &epsilon_gradient,
-    float epsilon = 0.004F, const uint64_t stream = 0,
+    float epsilon = 0.F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
   if (points.device_id() != scaled_normals.device_id()) {
     throw std::runtime_error(
@@ -901,7 +901,7 @@ auto brute_force_payload_field_grad_wrt_epsilon_mesh(
     const ConstPayload_t &grad_output, const ConstVec3_t &vertices,
     const TriangleIdx_t &triangle_indices, const ConstPayload_t &payload,
     const ConstVec3_t &queries, SingleScalar_t &epsilon_gradient,
-    float epsilon = 0.004F, const uint64_t stream = 0,
+    float epsilon = 0.F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
   if (vertices.device_id() != triangle_indices.device_id()) {
     throw std::runtime_error(
@@ -946,7 +946,7 @@ auto brute_force_payload_field_grad_wrt_epsilon_mesh(
 auto brute_force_payload_field_grad_wrt_epsilon_triangle_soup(
     const ConstPayload_t &grad_output, const Triangle_t &triangles,
     const ConstPayload_t &payload, const ConstVec3_t &queries,
-    SingleScalar_t &epsilon_gradient, float epsilon = 0.004F,
+    SingleScalar_t &epsilon_gradient, float epsilon = 0.F,
     const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (triangles.device_id() != payload.device_id()) {
     throw std::runtime_error(
@@ -987,7 +987,7 @@ auto brute_force_payload_field_grad_wrt_epsilon_triangle_soup(
 auto brute_force_payload_field_grad_wrt_queries(
     const ConstPayload_t &grad_output, const ConstVec3_t &points,
     const ConstVec3_t &scaled_normals, const ConstPayload_t &payload,
-    const ConstVec3_t &queries, Vec3_t &query_gradients, float epsilon = 0.004F,
+    const ConstVec3_t &queries, Vec3_t &query_gradients, float epsilon = 0.F,
     const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (points.device_id() != scaled_normals.device_id()) {
     throw std::runtime_error(
@@ -1041,7 +1041,7 @@ auto brute_force_payload_field_grad_wrt_queries(
 auto brute_force_payload_field_grad_wrt_queries(
     const ConstPayload_t &grad_output, const ConstVec3_t &vertices,
     const TriangleIdx_t &triangle_indices, const ConstPayload_t &payload,
-    const ConstVec3_t &queries, Vec3_t &query_gradients, float epsilon = 0.004F,
+    const ConstVec3_t &queries, Vec3_t &query_gradients, float epsilon = 0.F,
     const uint64_t stream = 0, const bool use_kahan = true) -> void {
   if (vertices.device_id() != triangle_indices.device_id()) {
     throw std::runtime_error(
@@ -1092,7 +1092,7 @@ auto brute_force_payload_field_grad_wrt_queries(
 auto brute_force_payload_field_grad_wrt_queries(
     const ConstPayload_t &grad_output, const Triangle_t &triangles,
     const ConstPayload_t &payload, const ConstVec3_t &queries,
-    Vec3_t &query_gradients, float epsilon = 0.004F, const uint64_t stream = 0,
+    Vec3_t &query_gradients, float epsilon = 0.F, const uint64_t stream = 0,
     const bool use_kahan = true) -> void {
   if (triangles.device_id() != payload.device_id()) {
     throw std::runtime_error(
@@ -1177,7 +1177,7 @@ public:
   }
 
   auto evaluate(const ConstVec3_t &queries, Scalar_t &out_winding_numbers,
-                const float beta = -1.F, const float epsilon = 0.004F,
+                const float beta = -1.F, const float epsilon = 0.F,
                 const size_t stream = 0) -> void {
     size_t n = queries.shape(0);
 
@@ -1192,7 +1192,7 @@ public:
 
   auto query_gradients(const ConstScalar_t &grad_output,
                        const ConstVec3_t &queries, Vec3_t &out_query_gradients,
-                       const float beta = -1.F, const float epsilon = 0.004F,
+                       const float beta = -1.F, const float epsilon = 0.F,
                        const size_t stream = 0) -> void {
     if (is_backend_triangle) {
       m_impl_tri->query_gradients(grad_output.data(), queries.data(),
@@ -1209,7 +1209,7 @@ public:
                           const ConstVec3_t &queries,
                           GradResult_t &out_gradients,
                           SingleScalar_t &epsilon_gradient,
-                          const float beta = -1.F, const float epsilon = 0.004F,
+                          const float beta = -1.F, const float epsilon = 0.F,
                           const uint64_t stream = 0,
                           const bool exact_transpose = false) const -> void {
     if (is_backend_triangle || !m_impl_pn) {
@@ -1308,7 +1308,7 @@ public:
   auto point_normal_gradients(
       const ConstVec3_t &points, const ConstVec3_t &scaled_normals,
       GradResult_t &output_gradients, SingleScalar_t &epsilon_gradient,
-      float beta = -1.F, float epsilon = 0.004F, const uint64_t stream = 0,
+      float beta = -1.F, float epsilon = 0.F, const uint64_t stream = 0,
       const std::string &method = "auto", const bool exact_transpose = false,
       const WindingField *field = nullptr) -> void {
     if (points.device_id() != scaled_normals.device_id()) {
@@ -1345,7 +1345,7 @@ public:
                       const TriangleIdx_t &triangle_indices,
                       VertexGradResult_t &output_gradients,
                       SingleScalar_t &epsilon_gradient, float beta = -1.F,
-                      float epsilon = 0.004F, const uint64_t stream = 0)
+                      float epsilon = 0.F, const uint64_t stream = 0)
       -> void {
 
     if (vertices.device_id() != triangle_indices.device_id()) {
@@ -1369,7 +1369,7 @@ public:
   auto triangle_gradients(const Triangle_t &triangles,
                           GradResult_t &output_gradients,
                           SingleScalar_t &epsilon_gradient, float beta = -1.F,
-                          float epsilon = 0.004F, const uint64_t stream = 0)
+                          float epsilon = 0.F, const uint64_t stream = 0)
       -> void {
     if (triangles.device_id() != output_gradients.device_id()) {
       throw std::runtime_error(
@@ -1389,7 +1389,7 @@ public:
   auto point_normal_epsilon_gradient(const ConstVec3_t &points,
                                      const ConstVec3_t &scaled_normals,
                                      SingleScalar_t &epsilon_gradient,
-                                     float beta = -1.F, float epsilon = 0.004F,
+                                     float beta = -1.F, float epsilon = 0.F,
                                      const uint64_t stream = 0) -> void {
     m_impl.point_normal_gradients(
         points.data(), scaled_normals.data(), points.shape(0), nullptr,
@@ -1398,7 +1398,7 @@ public:
   auto mesh_epsilon_gradient(const ConstVec3_t &vertices,
                              const TriangleIdx_t &triangle_indices,
                              SingleScalar_t &epsilon_gradient,
-                             float beta = -1.F, float epsilon = 0.004F,
+                             float beta = -1.F, float epsilon = 0.F,
                              const uint64_t stream = 0) -> void {
     m_impl.mesh_gradients(vertices.data(), triangle_indices.data(),
                           vertices.shape(0), triangle_indices.shape(0), nullptr,
@@ -1407,7 +1407,7 @@ public:
   }
   auto triangle_epsilon_gradient(const Triangle_t &triangles,
                                  SingleScalar_t &epsilon_gradient,
-                                 float beta = -1.F, float epsilon = 0.004F,
+                                 float beta = -1.F, float epsilon = 0.F,
                                  const uint64_t stream = 0) -> void {
     m_impl.triangle_gradients(triangles.data(), triangles.shape(0), nullptr,
                               epsilon_gradient.data(), beta, epsilon, stream,
@@ -1593,7 +1593,7 @@ public:
 
   // --- Forward ---
   auto evaluate(const ConstVec3_t &queries, Payload_t &out_payload,
-                float beta = -1.F, float epsilon = 0.004F,
+                float beta = -1.F, float epsilon = 0.F,
                 const uint64_t stream = 0, const bool use_kahan = false) const
       -> void {
     if (out_payload.shape(0) != queries.shape(0)) {
@@ -1612,7 +1612,7 @@ public:
   // --- Query gradients ---
   auto query_gradients(const ConstPayload_t &grad_output,
                        const ConstVec3_t &queries, Vec3_t &out_query_gradients,
-                       float beta = -1.F, float epsilon = 0.004F,
+                       float beta = -1.F, float epsilon = 0.F,
                        const uint64_t stream = 0, bool use_kahan = false) const
       -> void {
     if (grad_output.shape(0) != queries.shape(0)) {
@@ -1639,7 +1639,7 @@ public:
   // --- Two-stage payload gradients (point clouds, D <= 8) ---
   auto payload_gradients(const ConstPayload_t &grad_output,
                          const ConstVec3_t &queries, Payload_t &out_gradients,
-                         float beta = -1.F, float epsilon = 0.004F,
+                         float beta = -1.F, float epsilon = 0.F,
                          const uint64_t stream = 0) const -> void {
     if (grad_output.shape(0) != queries.shape(0)) {
       throw std::runtime_error(
@@ -1944,7 +1944,7 @@ public:
                               const ConstPayload_t &payload,
                               GradResult_t &out_gradients,
                               SingleScalar_t &epsilon_gradient,
-                              float beta = -1.F, float epsilon = 0.004F,
+                              float beta = -1.F, float epsilon = 0.F,
                               const uint64_t stream = 0, bool use_kahan = false)
       -> void {
     if (points.device_id() != scaled_normals.device_id()) {
@@ -1991,7 +1991,7 @@ public:
                           const ConstPayload_t &payload,
                           GradResult_t &out_gradients,
                           SingleScalar_t &epsilon_gradient, float beta = -1.F,
-                          float epsilon = 0.004F, const uint64_t stream = 0,
+                          float epsilon = 0.F, const uint64_t stream = 0,
                           bool use_kahan = false) -> void {
     if (triangles.device_id() != payload.device_id()) {
       throw std::runtime_error(
@@ -2030,7 +2030,7 @@ public:
                       const ConstPayload_t &payload,
                       VertexGradResult_t &out_gradients,
                       SingleScalar_t &epsilon_gradient, float beta = -1.F,
-                      float epsilon = 0.004F, const uint64_t stream = 0,
+                      float epsilon = 0.F, const uint64_t stream = 0,
                       bool use_kahan = false) -> void {
     if (vertices.device_id() != triangle_indices.device_id()) {
       throw std::runtime_error(
@@ -2077,7 +2077,7 @@ public:
                                      const ConstVec3_t &scaled_normals,
                                      const ConstPayload_t &payload,
                                      SingleScalar_t &epsilon_gradient,
-                                     float beta = -1.F, float epsilon = 0.004F,
+                                     float beta = -1.F, float epsilon = 0.F,
                                      const uint64_t stream = 0,
                                      bool use_kahan = false) -> void {
     if (points.device_id() != scaled_normals.device_id()) {
@@ -2116,7 +2116,7 @@ public:
   auto triangle_epsilon_gradient(const Triangle_t &triangles,
                                  const ConstPayload_t &payload,
                                  SingleScalar_t &epsilon_gradient,
-                                 float beta = -1.F, float epsilon = 0.004F,
+                                 float beta = -1.F, float epsilon = 0.F,
                                  const uint64_t stream = 0,
                                  bool use_kahan = false) -> void {
     if (triangles.device_id() != payload.device_id()) {
@@ -2148,7 +2148,7 @@ public:
                              const TriangleIdx_t &triangle_indices,
                              const ConstPayload_t &payload,
                              SingleScalar_t &epsilon_gradient,
-                             float beta = -1.F, float epsilon = 0.004F,
+                             float beta = -1.F, float epsilon = 0.F,
                              const uint64_t stream = 0, bool use_kahan = false)
       -> void {
     if (vertices.device_id() != triangle_indices.device_id()) {
@@ -2188,7 +2188,7 @@ public:
   // --- PointNormal ---
   auto payload_gradients_point_normal(
       const ConstVec3_t &points, const ConstVec3_t &scaled_normals,
-      Payload_t &out_gradients, float beta = -1.F, float epsilon = 0.004F,
+      Payload_t &out_gradients, float beta = -1.F, float epsilon = 0.F,
       const uint64_t stream = 0, bool use_kahan = false,
       const std::string &method = "auto", const nb::object &field = nb::none())
       -> void {
@@ -2244,7 +2244,7 @@ public:
   // --- Triangle soup ---
   auto payload_gradients_triangle(const Triangle_t &triangles,
                                   Payload_t &out_gradients, float beta = -1.F,
-                                  float epsilon = 0.004F,
+                                  float epsilon = 0.F,
                                   const uint64_t stream = 0,
                                   bool use_kahan = false) -> void {
     if (triangles.device_id() != out_gradients.device_id()) {
@@ -2274,7 +2274,7 @@ public:
   auto payload_gradients_mesh(const ConstVec3_t &vertices,
                               const TriangleIdx_t &triangle_indices,
                               Payload_t &out_gradients, float beta = -1.F,
-                              float epsilon = 0.004F, const uint64_t stream = 0,
+                              float epsilon = 0.F, const uint64_t stream = 0,
                               bool use_kahan = false) -> void {
     if (vertices.device_id() != triangle_indices.device_id()) {
       throw std::runtime_error(
@@ -2406,26 +2406,28 @@ NB_MODULE(winder_module, m) {
   // Reusable epsilon docstring (used by all functions that take an epsilon).
   constexpr const char *EPSILON_DOC = R"doc(
                `epsilon` : float, optional
-                   Dimensionless regularization scale for the singular winding-number
-                   kernel, expressed as a fraction of the scene's bounding box max dimension.
-                   The input geometry is normalized internally, so epsilon is invariant
-                   to the units and scale of the input, and is safe to optimize as a
-                   trainable parameter across meshes of different sizes.
+                   Regularization length scale in world-space units (the same
+                   coordinate units as the input geometry and queries). Because
+                   `epsilon` is independent of the scene bounding box, moving or
+                   optimizing vertices (or adding distant geometry) never
+                   silently rescales the kernel or introduces hidden bounding-box
+                   coupling into geometry gradients.
 
-                   Regularization sets a softening length (epsilon * diag) below which
+                   Regularization sets a softening length `epsilon` below which
                    the unregularized kernel is replaced by a smooth falloff that is
                    finite at zero distance. This prevents NaN/Inf when a query lands
                    near a source primitive (a point for point clouds, a triangle edge
                    or vertex for triangle soups), and stabilizes both the forward
                    winding-number field and its gradient with respect to the geometry.
 
-                   Behavior as a function of `t = d / (epsilon * diag)`, where `d` is
-                   the distance from the query to the nearest source primitive:
+                   Behavior as a function of `t = d / epsilon`, where `d` is
+                   the world-space distance from the query to the source primitive:
                      - large t : unregularized field
                      - small t : smooth falloff, finite at t = 0
 
-                   Negative values disable regularization (treated as 0). The default
-                   is 1/250 = 0.004.
+                   Values <= 0 disable regularization (exact unregularized kernel).
+                   Default is 0.0. For a scale-relative smoothing radius, use
+                   `winder.relative_epsilon(geometry, fraction=0.004)`.
   )doc";
 
   // Reusable docstring for the `epsilon_gradient` output.
@@ -2486,7 +2488,7 @@ NB_MODULE(winder_module, m) {
                           const ConstVec3_t &, Scalar_t &, float, uint64_t,
                           const bool>(&brute_force_winding_numbers),
         "points"_a, "scaled_normals"_a, "queries"_a, "out_winding_numbers"_a,
-        "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = true,
+        "epsilon"_a = 0.F, "stream"_a = 0, "use_kahan"_a = true,
         nb::sig("def brute_force_winding_numbers_point_normal(points: "
                 "winder.types.Array[winder.types.Shape[winder.types.N, "
                 "typing.Literal[3]], winder.types.float32, "
@@ -2499,7 +2501,7 @@ NB_MODULE(winder_module, m) {
                 "out_winding_numbers: "
                 "winder.types.Array[winder.types.Shape[winder.types.M], "
                 "winder.types.float32, winder.types.cuda], "
-                "epsilon: float = 0.004, "
+                "epsilon: float = 0.0, "
                 "stream: int = 0, use_kahan: bool = True) -> "
                 "None"),
         (std::string(R"doc(
@@ -2538,7 +2540,7 @@ NB_MODULE(winder_module, m) {
                         const ConstVec3_t &, Scalar_t &, float, const uint64_t,
                         const bool>(&brute_force_winding_numbers),
       "vertices"_a, "triangle_indices"_a, "queries"_a, "out_winding_numbers"_a,
-      "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = true,
+      "epsilon"_a = 0.F, "stream"_a = 0, "use_kahan"_a = true,
       nb::sig("def brute_force_winding_numbers_mesh(vertices: "
               "winder.types.Array[winder.types.Shape[winder.types.K, "
               "typing.Literal[3]], winder.types.float32, "
@@ -2551,7 +2553,7 @@ NB_MODULE(winder_module, m) {
               "out_winding_numbers: "
               "winder.types.Array[winder.types.Shape[winder.types.M], "
               "winder.types.float32, winder.types.cuda], "
-              "epsilon: float = 0.004, "
+              "epsilon: float = 0.0, "
               "stream: int = 0, use_kahan: bool = True) -> "
               "None"),
       (std::string(R"doc(
@@ -2588,7 +2590,7 @@ NB_MODULE(winder_module, m) {
                           float, const uint64_t, const bool>(
             &brute_force_winding_numbers),
         "triangles"_a, "queries"_a, "out_winding_numbers"_a,
-        "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = true,
+        "epsilon"_a = 0.F, "stream"_a = 0, "use_kahan"_a = true,
         nb::sig("def brute_force_winding_numbers_triangle_soup(triangles: "
                 "winder.types.Array[winder.types.Shape[winder.types.N, "
                 "typing.Literal[3], typing.Literal[3]], "
@@ -2598,7 +2600,7 @@ NB_MODULE(winder_module, m) {
                 "out_winding_numbers: "
                 "winder.types.Array[winder.types.Shape[winder.types.M], "
                 "winder.types.float32, winder.types.cuda], "
-                "epsilon: float = 0.004, "
+                "epsilon: float = 0.0, "
                 "stream: "
                 "int = 0, use_kahan: bool = True) -> None"),
         (std::string(R"doc(
@@ -2642,7 +2644,7 @@ NB_MODULE(winder_module, m) {
                           Payload_t &, float, const uint64_t, const bool>(
             &brute_force_payload_field),
         "points"_a, "scaled_normals"_a, "payload"_a, "queries"_a,
-        "out_payload"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
+        "out_payload"_a, "epsilon"_a = 0.F, "stream"_a = 0,
         "use_kahan"_a = false,
         nb::sig("def brute_force_payload_field_point_normal(points: "
                 "winder.types.Array[winder.types.Shape[winder.types.N, "
@@ -2659,7 +2661,7 @@ NB_MODULE(winder_module, m) {
                 "out_payload: "
                 "winder.types.Array[winder.types.Shape[winder.types.M, "
                 "winder.types.D], winder.types.float32, winder.types.cuda], "
-                "epsilon: float = 0.004, "
+                "epsilon: float = 0.0, "
                 "stream: int = 0, use_kahan: bool = False) -> None"),
         (std::string(R"doc(
                 Computes the payload field at the given query locations on GPU
@@ -2704,7 +2706,7 @@ NB_MODULE(winder_module, m) {
                           Payload_t &, float, const uint64_t, const bool>(
             &brute_force_payload_field),
         "vertices"_a, "triangle_indices"_a, "payload"_a, "queries"_a,
-        "out_payload"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
+        "out_payload"_a, "epsilon"_a = 0.F, "stream"_a = 0,
         "use_kahan"_a = false,
         nb::sig("def brute_force_payload_field_mesh(vertices: "
                 "winder.types.Array[winder.types.Shape[winder.types.K, "
@@ -2721,7 +2723,7 @@ NB_MODULE(winder_module, m) {
                 "out_payload: "
                 "winder.types.Array[winder.types.Shape[winder.types.M, "
                 "winder.types.D], winder.types.float32, winder.types.cuda], "
-                "epsilon: float = 0.004, "
+                "epsilon: float = 0.0, "
                 "stream: int = 0, use_kahan: bool = False) -> None"),
         (std::string(R"doc(
                 Computes the payload field at the given query locations on GPU
@@ -2766,7 +2768,7 @@ NB_MODULE(winder_module, m) {
                         const ConstVec3_t &, Payload_t &, float, const uint64_t,
                         const bool>(&brute_force_payload_field),
       "triangles"_a, "payload"_a, "queries"_a, "out_payload"_a,
-      "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+      "epsilon"_a = 0.F, "stream"_a = 0, "use_kahan"_a = false,
       nb::sig("def brute_force_payload_field_triangle_soup(triangles: "
               "winder.types.Array[winder.types.Shape[winder.types.N, "
               "typing.Literal[3], typing.Literal[3]], "
@@ -2780,7 +2782,7 @@ NB_MODULE(winder_module, m) {
               "out_payload: "
               "winder.types.Array[winder.types.Shape[winder.types.M, "
               "winder.types.D], winder.types.float32, winder.types.cuda], "
-              "epsilon: float = 0.004, "
+              "epsilon: float = 0.0, "
               "stream: int = 0, use_kahan: bool = False) -> None"),
       (std::string(R"doc(
                 Computes the payload field at the given query locations on GPU
@@ -2824,7 +2826,7 @@ NB_MODULE(winder_module, m) {
   m.def("brute_force_winding_number_grad_wrt_epsilon_point_normal",
         &brute_force_winding_number_grad_wrt_epsilon_point_normal,
         "grad_output"_a, "points"_a, "scaled_normals"_a, "queries"_a,
-        "epsilon_gradient"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
+        "epsilon_gradient"_a, "epsilon"_a = 0.F, "stream"_a = 0,
         "use_kahan"_a = true,
         (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
@@ -2868,7 +2870,7 @@ NB_MODULE(winder_module, m) {
   m.def("brute_force_winding_number_grad_wrt_epsilon_mesh",
         &brute_force_winding_number_grad_wrt_epsilon_mesh, "grad_output"_a,
         "vertices"_a, "triangle_indices"_a, "queries"_a, "epsilon_gradient"_a,
-        "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = true,
+        "epsilon"_a = 0.F, "stream"_a = 0, "use_kahan"_a = true,
         (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
                 respect to the regularization scale `epsilon`, for a
@@ -2910,7 +2912,7 @@ NB_MODULE(winder_module, m) {
   m.def("brute_force_winding_number_grad_wrt_epsilon_triangle_soup",
         &brute_force_winding_number_grad_wrt_epsilon_triangle_soup,
         "grad_output"_a, "triangles"_a, "queries"_a, "epsilon_gradient"_a,
-        "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = true,
+        "epsilon"_a = 0.F, "stream"_a = 0, "use_kahan"_a = true,
         (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
                 respect to the regularization scale `epsilon`, for an explicit
@@ -2956,7 +2958,7 @@ NB_MODULE(winder_module, m) {
                         bool>(
           &brute_force_winding_number_gradients_wrt_geometry),
       "grad_output"_a, "points"_a, "scaled_normals"_a, "queries"_a,
-      "out_gradients"_a, "epsilon_gradient"_a, "epsilon"_a = 0.004F,
+      "out_gradients"_a, "epsilon_gradient"_a, "epsilon"_a = 0.F,
       "stream"_a = 0, "use_kahan"_a = true,
       nb::sig("def "
               "brute_force_winding_number_grad_wrt_geometry_point_normal(grad_"
@@ -2979,7 +2981,7 @@ NB_MODULE(winder_module, m) {
               "epsilon_gradient: "
               "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
               "winder.types.float32, winder.types.cuda], "
-              "epsilon: float = 0.004, "
+              "epsilon: float = 0.0, "
               "stream: int = 0, use_kahan: bool = False) -> None"),
       (std::string(R"doc(
                 Compute the partial derivatives of the winding number field w.r.t.
@@ -3035,7 +3037,7 @@ NB_MODULE(winder_module, m) {
                         const uint64_t, const bool>(
           &brute_force_winding_number_gradients_wrt_geometry),
       "grad_output"_a, "vertices"_a, "triangle_indices"_a, "queries"_a,
-      "out_gradients"_a, "epsilon_gradient"_a, "epsilon"_a = 0.004F,
+      "out_gradients"_a, "epsilon_gradient"_a, "epsilon"_a = 0.F,
       "stream"_a = 0, "use_kahan"_a = true,
       nb::sig(
           "def brute_force_winding_number_grad_wrt_geometry_mesh(grad_output: "
@@ -3056,7 +3058,7 @@ NB_MODULE(winder_module, m) {
           "epsilon_gradient: "
           "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
           "winder.types.float32, winder.types.cuda], "
-          "epsilon: float = 0.004, "
+          "epsilon: float = 0.0, "
           "stream: int = 0, use_kahan: bool = False) -> None"),
       (std::string(R"doc(
                 Compute the partial derivatives of the winding numbers field w.r.t.
@@ -3105,7 +3107,7 @@ NB_MODULE(winder_module, m) {
                           float, const uint64_t, const bool>(
             &brute_force_winding_number_gradients_wrt_geometry),
         "grad_output"_a, "triangles"_a, "queries"_a, "out_gradients"_a,
-        "epsilon_gradient"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
+        "epsilon_gradient"_a, "epsilon"_a = 0.F, "stream"_a = 0,
         "use_kahan"_a = true,
         nb::sig("def "
                 "brute_force_winding_number_grad_wrt_geometry_triangle_soup("
@@ -3125,7 +3127,7 @@ NB_MODULE(winder_module, m) {
                 "epsilon_gradient: "
                 "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
                 "winder.types.float32, winder.types.cuda], "
-                "epsilon: float = 0.004, "
+                "epsilon: float = 0.0, "
                 "stream: int "
                 "= 0, use_kahan: bool = False) -> None"),
         (std::string(R"doc(
@@ -3176,7 +3178,7 @@ NB_MODULE(winder_module, m) {
                           float, const uint64_t, const bool>(
             &brute_force_winding_number_grad_wrt_queries),
         "grad_output"_a, "points"_a, "scaled_normals"_a, "queries"_a,
-        "out_query_gradients"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
+        "out_query_gradients"_a, "epsilon"_a = 0.F, "stream"_a = 0,
         "use_kahan"_a = true,
         nb::sig("def "
                 "brute_force_winding_numbers_grad_wrt_queries_point_normal("
@@ -3195,7 +3197,7 @@ NB_MODULE(winder_module, m) {
                 "out_query_gradients: "
                 "winder.types.Array[winder.types.Shape[winder.types.M, "
                 "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
-                "epsilon: float = 0.004, "
+                "epsilon: float = 0.0, "
                 "stream: int = 0, use_kahan: bool = True) -> None"),
         (std::string(R"doc(
                 Computes the gradient of the loss with respect to the query
@@ -3251,7 +3253,7 @@ NB_MODULE(winder_module, m) {
                           const bool>(
             &brute_force_winding_number_grad_wrt_queries),
         "grad_output"_a, "triangles"_a, "queries"_a, "out_query_gradients"_a,
-        "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = true,
+        "epsilon"_a = 0.F, "stream"_a = 0, "use_kahan"_a = true,
         nb::sig("def "
                 "brute_force_winding_numbers_grad_wrt_queries_triangle_soup("
                 "grad_output: "
@@ -3267,7 +3269,7 @@ NB_MODULE(winder_module, m) {
                 "out_query_gradients: "
                 "winder.types.Array[winder.types.Shape[winder.types.M, "
                 "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
-                "epsilon: float = 0.004, "
+                "epsilon: float = 0.0, "
                 "stream: int = 0, use_kahan: bool = True) -> None"),
         (std::string(R"doc(
                 Computes the gradient of the loss with respect to the query
@@ -3318,7 +3320,7 @@ NB_MODULE(winder_module, m) {
                         float, const uint64_t, const bool>(
           &brute_force_winding_number_grad_wrt_queries),
       "grad_output"_a, "vertices"_a, "triangle_indices"_a, "queries"_a,
-      "out_query_gradients"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
+      "out_query_gradients"_a, "epsilon"_a = 0.F, "stream"_a = 0,
       "use_kahan"_a = true,
       nb::sig(
           "def brute_force_winding_numbers_grad_wrt_queries_mesh(grad_output: "
@@ -3337,7 +3339,7 @@ NB_MODULE(winder_module, m) {
           "out_query_gradients: "
           "winder.types.Array[winder.types.Shape[winder.types.M, "
           "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
-          "epsilon: float = 0.004, "
+          "epsilon: float = 0.0, "
           "stream: int = 0, use_kahan: bool = True) -> None"),
       (std::string(R"doc(
                 Computes the gradient of the loss with respect to the query
@@ -3390,7 +3392,7 @@ NB_MODULE(winder_module, m) {
                           float, const uint64_t, const bool>(
             &brute_force_payload_field_grad_wrt_payload),
         "grad_output"_a, "points"_a, "scaled_normals"_a, "queries"_a,
-        "out_gradients"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
+        "out_gradients"_a, "epsilon"_a = 0.F, "stream"_a = 0,
         "use_kahan"_a = true,
         nb::sig("def "
                 "brute_force_payload_field_grad_wrt_payload_point_normal(grad_"
@@ -3409,7 +3411,7 @@ NB_MODULE(winder_module, m) {
                 "out_gradients: "
                 "winder.types.Array[winder.types.Shape[winder.types.N, "
                 "winder.types.D], winder.types.float32, winder.types.cuda], "
-                "epsilon: float = 0.004, "
+                "epsilon: float = 0.0, "
                 "stream: int = 0, use_kahan: bool = False) -> None"),
         (std::string(R"doc(
                 Computes the gradient of the loss with respect to the
@@ -3462,7 +3464,7 @@ NB_MODULE(winder_module, m) {
                           Payload_t &, float, const uint64_t, const bool>(
             &brute_force_payload_field_grad_wrt_payload),
         "grad_output"_a, "vertices"_a, "triangle_indices"_a, "queries"_a,
-        "out_gradients"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
+        "out_gradients"_a, "epsilon"_a = 0.F, "stream"_a = 0,
         "use_kahan"_a = true,
         nb::sig(
             "def brute_force_payload_field_grad_wrt_payload_mesh(grad_output: "
@@ -3480,7 +3482,7 @@ NB_MODULE(winder_module, m) {
             "out_gradients: "
             "winder.types.Array[winder.types.Shape[winder.types.N, "
             "winder.types.D], winder.types.float32, winder.types.cuda], "
-            "epsilon: float = 0.004, "
+            "epsilon: float = 0.0, "
             "stream: int = 0, use_kahan: bool = False) -> None"),
         (std::string(R"doc(
                 Computes the gradient of the loss with respect to the
@@ -3536,7 +3538,7 @@ NB_MODULE(winder_module, m) {
                           const uint64_t, const bool>(
             &brute_force_payload_field_grad_wrt_payload),
         "grad_output"_a, "triangles"_a, "queries"_a, "out_gradients"_a,
-        "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = true,
+        "epsilon"_a = 0.F, "stream"_a = 0, "use_kahan"_a = true,
         nb::sig("def "
                 "brute_force_payload_field_grad_wrt_payload_triangle_soup(grad_"
                 "output: "
@@ -3552,7 +3554,7 @@ NB_MODULE(winder_module, m) {
                 "out_gradients: "
                 "winder.types.Array[winder.types.Shape[winder.types.N, "
                 "winder.types.D], winder.types.float32, winder.types.cuda], "
-                "epsilon: float = 0.004, "
+                "epsilon: float = 0.0, "
                 "stream: int = 0, use_kahan: bool = False) -> None"),
         (std::string(R"doc(
                 Computes the gradient of the loss with respect to the
@@ -3599,7 +3601,7 @@ NB_MODULE(winder_module, m) {
   m.def("brute_force_payload_field_grad_wrt_epsilon_point_normal",
         &brute_force_payload_field_grad_wrt_epsilon_point_normal,
         "grad_output"_a, "points"_a, "scaled_normals"_a, "payload"_a,
-        "queries"_a, "epsilon_gradient"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
+        "queries"_a, "epsilon_gradient"_a, "epsilon"_a = 0.F, "stream"_a = 0,
         "use_kahan"_a = true,
         nb::sig("def brute_force_payload_field_grad_wrt_epsilon_point_normal("
                 "grad_output: "
@@ -3620,7 +3622,7 @@ NB_MODULE(winder_module, m) {
                 "epsilon_gradient: "
                 "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
                 "winder.types.float32, winder.types.cuda], "
-                "epsilon: float = 0.004, "
+                "epsilon: float = 0.0, "
                 "stream: int = 0, use_kahan: bool = True) -> None"),
         (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
@@ -3672,7 +3674,7 @@ NB_MODULE(winder_module, m) {
   m.def("brute_force_payload_field_grad_wrt_epsilon_mesh",
         &brute_force_payload_field_grad_wrt_epsilon_mesh, "grad_output"_a,
         "vertices"_a, "triangle_indices"_a, "payload"_a, "queries"_a,
-        "epsilon_gradient"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
+        "epsilon_gradient"_a, "epsilon"_a = 0.F, "stream"_a = 0,
         "use_kahan"_a = true,
         nb::sig(
             "def brute_force_payload_field_grad_wrt_epsilon_mesh(grad_output: "
@@ -3693,7 +3695,7 @@ NB_MODULE(winder_module, m) {
             "epsilon_gradient: "
             "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
             "winder.types.float32, winder.types.cuda], "
-            "epsilon: float = 0.004, "
+            "epsilon: float = 0.0, "
             "stream: int = 0, use_kahan: bool = True) -> None"),
         (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
@@ -3745,7 +3747,7 @@ NB_MODULE(winder_module, m) {
   m.def("brute_force_payload_field_grad_wrt_epsilon_triangle_soup",
         &brute_force_payload_field_grad_wrt_epsilon_triangle_soup,
         "grad_output"_a, "triangles"_a, "payload"_a, "queries"_a,
-        "epsilon_gradient"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
+        "epsilon_gradient"_a, "epsilon"_a = 0.F, "stream"_a = 0,
         "use_kahan"_a = true,
         nb::sig("def brute_force_payload_field_grad_wrt_epsilon_triangle_soup("
                 "grad_output: "
@@ -3764,7 +3766,7 @@ NB_MODULE(winder_module, m) {
                 "epsilon_gradient: "
                 "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
                 "winder.types.float32, winder.types.cuda], "
-                "epsilon: float = 0.004, "
+                "epsilon: float = 0.0, "
                 "stream: int = 0, use_kahan: bool = True) -> None"),
         (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
@@ -3817,7 +3819,7 @@ NB_MODULE(winder_module, m) {
             &brute_force_payload_field_grad_wrt_geometry),
         "grad_output"_a, "points"_a, "scaled_normals"_a, "payload"_a,
         "queries"_a, "out_gradients"_a, "epsilon_gradient"_a,
-        "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = true,
+        "epsilon"_a = 0.F, "stream"_a = 0, "use_kahan"_a = true,
         nb::sig("def "
                 "brute_force_payload_field_grad_wrt_geometry_point_normal(grad_"
                 "output: "
@@ -3842,7 +3844,7 @@ NB_MODULE(winder_module, m) {
                 "epsilon_gradient: "
                 "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
                 "winder.types.float32, winder.types.cuda], "
-                "epsilon: float = 0.004, "
+                "epsilon: float = 0.0, "
                 "stream: int = 0, use_kahan: bool = False) -> None"),
         (std::string(R"doc(
                 Computes the partial derivatives of the payload field loss
@@ -3903,7 +3905,7 @@ NB_MODULE(winder_module, m) {
             &brute_force_payload_field_grad_wrt_geometry),
         "grad_output"_a, "vertices"_a, "triangle_indices"_a, "payload"_a,
         "queries"_a, "out_gradients"_a, "epsilon_gradient"_a,
-        "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = true,
+        "epsilon"_a = 0.F, "stream"_a = 0, "use_kahan"_a = true,
         nb::sig(
             "def brute_force_payload_field_grad_wrt_geometry_mesh(grad_output: "
             "winder.types.Array[winder.types.Shape[winder.types.M, "
@@ -3926,7 +3928,7 @@ NB_MODULE(winder_module, m) {
             "epsilon_gradient: "
             "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
             "winder.types.float32, winder.types.cuda], "
-            "epsilon: float = 0.004, "
+            "epsilon: float = 0.0, "
             "stream: int = 0, use_kahan: bool = False) -> None"),
         (std::string(R"doc(
                 Computes the partial derivatives of the payload field loss
@@ -3981,7 +3983,7 @@ NB_MODULE(winder_module, m) {
                           const uint64_t, const bool>(
             &brute_force_payload_field_grad_wrt_geometry),
         "grad_output"_a, "triangles"_a, "payload"_a, "queries"_a,
-        "out_gradients"_a, "epsilon_gradient"_a, "epsilon"_a = 0.004F,
+        "out_gradients"_a, "epsilon_gradient"_a, "epsilon"_a = 0.F,
         "stream"_a = 0, "use_kahan"_a = true,
         nb::sig("def "
                 "brute_force_payload_field_grad_wrt_geometry_triangle_soup("
@@ -4005,7 +4007,7 @@ NB_MODULE(winder_module, m) {
                 "epsilon_gradient: "
                 "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
                 "winder.types.float32, winder.types.cuda], "
-                "epsilon: float = 0.004, "
+                "epsilon: float = 0.0, "
                 "stream: int = 0, use_kahan: bool = False) -> None"),
         (std::string(R"doc(
                 Computes the partial derivatives of the payload field loss
@@ -4058,7 +4060,7 @@ NB_MODULE(winder_module, m) {
                           const bool>(
             &brute_force_payload_field_grad_wrt_queries),
         "grad_output"_a, "points"_a, "scaled_normals"_a, "payload"_a,
-        "queries"_a, "out_query_gradients"_a, "epsilon"_a = 0.004F,
+        "queries"_a, "out_query_gradients"_a, "epsilon"_a = 0.F,
         "stream"_a = 0, "use_kahan"_a = true,
         nb::sig("def "
                 "brute_force_payload_field_grad_wrt_queries_point_normal(grad_"
@@ -4080,7 +4082,7 @@ NB_MODULE(winder_module, m) {
                 "out_query_gradients: "
                 "winder.types.Array[winder.types.Shape[winder.types.M, "
                 "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
-                "epsilon: float = 0.004, "
+                "epsilon: float = 0.0, "
                 "stream: int = 0, use_kahan: bool = True) -> None"),
         (std::string(R"doc(
                 Computes the gradient of the payload field loss with respect
@@ -4138,7 +4140,7 @@ NB_MODULE(winder_module, m) {
                           const bool>(
             &brute_force_payload_field_grad_wrt_queries),
         "grad_output"_a, "vertices"_a, "triangle_indices"_a, "payload"_a,
-        "queries"_a, "out_query_gradients"_a, "epsilon"_a = 0.004F,
+        "queries"_a, "out_query_gradients"_a, "epsilon"_a = 0.F,
         "stream"_a = 0, "use_kahan"_a = true,
         nb::sig(
             "def brute_force_payload_field_grad_wrt_queries_mesh(grad_output: "
@@ -4159,7 +4161,7 @@ NB_MODULE(winder_module, m) {
             "out_query_gradients: "
             "winder.types.Array[winder.types.Shape[winder.types.M, "
             "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
-            "epsilon: float = 0.004, "
+            "epsilon: float = 0.0, "
             "stream: int = 0, use_kahan: bool = True) -> None"),
         (std::string(R"doc(
                 Computes the gradient of the payload field loss with respect
@@ -4216,7 +4218,7 @@ NB_MODULE(winder_module, m) {
                           float, const uint64_t, const bool>(
             &brute_force_payload_field_grad_wrt_queries),
         "grad_output"_a, "triangles"_a, "payload"_a, "queries"_a,
-        "out_query_gradients"_a, "epsilon"_a = 0.004F, "stream"_a = 0,
+        "out_query_gradients"_a, "epsilon"_a = 0.F, "stream"_a = 0,
         "use_kahan"_a = true,
         nb::sig("def "
                 "brute_force_payload_field_grad_wrt_queries_triangle_soup(grad_"
@@ -4236,7 +4238,7 @@ NB_MODULE(winder_module, m) {
                 "out_query_gradients: "
                 "winder.types.Array[winder.types.Shape[winder.types.M, "
                 "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
-                "epsilon: float = 0.004, "
+                "epsilon: float = 0.0, "
                 "stream: int = 0, use_kahan: bool = True) -> None"),
         (std::string(R"doc(
                 Computes the gradient of the payload field loss with respect
@@ -4371,7 +4373,7 @@ NB_MODULE(winder_module, m) {
 
       // --- Inference -------------------------------------------------------
       .def("evaluate", &WindingField::evaluate, "queries"_a,
-           "out_winding_numbers"_a, "beta"_a = -1.F, "epsilon"_a = 0.004F,
+           "out_winding_numbers"_a, "beta"_a = -1.F, "epsilon"_a = 0.F,
            "stream"_a = 0,
            nb::sig("def evaluate(self, queries: "
                    "winder.types.Array[winder.types.Shape[winder.types.M, "
@@ -4380,7 +4382,7 @@ NB_MODULE(winder_module, m) {
                    "out_winding_numbers: "
                    "winder.types.Array[winder.types.Shape[winder.types.M], "
                    "winder.types.float32, winder.types.cuda], "
-                   "beta: float = -1, epsilon: float = 0.004, "
+                   "beta: float = -1, epsilon: float = 0.0, "
                    "stream: int = 0) -> "
                    "None"),
            (std::string(R"doc(
@@ -4410,7 +4412,7 @@ NB_MODULE(winder_module, m) {
 
       .def("query_gradients", &WindingField::query_gradients, "grad_output"_a,
            "queries"_a, "out_query_gradients"_a, "beta"_a = -1.F,
-           "epsilon"_a = 0.004F, "stream"_a = 0,
+           "epsilon"_a = 0.F, "stream"_a = 0,
            nb::sig("def query_gradients(self, grad_output: "
                    "winder.types.Array[winder.types.Shape[winder.types.M], "
                    "winder.types.float32, winder.types.cuda], "
@@ -4422,7 +4424,7 @@ NB_MODULE(winder_module, m) {
                    "winder.types.Array[winder.types.Shape[winder.types.M, "
                    "typing.Literal[3]], winder.types.float32, "
                    "winder.types.cuda], "
-                   "beta: float = -1, epsilon: float = 0.004, "
+                   "beta: float = -1, epsilon: float = 0.0, "
                    "stream: int = 0) -> None"),
            (std::string(R"doc(
                 Computes the gradient of a scalar loss with respect to the query
@@ -4490,7 +4492,7 @@ NB_MODULE(winder_module, m) {
 
       .def("geometry_gradients", &WindingField::geometry_gradients,
            "grad_output"_a, "queries"_a, "out_gradients"_a,
-           "epsilon_gradient"_a, "beta"_a = -1.F, "epsilon"_a = 0.004F,
+           "epsilon_gradient"_a, "beta"_a = -1.F, "epsilon"_a = 0.F,
            "stream"_a = 0, "exact_transpose"_a = false,
            nb::sig("def geometry_gradients(self, grad_output: "
                    "winder.types.Array[winder.types.Shape[winder.types.M], "
@@ -4506,7 +4508,7 @@ NB_MODULE(winder_module, m) {
                    "epsilon_gradient: "
                    "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
                    "winder.types.float32, winder.types.cuda], "
-                   "beta: float = -1, epsilon: float = 0.004, "
+                   "beta: float = -1, epsilon: float = 0.0, "
                    "stream: int = 0, exact_transpose: bool = False) -> None"),
            (std::string(R"doc(
                 Computes the partial derivatives w.r.t. the point positions,
@@ -4587,7 +4589,7 @@ NB_MODULE(winder_module, m) {
       // --- epsilon-only gradients (dL/dε only, no per-primitive outputs) -----
       .def("mesh_epsilon_gradient", &WindingFieldAdjoint::mesh_epsilon_gradient,
            "vertices"_a, "triangle_indices"_a, "epsilon_gradient"_a,
-           "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
+           "beta"_a = -1.F, "epsilon"_a = 0.F, "stream"_a = 0,
            nb::sig("def mesh_epsilon_gradient(self, vertices: "
                    "winder.types.Array[winder.types.Shape[winder.types.K, "
                    "typing.Literal[3]], winder.types.float32, "
@@ -4597,7 +4599,7 @@ NB_MODULE(winder_module, m) {
                    "winder.types.cuda], epsilon_gradient: "
                    "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
                    "winder.types.float32, winder.types.cuda], beta: float = "
-                   "-1, epsilon: float = 0.004, stream: int = 0) -> None"),
+                   "-1, epsilon: float = 0.0, stream: int = 0) -> None"),
            (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
                 respect to the regularization scale `epsilon`, for a
@@ -4639,7 +4641,7 @@ NB_MODULE(winder_module, m) {
       .def(
           "triangle_epsilon_gradient",
           &WindingFieldAdjoint::triangle_epsilon_gradient, "triangles"_a,
-          "epsilon_gradient"_a, "beta"_a = -1.F, "epsilon"_a = 0.004F,
+          "epsilon_gradient"_a, "beta"_a = -1.F, "epsilon"_a = 0.F,
           "stream"_a = 0,
           nb::sig("def triangle_epsilon_gradient(self, triangles: "
                   "winder.types.Array[winder.types.Shape[winder.types.N, "
@@ -4647,7 +4649,7 @@ NB_MODULE(winder_module, m) {
                   "winder.types.float32, winder.types.cuda], epsilon_gradient: "
                   "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
                   "winder.types.float32, winder.types.cuda], beta: float = -1, "
-                  "epsilon: float = 0.004, stream: int = 0) -> None"),
+                  "epsilon: float = 0.0, stream: int = 0) -> None"),
           (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
                 respect to the regularization scale `epsilon`, for an explicit
@@ -4684,7 +4686,7 @@ NB_MODULE(winder_module, m) {
       .def("point_normal_epsilon_gradient",
            &WindingFieldAdjoint::point_normal_epsilon_gradient, "points"_a,
            "scaled_normals"_a, "epsilon_gradient"_a, "beta"_a = -1.F,
-           "epsilon"_a = 0.004F, "stream"_a = 0,
+           "epsilon"_a = 0.F, "stream"_a = 0,
            nb::sig("def point_normal_epsilon_gradient(self, points: "
                    "winder.types.Array[winder.types.Shape[winder.types.N, "
                    "typing.Literal[3]], winder.types.float32, "
@@ -4694,7 +4696,7 @@ NB_MODULE(winder_module, m) {
                    "winder.types.cuda], epsilon_gradient: "
                    "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
                    "winder.types.float32, winder.types.cuda], beta: float = "
-                   "-1, epsilon: float = 0.004, stream: int = 0) -> None"),
+                   "-1, epsilon: float = 0.0, stream: int = 0) -> None"),
            (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
                 respect to the regularization scale `epsilon`, for an oriented
@@ -4737,7 +4739,7 @@ NB_MODULE(winder_module, m) {
                              float, const uint64_t>(
                &WindingFieldAdjoint::mesh_gradients),
            "vertices"_a, "triangle_indices"_a, "out_gradients"_a,
-           "epsilon_gradient"_a, "beta"_a = -1.F, "epsilon"_a = 0.004F,
+           "epsilon_gradient"_a, "beta"_a = -1.F, "epsilon"_a = 0.F,
            "stream"_a = 0,
            nb::sig(
                "def mesh_gradients(self, vertices: "
@@ -4752,7 +4754,7 @@ NB_MODULE(winder_module, m) {
                "epsilon_gradient: "
                "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
                "winder.types.float32, winder.types.cuda], "
-               "beta: float = -1, epsilon: float = 0.004, "
+               "beta: float = -1, epsilon: float = 0.0, "
                "stream: int = 0) "
                "-> None"),
            (std::string(R"doc(
@@ -4796,7 +4798,7 @@ NB_MODULE(winder_module, m) {
                              SingleScalar_t &, float, float, const uint64_t>(
                &WindingFieldAdjoint::triangle_gradients),
            "triangles"_a, "out_gradients"_a, "epsilon_gradient"_a,
-           "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
+           "beta"_a = -1.F, "epsilon"_a = 0.F, "stream"_a = 0,
            nb::sig("def triangle_gradients(self, triangles: "
                    "winder.types.Array[winder.types.Shape[winder.types.N, "
                    "typing.Literal[3], typing.Literal[3]], "
@@ -4809,7 +4811,7 @@ NB_MODULE(winder_module, m) {
                    "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
                    "winder.types.float32, winder.types.cuda], "
                    "beta: float = -1, "
-                   "epsilon: float = 0.004, "
+                   "epsilon: float = 0.0, "
                    "stream: int = 0) "
                    "-> None"),
            (std::string(R"doc(
@@ -4848,7 +4850,7 @@ NB_MODULE(winder_module, m) {
       .def("point_normal_gradients",
            &WindingFieldAdjoint::point_normal_gradients, "points"_a,
            "scaled_normals"_a, "out_gradients"_a, "epsilon_gradient"_a,
-           "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
+           "beta"_a = -1.F, "epsilon"_a = 0.F, "stream"_a = 0,
            "method"_a = "auto", "exact_transpose"_a = false,
            nb::arg("field").none() = nb::none(),
            nb::sig(
@@ -4865,7 +4867,7 @@ NB_MODULE(winder_module, m) {
                "epsilon_gradient: "
                "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
                "winder.types.float32, winder.types.cuda], "
-               "beta: float = -1, epsilon: float = 0.004, "
+               "beta: float = -1, epsilon: float = 0.0, "
                "stream: int = 0, method: str = 'auto', "
                "exact_transpose: bool = False, "
                "field: WindingField | None = None) -> None"),
@@ -5025,7 +5027,7 @@ NB_MODULE(winder_module, m) {
 
       // --- Forward ---
       .def("evaluate", &PayloadField::evaluate, "queries"_a, "out_payload"_a,
-           "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
+           "beta"_a = -1.F, "epsilon"_a = 0.F, "stream"_a = 0,
            "use_kahan"_a = false,
            nb::sig(
                "def evaluate(self, queries: "
@@ -5034,7 +5036,7 @@ NB_MODULE(winder_module, m) {
                "out_payload: "
                "winder.types.Array[winder.types.Shape[winder.types.M, "
                "winder.types.D], winder.types.float32, winder.types.cuda], "
-               "beta: float = -1, epsilon: float = 0.004, "
+               "beta: float = -1, epsilon: float = 0.0, "
                "stream: int = 0, use_kahan: bool = False) -> None"),
            (std::string(R"doc(
               Computes the payload field at the given query locations.
@@ -5058,7 +5060,7 @@ NB_MODULE(winder_module, m) {
                   get the default (2.3 for point clouds, 2.0 for triangles).
               `epsilon` : float
                   Dimensionless regularization scale. See the scalar engine's
-                  docstring for details. Default is 0.004.
+                  docstring for details. Default is 0.0 (unregularized).
               `stream` : int, optional
                   Raw 64-bit CUDA stream handle. Default is 0.
           )doc") +
@@ -5068,7 +5070,7 @@ NB_MODULE(winder_module, m) {
       // --- Query gradients ---
       .def("query_gradients", &PayloadField::query_gradients, "grad_output"_a,
            "queries"_a, "out_query_gradients"_a, "beta"_a = -1.F,
-           "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+           "epsilon"_a = 0.F, "stream"_a = 0, "use_kahan"_a = false,
            nb::sig(
                "def query_gradients(self, grad_output: "
                "winder.types.Array[winder.types.Shape[winder.types.M, "
@@ -5079,7 +5081,7 @@ NB_MODULE(winder_module, m) {
                "out_query_gradients: "
                "winder.types.Array[winder.types.Shape[winder.types.M, "
                "typing.Literal[3]], winder.types.float32, winder.types.cuda], "
-               "beta: float = -1, epsilon: float = 0.004, "
+               "beta: float = -1, epsilon: float = 0.0, "
                "stream: int = 0, use_kahan: bool = False) -> None"),
            (std::string(R"doc(
               Computes the gradient of the loss with respect to the query
@@ -5120,7 +5122,7 @@ NB_MODULE(winder_module, m) {
       // --- Two-stage payload gradients (point clouds, D <= 8) ---
       .def("payload_gradients", &PayloadField::payload_gradients,
            "grad_output"_a, "queries"_a, "out_gradients"_a, "beta"_a = -1.F,
-           "epsilon"_a = 0.004F, "stream"_a = 0,
+           "epsilon"_a = 0.F, "stream"_a = 0,
            nb::sig(
                "def payload_gradients(self, grad_output: "
                "winder.types.Array[winder.types.Shape[winder.types.M, "
@@ -5131,7 +5133,7 @@ NB_MODULE(winder_module, m) {
                "out_gradients: "
                "winder.types.Array[winder.types.Shape[winder.types.N, "
                "winder.types.D], winder.types.float32, winder.types.cuda], "
-               "beta: float = -1, epsilon: float = 0.004, "
+               "beta: float = -1, epsilon: float = 0.0, "
                "stream: int = 0) -> None"),
            (std::string(R"doc(
               Computes the gradient of the loss with respect to the per-point
@@ -5223,7 +5225,7 @@ NB_MODULE(winder_module, m) {
       .def("point_normal_gradients",
            &PayloadFieldAdjoint::point_normal_gradients, "points"_a,
            "scaled_normals"_a, "payload"_a, "out_gradients"_a,
-           "epsilon_gradient"_a, "beta"_a = -1.F, "epsilon"_a = 0.004F,
+           "epsilon_gradient"_a, "beta"_a = -1.F, "epsilon"_a = 0.F,
            "stream"_a = 0, "use_kahan"_a = false,
            nb::sig(
                "def point_normal_gradients(self, points: "
@@ -5242,7 +5244,7 @@ NB_MODULE(winder_module, m) {
                "epsilon_gradient: "
                "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
                "winder.types.float32, winder.types.cuda], "
-               "beta: float = -1, epsilon: float = 0.004, "
+               "beta: float = -1, epsilon: float = 0.0, "
                "stream: int = 0, use_kahan: bool = False) -> None"),
            (std::string(R"doc(
                 Computes the partial derivatives of the payload field loss
@@ -5298,7 +5300,7 @@ NB_MODULE(winder_module, m) {
       // --- triangle_gradients ------------------------------------------
       .def("triangle_gradients", &PayloadFieldAdjoint::triangle_gradients,
            "triangles"_a, "payload"_a, "out_gradients"_a, "epsilon_gradient"_a,
-           "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
+           "beta"_a = -1.F, "epsilon"_a = 0.F, "stream"_a = 0,
            "use_kahan"_a = false,
            nb::sig(
                "def triangle_gradients(self, triangles: "
@@ -5314,7 +5316,7 @@ NB_MODULE(winder_module, m) {
                "epsilon_gradient: "
                "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
                "winder.types.float32, winder.types.cuda], "
-               "beta: float = -1, epsilon: float = 0.004, "
+               "beta: float = -1, epsilon: float = 0.0, "
                "stream: int = 0, use_kahan: bool = False) -> None"),
            (std::string(R"doc(
                 Computes the partial derivatives of the payload field loss
@@ -5357,7 +5359,7 @@ NB_MODULE(winder_module, m) {
       // --- mesh_gradients ---------------------------------------------------
       .def("mesh_gradients", &PayloadFieldAdjoint::mesh_gradients, "vertices"_a,
            "triangle_indices"_a, "payload"_a, "out_gradients"_a,
-           "epsilon_gradient"_a, "beta"_a = -1.F, "epsilon"_a = 0.004F,
+           "epsilon_gradient"_a, "beta"_a = -1.F, "epsilon"_a = 0.F,
            "stream"_a = 0, "use_kahan"_a = false,
            nb::sig(
                "def mesh_gradients(self, vertices: "
@@ -5375,7 +5377,7 @@ NB_MODULE(winder_module, m) {
                "epsilon_gradient: "
                "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
                "winder.types.float32, winder.types.cuda], "
-               "beta: float = -1, epsilon: float = 0.004, "
+               "beta: float = -1, epsilon: float = 0.0, "
                "stream: int = 0, use_kahan: bool = False) -> None"),
            (std::string(R"doc(
                 Computes the partial derivatives of the payload field loss
@@ -5419,7 +5421,7 @@ NB_MODULE(winder_module, m) {
       .def("point_normal_epsilon_gradient",
            &PayloadFieldAdjoint::point_normal_epsilon_gradient, "points"_a,
            "scaled_normals"_a, "payload"_a, "epsilon_gradient"_a,
-           "beta"_a = -1.F, "epsilon"_a = 0.004F, "stream"_a = 0,
+           "beta"_a = -1.F, "epsilon"_a = 0.F, "stream"_a = 0,
            "use_kahan"_a = false,
            nb::sig(
                "def point_normal_epsilon_gradient(self, points: "
@@ -5434,7 +5436,7 @@ NB_MODULE(winder_module, m) {
                "epsilon_gradient: "
                "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
                "winder.types.float32, winder.types.cuda], "
-               "beta: float = -1, epsilon: float = 0.004, "
+               "beta: float = -1, epsilon: float = 0.0, "
                "stream: int = 0, use_kahan: bool = False) -> None"),
            (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the payload
@@ -5486,7 +5488,7 @@ NB_MODULE(winder_module, m) {
       .def("triangle_epsilon_gradient",
            &PayloadFieldAdjoint::triangle_epsilon_gradient, "triangles"_a,
            "payload"_a, "epsilon_gradient"_a, "beta"_a = -1.F,
-           "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+           "epsilon"_a = 0.F, "stream"_a = 0, "use_kahan"_a = false,
            nb::sig(
                "def triangle_epsilon_gradient(self, triangles: "
                "winder.types.Array[winder.types.Shape[winder.types.N, "
@@ -5497,7 +5499,7 @@ NB_MODULE(winder_module, m) {
                "epsilon_gradient: "
                "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
                "winder.types.float32, winder.types.cuda], "
-               "beta: float = -1, epsilon: float = 0.004, "
+               "beta: float = -1, epsilon: float = 0.0, "
                "stream: int = 0, use_kahan: bool = False) -> None"),
            (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the payload
@@ -5544,7 +5546,7 @@ NB_MODULE(winder_module, m) {
                .c_str())
       .def("mesh_epsilon_gradient", &PayloadFieldAdjoint::mesh_epsilon_gradient,
            "vertices"_a, "triangle_indices"_a, "payload"_a,
-           "epsilon_gradient"_a, "beta"_a = -1.F, "epsilon"_a = 0.004F,
+           "epsilon_gradient"_a, "beta"_a = -1.F, "epsilon"_a = 0.F,
            "stream"_a = 0, "use_kahan"_a = false,
            nb::sig(
                "def mesh_epsilon_gradient(self, vertices: "
@@ -5559,7 +5561,7 @@ NB_MODULE(winder_module, m) {
                "epsilon_gradient: "
                "winder.types.Array[winder.types.Shape[typing.Literal[1]], "
                "winder.types.float32, winder.types.cuda], "
-               "beta: float = -1, epsilon: float = 0.004, "
+               "beta: float = -1, epsilon: float = 0.0, "
                "stream: int = 0, use_kahan: bool = False) -> None"),
            (std::string(R"doc(
                 Computes ONLY `dL/d(epsilon)`, the gradient of the payload
@@ -5610,7 +5612,7 @@ NB_MODULE(winder_module, m) {
       .def("payload_gradients_point_normal",
            &PayloadFieldAdjoint::payload_gradients_point_normal, "points"_a,
            "scaled_normals"_a, "out_gradients"_a, "beta"_a = -1.F,
-           "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+           "epsilon"_a = 0.F, "stream"_a = 0, "use_kahan"_a = false,
            "method"_a = "auto", nb::arg("field").none() = nb::none(),
            nb::sig(
                "def payload_gradients_point_normal(self, points: "
@@ -5622,7 +5624,7 @@ NB_MODULE(winder_module, m) {
                "out_gradients: "
                "winder.types.Array[winder.types.Shape[winder.types.N, "
                "winder.types.D], winder.types.float32, winder.types.cuda], "
-               "beta: float = -1, epsilon: float = 0.004, "
+               "beta: float = -1, epsilon: float = 0.0, "
                "stream: int = 0, use_kahan: bool = False, "
                "method: str = 'auto', "
                "field: WindingField | PayloadField | None = None) -> None"),
@@ -5669,7 +5671,7 @@ NB_MODULE(winder_module, m) {
       // --- payload_gradients_triangle -------------------------
       .def("payload_gradients_triangle",
            &PayloadFieldAdjoint::payload_gradients_triangle, "triangles"_a,
-           "out_gradients"_a, "beta"_a = -1.F, "epsilon"_a = 0.004F,
+           "out_gradients"_a, "beta"_a = -1.F, "epsilon"_a = 0.F,
            "stream"_a = 0, "use_kahan"_a = false,
            nb::sig(
                "def payload_gradients_triangle(self, triangles: "
@@ -5679,7 +5681,7 @@ NB_MODULE(winder_module, m) {
                "out_gradients: "
                "winder.types.Array[winder.types.Shape[winder.types.N, "
                "winder.types.D], winder.types.float32, winder.types.cuda], "
-               "beta: float = -1, epsilon: float = 0.004, "
+               "beta: float = -1, epsilon: float = 0.0, "
                "stream: int = 0, use_kahan: bool = False) -> None"),
            (std::string(R"doc(
                 Computes the gradient of the loss with respect to the
@@ -5713,7 +5715,7 @@ NB_MODULE(winder_module, m) {
       .def("payload_gradients_mesh",
            &PayloadFieldAdjoint::payload_gradients_mesh, "vertices"_a,
            "triangle_indices"_a, "out_gradients"_a, "beta"_a = -1.F,
-           "epsilon"_a = 0.004F, "stream"_a = 0, "use_kahan"_a = false,
+           "epsilon"_a = 0.F, "stream"_a = 0, "use_kahan"_a = false,
            nb::sig(
                "def payload_gradients_mesh(self, vertices: "
                "winder.types.Array[winder.types.Shape[winder.types.K, "
@@ -5724,7 +5726,7 @@ NB_MODULE(winder_module, m) {
                "out_gradients: "
                "winder.types.Array[winder.types.Shape[winder.types.N, "
                "winder.types.D], winder.types.float32, winder.types.cuda], "
-               "beta: float = -1, epsilon: float = 0.004, "
+               "beta: float = -1, epsilon: float = 0.0, "
                "stream: int = 0, use_kahan: bool = False) -> None"),
            (std::string(R"doc(
                 Computes the gradient of the loss with respect to the

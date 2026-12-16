@@ -132,7 +132,7 @@ def winding_mesh(
     *,
     beta_forward=-1.0,
     beta_backward=-1.0,
-    epsilon=0.004,
+    epsilon=0.0,
     mode="fast",
 ):
     r"""Differentiable scalar winding number for an indexed triangle mesh.
@@ -150,8 +150,10 @@ def winding_mesh(
         ``dist > max(beta * R, R + 4 * eps)``; ``beta > 1`` required for
         convergence; ``-1`` = calibrated library default). Default ``-1.0``.
     epsilon : float or tf.Tensor
-        Regularization scale (fraction of scene diagonal); ``<0`` disables.
-        Default ``0.004``. Gradient returned if ``epsilon`` is watched.
+        Regularization length in world-space units (independent of scene
+        bounding-box size); ``<= 0`` disables. Use
+        :func:`winder.relative_epsilon` to initialize from a bounding-box
+        fraction. Default ``0.0``. Gradient returned if ``epsilon`` is watched.
     mode : {"fast", "brute_force"}
         BVH accelerated or exact. Default ``"fast"``.
 
@@ -223,7 +225,7 @@ def winding_triangles(
     *,
     beta_forward=-1.0,
     beta_backward=-1.0,
-    epsilon=0.004,
+    epsilon=0.0,
     mode="fast",
 ):
     r"""Differentiable scalar winding number for an explicit triangle soup.
@@ -293,7 +295,7 @@ def winding_point_normals(
     *,
     beta_forward=-1.0,
     beta_backward=-1.0,
-    epsilon=-1.0,
+    epsilon=0.0,
     mode="fast",
     adjoint_method: AdjointMethodType = "auto",
     exact_transpose: bool = False,
@@ -393,7 +395,7 @@ def payload_mesh(
     *,
     beta_forward=-1.0,
     beta_backward=-1.0,
-    epsilon=0.004,
+    epsilon=0.0,
     mode="fast",
     use_kahan=False,
 ):
@@ -482,7 +484,7 @@ def payload_triangles(
     *,
     beta_forward=-1.0,
     beta_backward=-1.0,
-    epsilon=0.004,
+    epsilon=0.0,
     mode="fast",
     use_kahan=False,
 ):
@@ -569,7 +571,7 @@ def payload_point_normals(
     *,
     beta_forward=-1.0,
     beta_backward=-1.0,
-    epsilon=0.004,
+    epsilon=0.0,
     mode="fast",
     use_kahan=False,
     adjoint_method: AdjointMethodType = "auto",
@@ -679,7 +681,7 @@ def winding_mesh_epsilon(
     grad_output,
     *,
     beta=-1.0,
-    epsilon=0.004,
+    epsilon=0.0,
     mode="fast",
 ):
     r"""Gradient w.r.t. ``epsilon`` ONLY for an indexed triangle mesh. Returns scalar."""
@@ -742,7 +744,7 @@ def winding_point_normals_epsilon(
     grad_output,
     *,
     beta=-1.0,
-    epsilon=-1.0,
+    epsilon=0.0,
     mode="fast",
 ):
     r"""Gradient w.r.t. ``epsilon`` ONLY for an oriented point cloud. Returns scalar."""

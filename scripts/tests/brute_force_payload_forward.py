@@ -97,11 +97,9 @@ def _bbox_diagonal(positions: np.ndarray) -> float:
     return float(np.linalg.norm(p.max(axis=0) - p.min(axis=0)))
 
 def _scene_scale(points: np.ndarray) -> float:
-    """Matches SceneNormalization::effective_extent(scene_bounds)."""
-    p = np.asarray(points, dtype=np.float32)
-    extent = p.max(axis=0) - p.min(axis=0)
-    scale = float(extent.max())
-    return scale if scale > 1e-8 else 1.0
+    """World-space scale factor for epsilon (1.0 since epsilon is in world units)."""
+    _ = points
+    return 1.0
 
 
 def _compare_arrays(a: np.ndarray, b: np.ndarray, rtol: float, atol: float) -> dict:
@@ -183,13 +181,16 @@ def ref_pn_winding_matrix(
         s_over_dist3 = inv_dist3
     else:
         t = dist / eps_length
-        near = torch.full_like(t, FOUR_OVER_3SQRT_PI / (eps_length**3))
-        s_t = torch.erf(t) - TWO_OVER_SQRT_PI * t * torch.exp(-t * t)
+        t2 = t * t
+        near = (FOUR_OVER_3SQRT_PI / (eps_length**3)) * (
+            1.0 + t2 * (-0.6 + (3.0 / 14.0) * t2)
+        )
+        s_t = torch.erf(t) - TWO_OVER_SQRT_PI * t * torch.exp(-t2)
         mid = s_t / dist.pow(3)
         s_over_dist3 = torch.where(
             t < 0.1,
             near,
-            torch.where(t < 2.0, mid, inv_dist3),
+            torch.where(t < 4.0, mid, inv_dist3),
         )
 
     return ndotd * s_over_dist3 * INV_FOUR_PI
@@ -1014,7 +1015,7 @@ def test_eps_threshold(points, normals, queries, results):
     D = 4
     rng = np.random.default_rng(555)
     payload = rng.standard_normal((N, D)).astype(np.float32)
-    scene_scale = _bbox_diagonal(points)
+    scene_scale = 1.0
     for eps in [0.004, 0.006, 0.008, 0.010, 0.012, 0.015, 0.018, 0.020,
                 0.025, 0.030, 0.040, 0.060, 0.080, 0.100]:
         w_ref = ref_pn_winding_matrix(points, normals, queries, eps, scene_scale)
@@ -1073,7 +1074,7 @@ def test_per_primitive_attribution(points, normals, queries, eps, results):
     """Find the (query, primitive) pair whose contribution CUDA and reference disagree on."""
     print(_hdr(f"\nTest: per-primitive attribution (eps={eps:g}, D=1)"))
     N = len(points)
-    scene_scale = _bbox_diagonal(points)
+    scene_scale = 1.0
     eps_length = max(eps * scene_scale, 1e-30)
 
     w_ref = ref_pn_winding_matrix(points, normals, queries, eps, scene_scale)

@@ -493,7 +493,7 @@ auto PayloadFieldImpl<Geometry, D>::evaluate(const float *queries,
     beta = GeometryTraits<Geometry>::default_beta;
   }
   epsilon = std::max(0.F, epsilon);
-  float scene_scale = 1.F;
+  float scene_scale = m_norm.scale;
 
   uint32_t leaf_count = (m_count + LEAF_SIZE - 1) / LEAF_SIZE;
   uint32_t *global_counter;
@@ -566,7 +566,7 @@ auto PayloadFieldImpl<Geometry, D>::query_gradients(
     beta = GeometryTraits<Geometry>::default_query_beta;
   }
   epsilon = std::max(0.F, epsilon);
-  float scene_scale = 1.F;
+  float scene_scale = m_norm.scale;
   uint32_t leaf_count = (m_count + LEAF_SIZE - 1) / LEAF_SIZE;
   uint32_t *global_counter;
   CUDA_CHECK(

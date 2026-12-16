@@ -224,7 +224,7 @@ def winding_mesh(
     *,
     beta_forward: float = -1.0,
     beta_backward: float = -1.0,
-    epsilon: float | torch.Tensor = 0.004,
+    epsilon: float | torch.Tensor = 0.0,
     mode: ModeType = "fast",
 ) -> torch.Tensor:
     r"""Differentiable scalar winding number for an indexed triangle mesh.
@@ -243,9 +243,11 @@ def winding_mesh(
         radius ``R`` is approximated when ``dist > max(beta * R, R + 4 * eps)``;
         ``beta > 1`` required for convergence; larger = slower + more precise;
         ``-1`` = calibrated per-pass library default). Default ``-1.0``.
-    epsilon : float, optional
-        Regularization scale (fraction of scene diagonal), softens singularities
-        without changing topology; ``<0`` disables. Default ``0.004``.
+    epsilon : float or torch.Tensor, optional
+        Regularization length in **world-space units** (independent of scene
+        bounding-box size), softens singularities without changing topology;
+        ``<= 0`` disables. Use :func:`winder.relative_epsilon` to initialize
+        from a bounding-box fraction once before optimization. Default ``0.0``.
     mode : {"fast", "brute_force"}, optional
         ``"fast"`` BVH accelerated :math:`O(M\log N)`; ``"brute_force"`` exact
         :math:`O(M\cdot N)`. Default ``"fast"``.
@@ -357,7 +359,7 @@ def winding_triangles(
     *,
     beta_forward: float = -1.0,
     beta_backward: float = -1.0,
-    epsilon: float | torch.Tensor = 0.004,
+    epsilon: float | torch.Tensor = 0.0,
     mode: ModeType = "fast",
 ) -> torch.Tensor:
     r"""Differentiable scalar winding number for an explicit triangle soup.
@@ -557,7 +559,7 @@ def winding_point_normals(
     *,
     beta_forward: float = -1.0,
     beta_backward: float = -1.0,
-    epsilon: float | torch.Tensor = -1.0,
+    epsilon: float | torch.Tensor = 0.0,
     mode: ModeType = "fast",
     adjoint_method: AdjointMethodType = "auto",
     exact_transpose: bool = False,
@@ -781,7 +783,7 @@ def payload_mesh(
     *,
     beta_forward: float = -1.0,
     beta_backward: float = -1.0,
-    epsilon: float | torch.Tensor = 0.004,
+    epsilon: float | torch.Tensor = 0.0,
     mode: ModeType = "fast",
     use_kahan: bool = False,
 ) -> torch.Tensor:
@@ -964,7 +966,7 @@ def payload_triangles(
     *,
     beta_forward: float = -1.0,
     beta_backward: float = -1.0,
-    epsilon: float | torch.Tensor = 0.004,
+    epsilon: float | torch.Tensor = 0.0,
     mode: ModeType = "fast",
     use_kahan: bool = False,
 ) -> torch.Tensor:
@@ -1216,7 +1218,7 @@ def payload_point_normals(
     *,
     beta_forward: float = -1.0,
     beta_backward: float = -1.0,
-    epsilon: float | torch.Tensor = 0.004,
+    epsilon: float | torch.Tensor = 0.0,
     mode: ModeType = "fast",
     use_kahan: bool = False,
     adjoint_method: AdjointMethodType = "auto",
@@ -1275,7 +1277,7 @@ def winding_mesh_epsilon(
     grad_output: torch.Tensor,
     *,
     beta: float = -1.0,
-    epsilon: float | torch.Tensor = 0.004,
+    epsilon: float | torch.Tensor = 0.0,
     mode: ModeType = "fast",
 ) -> torch.Tensor:
     r"""Gradient w.r.t. ``epsilon`` ONLY for an indexed triangle mesh.
@@ -1311,7 +1313,7 @@ def winding_triangles_epsilon(
     grad_output: torch.Tensor,
     *,
     beta: float = -1.0,
-    epsilon: float | torch.Tensor = 0.004,
+    epsilon: float | torch.Tensor = 0.0,
     mode: ModeType = "fast",
 ) -> torch.Tensor:
     r"""Gradient w.r.t. ``epsilon`` ONLY for an explicit triangle soup.
@@ -1343,7 +1345,7 @@ def winding_point_normals_epsilon(
     grad_output: torch.Tensor,
     *,
     beta: float = -1.0,
-    epsilon: float | torch.Tensor = -1.0,
+    epsilon: float | torch.Tensor = 0.0,
     mode: ModeType = "fast",
 ) -> torch.Tensor:
     r"""Gradient w.r.t. ``epsilon`` ONLY for an oriented point cloud.

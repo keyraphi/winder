@@ -162,11 +162,9 @@ def _to_numpy(t: torch.Tensor) -> np.ndarray:
 
 
 def _scene_scale(positions: np.ndarray) -> float:
-    """Matches SceneNormalization::effective_extent(scene_bounds)."""
-    p = np.asarray(positions, dtype=np.float32)
-    extent = p.max(axis=0) - p.min(axis=0)
-    scale = float(extent.max())
-    return scale if scale > 1e-8 else 1.0
+    """World-space scale factor for epsilon (1.0 since epsilon is in world units)."""
+    _ = positions
+    return 1.0
 
 
 def _as_eps_tensor(eps_grad: Optional[torch.Tensor]) -> torch.Tensor:

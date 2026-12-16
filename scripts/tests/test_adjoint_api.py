@@ -78,16 +78,17 @@ def test_winding_field_geometry_gradients_matches_brute(n_points: int):
     )
     stream = _stream()
 
+    eps = winder.relative_epsilon(pts, 0.004)
     brute_grad = torch.empty((n_points, 2, 3), device="cuda")
     brute_eps = torch.empty(1, device="cuda")
     winder.brute_force_winding_number_grad_wrt_geometry_point_normal(
-        g_out, pts, nrms, q, brute_grad, brute_eps, stream=stream
+        g_out, pts, nrms, q, brute_grad, brute_eps, epsilon=eps, stream=stream
     )
 
     wf = winder.WindingField(pts, nrms, stream)
     fast_grad = torch.empty_like(brute_grad)
     fast_eps = torch.empty_like(brute_eps)
-    wf.geometry_gradients(g_out, q, fast_grad, fast_eps, stream=stream)
+    wf.geometry_gradients(g_out, q, fast_grad, fast_eps, epsilon=eps, stream=stream)
     torch.cuda.synchronize()
 
     dn_err = _rel_rms(fast_grad[:, 0, :], brute_grad[:, 0, :])
@@ -114,10 +115,11 @@ def test_winding_adjoint_methods_and_field_reuse(method: str, pass_field: bool):
     )
     stream = _stream()
 
+    eps = winder.relative_epsilon(pts, 0.004)
     brute_grad = torch.empty((n_points, 2, 3), device="cuda")
     brute_eps = torch.empty(1, device="cuda")
     winder.brute_force_winding_number_grad_wrt_geometry_point_normal(
-        g_out, pts, nrms, q, brute_grad, brute_eps, stream=stream
+        g_out, pts, nrms, q, brute_grad, brute_eps, epsilon=eps, stream=stream
     )
 
     wf = winder.WindingField(pts, nrms, stream) if pass_field else None
@@ -125,7 +127,7 @@ def test_winding_adjoint_methods_and_field_reuse(method: str, pass_field: bool):
     fast_grad = torch.empty_like(brute_grad)
     fast_eps = torch.empty_like(brute_eps)
     adj.point_normal_gradients(
-        pts, nrms, fast_grad, fast_eps, stream=stream, method=method, field=wf
+        pts, nrms, fast_grad, fast_eps, epsilon=eps, stream=stream, method=method, field=wf
     )
     torch.cuda.synchronize()
 
@@ -145,10 +147,11 @@ def test_exact_transpose_option_improves_dn_at_default_mode():
     )
     stream = _stream()
 
+    eps = winder.relative_epsilon(pts, 0.004)
     brute_grad = torch.empty((n_points, 2, 3), device="cuda")
     brute_eps = torch.empty(1, device="cuda")
     winder.brute_force_winding_number_grad_wrt_geometry_point_normal(
-        g_out, pts, nrms, q, brute_grad, brute_eps, stream=stream
+        g_out, pts, nrms, q, brute_grad, brute_eps, epsilon=eps, stream=stream
     )
 
     wf = winder.WindingField(pts, nrms, stream)
@@ -159,10 +162,10 @@ def test_exact_transpose_option_improves_dn_at_default_mode():
 
     # At moderate beta=2.5, rank-5 dL/dn should be substantially more accurate than exact_transpose (rank-3)
     wf.geometry_gradients(
-        g_out, q, grad_r5, eps_r5, beta=2.5, stream=stream, exact_transpose=False
+        g_out, q, grad_r5, eps_r5, beta=2.5, epsilon=eps, stream=stream, exact_transpose=False
     )
     wf.geometry_gradients(
-        g_out, q, grad_et, eps_et, beta=2.5, stream=stream, exact_transpose=True
+        g_out, q, grad_et, eps_et, beta=2.5, epsilon=eps, stream=stream, exact_transpose=True
     )
     torch.cuda.synchronize()
 

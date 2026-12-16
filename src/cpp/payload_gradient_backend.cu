@@ -310,10 +310,8 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
   CUDA_CHECK(cudaMallocAsync(&geometry_to_internal,
                              geometry_count * sizeof(uint32_t),
                              compute_stream));
-  SceneBounds scene_bounds;
   initializeMortonCodes(points, geometry_morton_codes, geometry_count,
-                        compute_stream, &scene_bounds);
-  float max_dim = SceneNormalization::effective_extent(scene_bounds);
+                        compute_stream, nullptr);
 
   thrust::sequence(compute_stream_policy, geometry_to_internal,
                    geometry_to_internal + geometry_count);
@@ -337,7 +335,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
     beta = GeometryTraits<PointNormal>::default_gradient_beta;
   }
   epsilon = std::max(0.F, epsilon);
-  float scene_scale = max_dim * m_norm.scale;
+  float scene_scale = m_norm.scale;
 
   uint32_t leaf_count = (m_query_count + LEAF_SIZE - 1) / LEAF_SIZE;
   uint32_t *global_counter;
@@ -411,10 +409,8 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
   CUDA_CHECK(cudaMallocAsync(&geometry_to_internal,
                              geometry_count * sizeof(uint32_t),
                              compute_stream));
-  SceneBounds scene_bounds;
   initializeMortonCodes(triangles, geometry_morton_codes, geometry_count,
-                        compute_stream, &scene_bounds);
-  float max_dim = SceneNormalization::effective_extent(scene_bounds);
+                        compute_stream, nullptr);
 
   thrust::sequence(compute_stream_policy, geometry_to_internal,
                    geometry_to_internal + geometry_count);
@@ -436,7 +432,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::evaluate(
     beta = GeometryTraits<Triangle>::default_gradient_beta;
   }
   epsilon = std::max(0.F, epsilon);
-  float scene_scale = max_dim * m_norm.scale;
+  float scene_scale = m_norm.scale;
 
   uint32_t leaf_count = (m_query_count + LEAF_SIZE - 1) / LEAF_SIZE;
   uint32_t *global_counter;
@@ -665,7 +661,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
     beta = GeometryTraits<PointNormal>::default_gradient_beta;
   }
   epsilon = std::max(0.F, epsilon);
-  const float scene_scale = sorted.max_dim * m_norm.scale;
+  const float scene_scale = m_norm.scale;
 
   const uint32_t leaf_count = (m_query_count + LEAF_SIZE - 1) / LEAF_SIZE;
   uint32_t *global_counter;
@@ -734,7 +730,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::payload_gradients(
     beta = GeometryTraits<Triangle>::default_gradient_beta;
   }
   epsilon = std::max(0.F, epsilon);
-  const float scene_scale = sorted.max_dim * m_norm.scale;
+  const float scene_scale = m_norm.scale;
 
   const uint32_t leaf_count = (m_query_count + LEAF_SIZE - 1) / LEAF_SIZE;
   uint32_t *global_counter;

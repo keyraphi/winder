@@ -108,10 +108,8 @@ def _rms(a: torch.Tensor, b: torch.Tensor) -> float:
 
 
 def _scene_scale(points: np.ndarray) -> float:
-    p = np.asarray(points, dtype=np.float32)
-    extent = p.max(axis=0) - p.min(axis=0)
-    scale = float(extent.max())
-    return scale if scale > 1e-8 else 1.0
+    _ = points
+    return 1.0
 
 
 def _current_stream() -> int:

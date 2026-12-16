@@ -46,14 +46,8 @@ auto brute_force_point_normal_impl(const float *points,
 
   CUDA_CHECK(cudaEventRecord(start, compute_stream));
 
-  float max_dim = 0.F;
-  if (epsilon > 0.F) {
-    SceneBounds scene_bounds =
-        computeSceneBounds(points_vec3, geometry_count, compute_stream);
-    max_dim = SceneNormalization::effective_extent(scene_bounds);
-  } else {
-    epsilon = 0.F;
-  }
+  epsilon = std::max(0.F, epsilon);
+  constexpr float max_dim = 1.F;
 
   compute_brute_force_point_normal(
       queries_vec3, points_vec3, normals_vec3,
@@ -125,14 +119,8 @@ auto brute_force_triangle_impl(const float *triangles_float,
   cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
 
   CUDA_CHECK(cudaEventRecord(start, compute_stream));
-  float max_dim = 0.F;
-  if (epsilon > 0.F) {
-    SceneBounds scene_bounds =
-        computeSceneBounds(triangles, geometry_count, compute_stream);
-    max_dim = SceneNormalization::effective_extent(scene_bounds);
-  } else {
-    epsilon = 0.F;
-  }
+  epsilon = std::max(0.F, epsilon);
+  constexpr float max_dim = 1.F;
 
   compute_brute_force_triangle(
       queries_vec3, triangles, static_cast<uint32_t>(query_count),
@@ -165,14 +153,8 @@ auto brute_force_point_normal_payload_impl(
 
   CUDA_CHECK(cudaEventRecord(start, compute_stream));
 
-  float max_dim = 0.F;
-  if (epsilon > 0.F) {
-    SceneBounds scene_bounds =
-        computeSceneBounds(points_vec3, geometry_count, compute_stream);
-    max_dim = SceneNormalization::effective_extent(scene_bounds);
-  } else {
-    epsilon = 0.F;
-  }
+  epsilon = std::max(0.F, epsilon);
+  constexpr float max_dim = 1.F;
 
   compute_brute_force_point_normal_with_payload(
       queries_vec3, points_vec3, normals_vec3, payload,
@@ -246,14 +228,8 @@ auto brute_force_payload_field_triangle_impl(
   cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
 
   CUDA_CHECK(cudaEventRecord(start, compute_stream));
-  float max_dim = 0.F;
-  if (epsilon > 0.F) {
-    SceneBounds scene_bounds =
-        computeSceneBounds(triangles, geometry_count, compute_stream);
-    max_dim = SceneNormalization::effective_extent(scene_bounds);
-  } else {
-    epsilon = 0.F;
-  }
+  epsilon = std::max(0.F, epsilon);
+  constexpr float max_dim = 1.F;
 
   compute_brute_force_triangle_with_payload(
       queries_vec3, triangles, payload, static_cast<uint32_t>(query_count),
@@ -287,14 +263,8 @@ auto brute_force_winding_number_gradients_wrt_point_normal_impl(
   // convert stream to cuda stream
   cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
 
-  float max_dim = 0.F;
-  if (epsilon > 0.F) {
-    SceneBounds scene_bounds =
-        computeSceneBounds(points_vec3, geometry_count, compute_stream);
-    max_dim = SceneNormalization::effective_extent(scene_bounds);
-  } else {
-    epsilon = 0.F;
-  }
+  epsilon = std::max(0.F, epsilon);
+  constexpr float max_dim = 1.F;
 
   CUDA_CHECK(cudaEventRecord(start, compute_stream));
 
@@ -333,14 +303,8 @@ auto brute_force_winding_number_gradients_wrt_queries_point_normal_impl(
 
   cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
 
-  float max_dim = 0.F;
-  if (epsilon > 0.F) {
-    SceneBounds scene_bounds =
-        computeSceneBounds(points_vec3, geometry_count, compute_stream);
-    max_dim = SceneNormalization::effective_extent(scene_bounds);
-  } else {
-    epsilon = 0.F;
-  }
+  epsilon = std::max(0.F, epsilon);
+  constexpr float max_dim = 1.F;
 
   compute_brute_force_winding_number_grad_wrt_queries_point_normals(
       grad_output, points_vec3, scaled_normals_vec3, queries_vec3,
@@ -368,14 +332,8 @@ auto brute_force_winding_number_gradients_wrt_triangle_impl(
 
   CUDA_CHECK(cudaEventRecord(start, compute_stream));
 
-  float max_dim = 0.F;
-  if (epsilon > 0.F) {
-    SceneBounds scene_bounds =
-        computeSceneBounds(triangles, geometry_count, compute_stream);
-    max_dim = SceneNormalization::effective_extent(scene_bounds);
-  } else {
-    epsilon = 0.F;
-  }
+  epsilon = std::max(0.F, epsilon);
+  constexpr float max_dim = 1.F;
 
   float *epsilon_gradients;
   CUDA_CHECK(cudaMallocAsync(&epsilon_gradients, geometry_count * sizeof(float),
@@ -408,14 +366,8 @@ auto brute_force_winding_number_gradients_wrt_queries_triangle_impl(
 
   cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
 
-  float max_dim = 0.F;
-  if (epsilon > 0.F) {
-    SceneBounds scene_bounds =
-        computeSceneBounds(triangles, geometry_count, compute_stream);
-    max_dim = SceneNormalization::effective_extent(scene_bounds);
-  } else {
-    epsilon = 0.F;
-  }
+  epsilon = std::max(0.F, epsilon);
+  constexpr float max_dim = 1.F;
 
   compute_brute_force_winding_number_grad_wrt_queries_triangles(
       grad_output, triangles, queries_vec3,
@@ -540,14 +492,8 @@ auto brute_force_payload_field_grad_wrt_payload_point_normal_impl(
 
   cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
 
-  float max_dim = 0.F;
-  if (epsilon > 0.F) {
-    SceneBounds scene_bounds =
-        computeSceneBounds(points_vec3, geometry_count, compute_stream);
-    max_dim = SceneNormalization::effective_extent(scene_bounds);
-  } else {
-    epsilon = 0.F;
-  }
+  epsilon = std::max(0.F, epsilon);
+  constexpr float max_dim = 1.F;
 
   compute_brute_force_payload_field_grad_wrt_payload_point_normal(
       queries_vec3, points_vec3, normals_vec3, grad_output,
@@ -607,14 +553,8 @@ auto brute_force_payload_field_grad_wrt_payload_triangle_impl(
 
   cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
 
-  float max_dim = 0.F;
-  if (epsilon > 0.F) {
-    SceneBounds scene_bounds =
-        computeSceneBounds(triangles, geometry_count, compute_stream);
-    max_dim = SceneNormalization::effective_extent(scene_bounds);
-  } else {
-    epsilon = 0.F;
-  }
+  epsilon = std::max(0.F, epsilon);
+  constexpr float max_dim = 1.F;
 
   compute_brute_force_payload_field_grad_wrt_payload_triangle(
       queries_vec3, triangles, grad_output, static_cast<uint32_t>(query_count),
@@ -640,14 +580,8 @@ auto brute_force_payload_field_grad_wrt_point_normal_impl(
 
   cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
 
-  float max_dim = 0.F;
-  if (epsilon > 0.F) {
-    SceneBounds scene_bounds =
-        computeSceneBounds(points_vec3, geometry_count, compute_stream);
-    max_dim = SceneNormalization::effective_extent(scene_bounds);
-  } else {
-    epsilon = 0.F;
-  }
+  epsilon = std::max(0.F, epsilon);
+  constexpr float max_dim = 1.F;
 
   float *epsilon_gradients;
   CUDA_CHECK(cudaMallocAsync(&epsilon_gradients, geometry_count * sizeof(float),
@@ -738,14 +672,8 @@ auto brute_force_payload_field_grad_wrt_triangle_impl(
 
   cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
 
-  float max_dim = 0.F;
-  if (epsilon > 0.F) {
-    SceneBounds scene_bounds =
-        computeSceneBounds(triangles, geometry_count, compute_stream);
-    max_dim = SceneNormalization::effective_extent(scene_bounds);
-  } else {
-    epsilon = 0.F;
-  }
+  epsilon = std::max(0.F, epsilon);
+  constexpr float max_dim = 1.F;
 
   float *epsilon_gradients;
   CUDA_CHECK(cudaMallocAsync(&epsilon_gradients, geometry_count * sizeof(float),
@@ -778,14 +706,8 @@ auto brute_force_payload_field_grad_wrt_queries_point_normal_impl(
 
   cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
 
-  float max_dim = 0.F;
-  if (epsilon > 0.F) {
-    SceneBounds scene_bounds =
-        computeSceneBounds(points_vec3, geometry_count, compute_stream);
-    max_dim = SceneNormalization::effective_extent(scene_bounds);
-  } else {
-    epsilon = 0.F;
-  }
+  epsilon = std::max(0.F, epsilon);
+  constexpr float max_dim = 1.F;
 
   compute_brute_force_payload_field_grad_wrt_queries_point_normal(
       grad_output, points_vec3, normals_vec3, payload, queries_vec3,
@@ -845,14 +767,8 @@ auto brute_force_payload_field_grad_wrt_queries_triangle_impl(
 
   cudaStream_t compute_stream = reinterpret_cast<cudaStream_t>(stream);
 
-  float max_dim = 0.F;
-  if (epsilon > 0.F) {
-    SceneBounds scene_bounds =
-        computeSceneBounds(triangles, geometry_count, compute_stream);
-    max_dim = SceneNormalization::effective_extent(scene_bounds);
-  } else {
-    epsilon = 0.F;
-  }
+  epsilon = std::max(0.F, epsilon);
+  constexpr float max_dim = 1.F;
 
   compute_brute_force_payload_field_grad_wrt_queries_triangle(
       grad_output, triangles, payload, queries_vec3,
