@@ -54,11 +54,11 @@
             <p class="text-xl md:text-2xl text-slate-300 font-light max-w-3xl mx-auto mb-4">
                 A Library for Fully Differentiable Fast Winding Number Fields on GPU
             </p>
-            <div class="max-w-2xl mx-auto mb-8 bg-amber-500/10 border border-amber-500/20 text-amber-200 text-xs md:text-sm rounded-lg p-3.5 flex items-start gap-3 text-left backdrop-blur-sm">
-                        <span class="text-amber-400 text-base leading-none mt-0.5 select-none">⚠️</span>
+            <div class="max-w-2xl mx-auto mb-8 bg-cyan-500/10 border border-cyan-500/25 text-cyan-100 text-xs md:text-sm rounded-lg p-3.5 flex items-start gap-3 text-left backdrop-blur-sm">
+                        <span class="text-cyan-400 text-base leading-none mt-0.5 select-none">⚡</span>
                         <div>
-                            <strong class="text-amber-400 font-semibold block mb-0.5 uppercase tracking-wider text-[11px]">Early Alpha &bull; Active Development</strong>
-                            Only the forward pass is implemented so far. The backward pass is currently under active research and engineering—please do not expect a finalized or production-stable product yet.
+                            <strong class="text-cyan-300 font-semibold block mb-0.5 uppercase tracking-wider text-[11px]">Full Forward &amp; Differentiable Backward Engine</strong>
+                            Supports GPU-accelerated forward and reverse-mode differentiation for winding numbers and per-primitive payload fields ($D \in [1, 128]$) with respect to queries, geometry, payloads, and scalar, per-primitive, or area-scaled regularization $\epsilon$, with native PyTorch, JAX, and TensorFlow bindings.
           </div>
         </div>
             <div class="text-sm md:text-base text-slate-400 font-medium mb-8">
@@ -253,6 +253,11 @@
           $$\Omega_t(x) = 2 \arctan\left(\frac{a \cdot (b \times c)}{\|a\|\|b\|\|c\| + (a \cdot b)\|c\| + (b \cdot
           c)\|a\| + (c \cdot a)\|b\|}\right)$$
         </div>
+        <p class="text-sm text-slate-600">
+          <strong>FP32 Cancellation-Free Denominator.</strong> When a query approaches an edge or lies nearly coplanar with the triangle, two of the unit rays $\hat{a} = a/\|a\|, \hat{b} = b/\|b\|, \hat{c} = c/\|c\|$ become nearly anti-parallel ($\hat{u} \cdot \hat{v} \approx -1$), causing the naive sum $1 + \hat{a}\!\cdot\!\hat{b} + \hat{b}\!\cdot\!\hat{c} + \hat{c}\!\cdot\!\hat{a}$ to suffer catastrophic cancellation in single precision. Winder selects the most anti-parallel ray pair $(\hat{u}, \hat{v})$ with remaining ray $\hat{w}$ and evaluates the algebraically identical, cancellation-free form
+          $$Q = \frac{1}{2}\|\hat{u} + \hat{v}\|^2 + (\hat{u} + \hat{v}) \cdot \hat{w},$$
+          preserving full FP32 accuracy across all solid angles without resorting to FP64 arithmetic.
+        </p>
         <p>
           With this we can compute the winding field for any triangle mesh. As an example we show the winding number field of a single triangle in the following video.
         </p>
@@ -346,202 +351,111 @@
                 negative. Left: Progressive cross-sectional scans. Right: Path-traced 3D volumetric field.
             </span>
         </div>
-        <h4 class="text-sm font-semibold uppercase tracking-wider text-slate-400 mt-8 mb-2">Singularity &amp; Boundary Regularization</h4>
+        <h4 class="text-sm font-semibold uppercase tracking-wider text-slate-400 mt-8 mb-2">Singularity &amp; Boundary Regularization (Point Clouds)</h4>
         <p class="mb-4">
             A fundamental issue with the classical formulation of the point dipole sum is its singular behavior: as a query point
             $x$ approaches a source point $p_i$, the denominator $\|p_i - x\|^3$ approaches zero, causing the evaluation to diverge
-            to infinity ($\pm \infty$). To resolve this and ensure smooth, continuous evaluations, we use the regularized potential
-            formulation proposed by
-            <a href="https://dl.acm.org/doi/10.1145/3687914" target="_blank" class="text-cyan-600 font-medium hover:underline">Chen et al.</a> 
-            This replaces the singular potential field with a smooth, regularized counterpart controlled by a spatial scale parameter $\epsilon$:
+            to infinity ($\pm \infty$). To resolve this and ensure smooth, continuous evaluations, Winder replaces the singular
+            dipole with a regularized counterpart controlled by a <strong>world-space</strong> length scale $\epsilon \ge 0$
+            (defaulting to $\epsilon = 0$ for the exact unregularized kernel; bounding-box-independent so shape optimization never
+            introduces hidden gradient leakage through scene bounds, with <code>winder.relative_epsilon(points, ratio)</code>
+            provided for convenience):
         </p>
 
         <div class="my-6 bg-slate-50 p-4 rounded-lg border border-slate-200 text-center equation-container">
-            $$\mathcal{W}_{\text{points},\epsilon}(x) = \frac{1}{4\pi} \sum_{i} \frac{(p_i - x) \cdot n_i}{\|p_i - x\|^3} S(t) a_i$$
+            $$\mathcal{W}_{\text{points},\epsilon}(x) = \frac{1}{4\pi} \sum_{i} \frac{(p_i - x) \cdot n_i}{\|p_i - x\|^3} S(t_i) a_i, \qquad t_i = \frac{\|p_i - x\|}{\epsilon_i}.$$
         </div>
 
         <p class="mb-4">
-            Where $t = \frac{\|p_i - x\|}{\epsilon}$ is a non-dimensional distance parameter, and $S(t)$ is a smooth regularization scaling modifier defined piecewise based on the proximity to the source point:
+            Winder supports two $C^2$ radial dipole regularization kernels via <code>dipole_kernel</code>, as well as
+            <strong>scalar</strong> $\epsilon$, general <strong>per-primitive</strong> arrays $\epsilon \in \mathbb{R}_{\ge 0}^N$,
+            and zero-extra-memory <strong>area-scaled</strong> radii $\epsilon_i = c\sqrt{a_i}$ (via <code>epsilon_area_scale</code>,
+            whose chain-rule gradients flow cleanly into both $n_i a_i$ and $c$):
         </p>
 
-        <div id="RegularizationModifier" class="my-6 bg-slate-50 p-4 rounded-lg border border-slate-200 text-sm space-y-4">
+        <div id="RegularizationModifier" class="my-6 bg-slate-50 p-4 rounded-lg border border-slate-200 text-sm space-y-5">
             <div>
-                <span class="text-xs font-mono text-slate-500 block mb-1">Regularization Modifier $S(t)$ (Our Formulation):</span>
-                $$S(t) = \begin{cases} 
-                    \frac{4}{3\sqrt{\pi}} t^3 & \text{for } t < 0.1 \quad \text{(Taylor Approximation)} \\ 
-                    \text{erf}(t) - \frac{2t}{\sqrt{\pi}} e^{-t^2} & \text{for } 0.1 \le t < 2.0 \\ 
-                    1.0 & \text{for } t \ge 2.0 \quad \text{(Standard Poisson)} 
+                <span class="text-xs font-mono text-slate-500 block mb-1">1. Default Gaussian Dipole (<code>dipole_kernel="gaussian"</code>, <a href="https://dl.acm.org/doi/10.1145/3687914" target="_blank" class="text-cyan-600 hover:underline">Chen et al.</a>, BVH band $4\epsilon_i$):</span>
+                $$S_G(t) = \begin{cases}
+                    \dfrac{4}{3\sqrt{\pi}} t^3 \left(1 - \dfrac{3}{5} t^2 + \dfrac{3}{14} t^4\right) & \text{for } t < 0.1 \quad \text{(5th-order Taylor)} \\[6pt]
+                    \mathrm{erf}(t) - \dfrac{2t}{\sqrt{\pi}} e^{-t^2} & \text{for } 0.1 \le t < 4.0 \\[6pt]
+                    1.0 & \text{for } t \ge 4.0 \quad \text{(Exact Free-Space Dipole)}
                 \end{cases}$$
+                <p class="text-xs text-slate-500 mt-1">
+                    Extending the cutoff to $t = 4.0$ makes the truncation jump $1 - S_G(4) \approx 5.1 \times 10^{-7}$ negligible in FP32, while the 5th-order small-$t$ expansion eliminates discontinuity at $t = 0.1$.
+                </p>
+            </div>
+            <hr class="border-slate-200" />
+            <div>
+                <span class="text-xs font-mono text-slate-500 block mb-1">2. Opt-in Compact-Support Dipole (<code>dipole_kernel="compact"</code>, BVH band $\epsilon_i$):</span>
+                $$S_K(t) = \begin{cases}
+                    \dfrac{35}{8} t^3 - \dfrac{21}{4} t^5 + \dfrac{15}{8} t^7 & \text{for } t < 1.0 \\[6pt]
+                    1.0 & \text{for } t \ge 1.0 \quad \text{(Exact Free-Space Dipole)}
+                \end{cases}$$
+                <p class="text-xs text-slate-500 mt-1">
+                    Derived by exact radial integration of the $C^2$ compact kernel $K_\epsilon(r) = \frac{105}{32\pi\epsilon^3}(1 - r^2/\epsilon^2)_+^2$ (matching the triangle convolution kernel below). Its polynomial coefficients are exact dyadic floats (zero <code>erff</code>/<code>expf</code> calls), and its 4&times; tighter BVH regularization band ($R + \epsilon$ vs. $R + 4\epsilon$) delivers <strong>4&times;&ndash;15&times; faster</strong> evaluation at equal $\epsilon$ (and <strong>2.7&times;&ndash;4.6&times; faster</strong> at matched RMS width $\epsilon_K = \sqrt{9/2}\,\epsilon_G \approx 2.12\,\epsilon_G$) for moderate-to-large smoothing scales.
+                </p>
             </div>
         </div>
-      <h3 class="text-md font-bold uppercase tracking-wider text-slate-400 mt-8 mb-2">Singularity &amp; Boundary Regularization for Triangle Soups</h3>
+      <h3 class="text-md font-bold uppercase tracking-wider text-slate-400 mt-8 mb-2">Singularity &amp; Boundary Regularization for Triangle Soups (<code>RegCompactConv</code>)</h3>
       <p>
-      The Van Oosterom–Strackee formula above is well-defined for any query $x$ that is not <b>on</b> the triangle, but its analytic
-          derivatives degenerate whenever $x$ approaches a vertex or an edge of the triangle. Writing the contribution of a single
-          triangle $T = (v_0, v_1, v_2)$ in terms of the vertex vectors
-          $a = v_0 - x$, $b = v_1 - x$, $c = v_2 - x$ and the two abbreviations
+          The raw Van Oosterom–Strackee solid angle $w_T(x) = \frac{1}{4\pi}\Omega_T(x)$ has a unit jump across the interior of
+          triangle $T = (v_0, v_1, v_2)$ and a $1/d$ derivative singularity along its edges and vertices. Heuristic modifications
+          to the denominator or edge lengths (such as Plummer softening or angular bumps) break the divergence-free solid-angle
+          structure and can cause artificial field overshoot ($|\mathcal{W}| > 1$) on thin shells or curved meshes as $\epsilon$ grows.
+      </p>
+      <p>
+          Instead, Winder regularizes triangle soups by <strong>exact 3D spatial convolution</strong> of the sharp winding number
+          field with the radially symmetric, normalized, $C^2$ compact-support mollifier $K_\epsilon$:
       </p>
       <div class="my-6 bg-slate-50 p-4 rounded-lg border border-slate-200 text-center equation-container">
-          $$N = a \cdot (b \times c), \qquad
-            D = \|a\|\|b\|\|c\| + (a\cdot b)\|c\| + (b\cdot c)\|a\| + (c\cdot a)\|b\|,$$
+          $$w_{T,\epsilon}(x) = (w_T * K_\epsilon)(x) = \int_{\mathbb{R}^3} w_T(x - y) \, K_\epsilon(\|y\|)\,dy, \qquad
+            K_\epsilon(r) = \frac{105}{32\pi \epsilon^3}\left(1 - \frac{r^2}{\epsilon^2}\right)_+^2.$$
       </div>
       <p>
-          the winding number contribution is $w_T(x) = \frac{1}{2\pi}\arctan(N/D)$ and the vertex gradient follows from the quotient rule:
-      </p>
-      <div class="my-6 bg-slate-50 p-4 rounded-lg border border-slate-200 text-center equation-container">
-          $$\frac{\partial w_T}{\partial v_k}
-            = \frac{1}{2\pi \cdot \left(N^2+D^2\right)} \cdot \left(
-              D \, \dfrac{\partial N}{\partial v_k} - N \, \dfrac{\partial D}{\partial v_k}\right).$$
-      </div>
-
-      <p>
-      The denominator $N^2 + D^2$ vanishes — and the gradient diverges — whenever $N$ and $D$ are <b>simultaneously</b> zero. This
-          occurs in exactly two geometric configurations:
-      </p>
-
-      <ul class="list-disc list-inside space-y-3 text-sm text-slate-600 pl-2 my-4">
-          <li>
-              <strong>Vertex singularity.</strong> As the query $x$ approaches a triangle vertex, the corresponding vertex vector
-              shrinks to zero: say $\|a\| \to 0$. Every term of $N$ contains at least one power of $\|a\|$ (either via the
-              triple product or via one of the normalized cross products), and every term of $D$ likewise carries at least one
-              factor of $\|a\|$. Both quantities therefore vanish together, $N \sim \|a\|$ and $D \sim \|a\|$, and
-              the ratio $(D\,\partial N - N\,\partial D)/(N^2 + D^2)$ diverges as $\|a\|^{-1}$.
-          </li>
-          <li>
-              <strong>Edge singularity.</strong> If $x$ lies anywhere on the edge $\overline{v_0 v_1}$, the vectors $a$ and $b$
-              become anti-parallel, $a = -\lambda\,b$ for some $\lambda > 0$. The triple product
-              $N = a \cdot (b \times c)$ then vanishes identically, and substituting $a = -\lambda b$ into $D$ makes its four
-              summands pair up into two equal-and-opposite contributions:
-              $$\begin{aligned}
-              D &= \lambda \|b\|^2 \|c\| - \lambda \|b\|^2 \|c\|
-                 + \lambda \|b\| (b\cdot c) - \lambda \|b\| (b\cdot c) = 0.
-              \end{aligned}$$
-              Once again the derivative blows up.
-          </li>
-      </ul>
-
-      <p>
-      The winding <b>value</b> $w_T$ itself stays finite in both configurations (it has a well-defined limit depending on the
-          direction of approach), but the gradient does not. On top of this, $w_T$ has a genuine finite jump of $+1$ across the
-          <b>interior</b> of the triangle — the discontinuity that encodes the “inside / outside” property of the field — so a
-          regularization must inevitably modify the winding value in a narrow band around the triangle boundary. The design goal is
-          therefore not to preserve the raw formula everywhere, but to replace it with a forward function that
-          <strong>(a)</strong> equals the raw formula away from the singularity,
-          <strong>(b)</strong> is bounded everywhere, and
-          <strong>(c)</strong> has a finite, continuous gradient across all of $\mathbb{R}^3$.
-      </p>
-
-      <p>
-          Winder resolves this by modifying the <em>forward function only</em>. The gradient pass documented in Section 5.2 then
-          differentiates the regularized forward expression and introduces no additional mechanism. The modification runs in two
-          stages.
-      </p>
-
-      <h4 class="text-sm font-bold text-slate-700 tracking-wide uppercase mt-4">Stage 1 — Edge Length Regularization</h4>
-      <p>
-          Each raw edge length $\|a\|, \|b\|, \|c\|$ is replaced by a scalar $r(s)$ selected by the runtime <code>reg_mode</code>
-          flag:
-      </p>
-
-      <div class="overflow-x-auto my-4 border border-slate-200 rounded-md">
-          <table class="min-w-full divide-y divide-slate-200 text-left text-xs">
-              <thead class="bg-slate-100 font-mono text-slate-600">
-                  <tr>
-                      <th class="px-3 py-2">Mode</th>
-                      <th class="px-3 py-2">$r(s)$</th>
-                      <th class="px-3 py-2">Behaviour near $s = 0$</th>
-                  </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-200 font-mono text-slate-700 bg-white">
-                  <tr>
-                      <td class="px-3 py-2 font-sans font-bold text-slate-900">sharp</td>
-                      <td class="px-3 py-2">$s$</td>
-                      <td class="px-3 py-2 font-sans">exact, gradient singular</td>
-                  </tr>
-                  <tr>
-                      <td class="px-3 py-2 font-sans font-bold text-slate-900">plummer</td>
-                      <td class="px-3 py-2">$\sqrt{s^2 + \epsilon^2}$</td>
-                      <td class="px-3 py-2 font-sans">smooth everywhere, linear at $s = 0$</td>
-                  </tr>
-                  <tr>
-                      <td class="px-3 py-2 font-sans font-bold text-slate-900">compact</td>
-                      <td class="px-3 py-2">$\epsilon \, g(s/\epsilon)$</td>
-                      <td class="px-3 py-2 font-sans">identity for $s \ge 2\epsilon$, polynomial below</td>
-                  </tr>
-              </tbody>
-          </table>
-      </div>
-
-      <p>
-          The compact profile $g$ is a $C^2$ piecewise polynomial in $t = s/\epsilon$:
-      </p>
-      <div class="my-6 bg-slate-50 p-4 rounded-lg border border-slate-200 text-center equation-container">
-          $$g(t) = \begin{cases}
-              1 + A_2 t^2 + A_4 t^4 & t \le 1 \\[2pt]
-              V + S u + C u^2 + D u^3, \quad u = t - 1 & 1 < t \le 2 \\[2pt]
-              t & t > 2
-          \end{cases}$$
-      </div>
-      <p>
-          with the constants $A_2, A_4, V, S, C, D$ fixed so that $g$ and its first two derivatives agree at $t = 1$ and $t = 2$
-          (see <code>geometry.h</code> for the exact values). At $t > 2$ the compact profile reduces to the raw length $s = |a|$
-          exactly, so the modification is invisible for well-separated geometry. At $\epsilon = 0$ both Plummer and Compact fall
-          back to the Sharp variant.
-      </p>
-
-      <h4 class="text-sm font-bold text-slate-700 tracking-wide uppercase mt-6">Stage 2 — Angular Bump</h4>
-      <p>
-          After edge-length regularization, define the normalized numerator and denominator
-      </p>
-      <div class="my-6 bg-slate-50 p-4 rounded-lg border border-slate-200 text-center equation-container">
-          $$P = \frac{a \cdot (b \times c)}{r_a r_b r_c}, \qquad
-            Q = 1 + \frac{a \cdot b}{r_a r_b} + \frac{a \cdot c}{r_a r_c} + \frac{b \cdot c}{r_b r_c}.$$
-      </div>
-      <p>
-          Far from the triangle these are simply the raw $N/(|a||b||c|)$ and $D/(|a||b||c|)$, and $w_T = \frac{1}{2\pi}\mathrm{atan2}(P, Q)$.
-          But on the triangle <b>interior</b>, $P \to 0$ and $Q \to 0$ simultaneously and the arctangent becomes $0/0$.
-          Winder circumvents this by shifting both $P$ and $Q$ by a common scalar $c$ before evaluating the arctangent:
-      </p>
-      <div class="my-6 bg-slate-50 p-4 rounded-lg border border-slate-200 text-center equation-container">
-          $$\begin{aligned}
-              u &= \frac{P^2 + Q^2}{\epsilon^2} \\[2pt]
-              \mathsf{bump}(u) &= 1 - t^2 (3 - 2t), \qquad t = \mathrm{clamp}\!\left(\tfrac{4}{3}\bigl(u - \tfrac{1}{4}\bigr),\, 0,\, 1\right) \\[2pt]
-              c &= \frac{\epsilon}{\sqrt{2}} \, \mathsf{bump}(u) \\[2pt]
-              w_T(x) &= \frac{1}{2\pi} \, \mathrm{atan2}\!\bigl(P + c, \; Q + c\bigr).
-          \end{aligned}$$
-      </div>
-      <p>
-          The bump profile satisfies $\mathsf{bump}(u) = 1$ for $u \le 1/4$, falls to zero over $u \in [1/4, 1]$, and is exactly zero
-          for $u \ge 1$. The behaviour of the shift is therefore:
+          Because $K_\epsilon \ge 0$ integrates to $1$ over the ball $B_\epsilon(0)$ and vanishes identically for $r \ge \epsilon$,
+          this construction automatically guarantees four fundamental properties:
       </p>
       <ul class="list-disc list-inside space-y-2 text-sm text-slate-600 pl-2 my-4">
           <li>
-              <strong>Far from the singularity</strong> ($P^2 + Q^2 > \epsilon^2$): $c = 0$ and $w_T$ recovers the raw
-              Van Oosterom–Strackee value exactly.
+              <strong>Strict maximum principle ($[0, 1]$ preservation):</strong> For any closed mesh, $0 \le \mathcal{W}_\epsilon(x) \le 1$
+              everywhere—eliminating the overshoot/inflation artifacts of heuristic edge softening even on thin walls and large $\epsilon$.
           </li>
           <li>
-              <strong>Very close to the singularity</strong> ($P^2 + Q^2 < \epsilon^2/4$): $c = \epsilon/\sqrt{2}$ and the pair
-              $(P, Q)$ is displaced off the origin. In particular,
-              $(P+c)^2 + (Q+c)^2 \ge \epsilon^2/2$, so the denominator of the gradient is bounded below by a positive constant.
+              <strong>Exact outside the $\epsilon$-band:</strong> Because $w_T$ is harmonic away from $T$ and $K_\epsilon$ is radially symmetric,
+              the mean-value property of harmonic functions implies $w_{T,\epsilon}(x) \equiv w_T(x)$ <em>identically</em> whenever
+              $\mathrm{dist}(x, T) \ge \epsilon$.
           </li>
           <li>
-              <strong>In the transition band</strong>: $c$ varies smoothly, so its derivative with respect to $P$ and $Q$ and
-              therefore with respect to the vertex positions is well-defined and finite.
+              <strong>$C^2$ global smoothness:</strong> $w_{T,\epsilon}$ is bounded and twice continuously differentiable in $x$,
+              in all three vertices $(v_0, v_1, v_2)$, and in $\epsilon$ across all of $\mathbb{R}^3$, including on triangle interiors,
+              edges, and vertices.
+          </li>
+          <li>
+              <strong>Exact closed-form 1D reduction:</strong> Decomposing the triangle in its local orthonormal frame
+              $(x_\parallel, z)$ with signed plane height $z = (x - v_0)\cdot \hat{n}$ and decomposing the smoothed solid angle via
+              Green's / Gauss's theorem reduces the 3D convolution to an exact sum over the three directed triangle edges clipped to
+              the 2D intersection disk of radius $\rho = \sqrt{\epsilon^2 - z^2}$:
           </li>
       </ul>
+      <div class="my-6 bg-slate-50 p-4 rounded-lg border border-slate-200 text-center equation-container">
+          $$w_{T,\epsilon}(x) = w_T(x) + \Delta w_{T,\epsilon}(x), \qquad
+            \Delta w_{T,\epsilon}(x) = \underbrace{\bigl(\tfrac{1}{2}\operatorname{sgn}(z) - H_\epsilon(z)\bigr)\,\mathbf{1}_{x_\parallel \in T}}_{\text{signed plane-crossing mollification}}
+            \;+\; \frac{1}{4\pi} \sum_{e \in \partial T} \int_{e \cap D_\rho(x_\parallel)} \!\!\!\Phi_\epsilon(\|p - x\|, z)\,d\theta_e,$$
+      </div>
       <p>
-          Shifting <em>both</em> $P$ and $Q$ by the same $c$ is essential. If only the numerator were shifted, the argument
-          $(P+c)/Q$ would still diverge as $Q \to 0$; shifting both preserves a bounded ratio along the entire approach to the
-          singularity, and the resulting $w_T$ is continuous (and in fact $C^1$) in the vertex positions.
+          where $H_\epsilon(z) = \frac{1}{2} + \frac{15}{16}\zeta - \frac{5}{8}\zeta^3 + \frac{3}{16}\zeta^5$ ($\zeta = \mathrm{clamp}(z/\epsilon, -1, 1)$)
+          is the exact 1D slab integral of $K_\epsilon$, and every edge integral evaluates in closed form via elementary algebraic
+          and $\arctan$ primitives (with no numerical quadrature). Just like point clouds, triangle soups support scalar $\epsilon$,
+          general per-primitive arrays $\epsilon \in \mathbb{R}_{\ge 0}^N$, and area-scaled $\epsilon_i = c\sqrt{A_i}$
+          (via <code>epsilon_area_scale</code>).
       </p>
-
       <p class="mt-4 p-3 bg-cyan-50/60 rounded-lg border border-cyan-200/80 text-sm text-slate-700">
-          <strong>Summary of the forward pass for one triangle.</strong>
-          Given the query $x$, the vertices $v_0, v_1, v_2$ and the regularization parameters $(\epsilon, \texttt{reg_mode})$,
-          the forward function is evaluated as: (1) form $a, b, c$; (2) regularize each edge length via $r(\cdot)$;
-          (3) compute $P$ and $Q$ from the regularized lengths; (4) shift both by $c$; (5) return
-          $\frac{1}{2\pi}\mathrm{atan2}(P+c,\, Q+c)$. This composition is $C^1$ in $v_0, v_1, v_2$ and in $\epsilon$ across
-          all of $\mathbb{R}^3$, and it is the object that Section 5.2 differentiates.
+          <strong>Summary of the regularized triangle forward pass (<code>RegCompactConv</code>).</strong>
+          If $\epsilon_i = 0$ or the query lies outside the $\epsilon_i$-ball of triangle $T_i$, Winder evaluates only the exact,
+          cancellation-free Van Oosterom–Strackee solid angle. Inside the $\epsilon_i$-band, it evaluates the exact closed-form
+          3D convolution $w_{T,\epsilon} = w_T * K_\epsilon$ over the clipped edges—yielding a strictly monotone, $C^2$-smooth field
+          whose exact Biot–Savart and Reynolds-transport derivatives are detailed in Section 5.2.
       </p>
     </div>
 </section>
@@ -635,20 +549,64 @@
                       class="text-cyan-600 font-medium hover:underline">Barill et al. (2018)</a>.
                 </p>
 
-                <h4 class="text-sm font-bold text-slate-700 tracking-wide uppercase mt-6">"Far Field" definition</h4>
+                <h4 class="text-sm font-bold text-slate-700 tracking-wide uppercase mt-6">"Far Field" Opening Criterion (Barill et al. Convention)</h4>
                 <p>
-                  To compute the winding number of a set of queries the constructed tree is traversed by all queries. The entire contribution of
-                  branches that are identified as "Far Field" are computed using the tailor expansion shown above with the coefficients stored in the current node.
-                  To determine that for a given query $q$ a node is in the far field, each node stores its center of mass $\tilde{p}$ and the maximum distance $\tilde{r}$ of
-                  any contained geometry element to that center of mass.
-                  The sub-tree represented by the node is considered "Far Field" w.r.t. $q$ if:
+                  To compute the winding number of a set of queries, every query traverses the BVH8 hierarchy in parallel. The entire contribution of
+                  any subtree identified as "Far Field" is evaluated in $\mathcal{O}(1)$ using the Taylor expansion above with the multipole moments cached in that node.
+                  Each node stores its center of mass $\tilde{p}$ and bounding radius $R$ (the maximum distance from $\tilde{p}$ to any contained primitive).
+                  Following the standard Barnes–Hut / <a href="https://dl.acm.org/doi/10.1145/3197517.3201337" target="_blank" class="text-cyan-600 font-medium hover:underline">Barill et al. (2018)</a>
+                  convention, a node is accepted as <strong>Far Field</strong> with respect to query $q$ if and only if:
                 </p>
                 <div class="my-6 bg-slate-50 p-4 rounded-lg border border-slate-200 text-center equation-container">
-                  $$\|q-\tilde{r}\|_2 < \beta\cdot\tilde{r}$$
+                  $$\|q - \tilde{p}\|_2 > \max\!\bigl(\beta \cdot R,\; R + b_{\text{reg}}\bigr)$$
                 </div>
                 <p>
-                  $\beta$ is a hyper parameter that can be set by the user to tune how aggressive the algorithm approximates sub-trees. Larger $\beta$ lead to preciser, but slower results.
+                  Here $\beta$ is the user-tunable accuracy parameter (larger $\beta$ opens more nodes for higher accuracy; smaller $\beta$ is faster)
+                  and $b_{\text{reg}}$ is the node's regularization band ensuring that any query inside the regularization support of a contained
+                  primitive is never approximated by the unregularized far-field Taylor expansion:
                 </p>
+                <ul class="list-disc list-inside space-y-1.5 text-sm text-slate-600 pl-2 my-3">
+                  <li><strong>Unregularized ($\epsilon = 0$):</strong> $b_{\text{reg}} = 0$.</li>
+                  <li><strong>Triangles (<code>RegCompactConv</code>) &amp; Compact Dipoles (<code>dipole_kernel="compact"</code>):</strong> $b_{\text{reg}} = \epsilon_{\max,\text{node}}$ (exact support radius).</li>
+                  <li><strong>Gaussian Dipoles (<code>dipole_kernel="gaussian"</code>):</strong> $b_{\text{reg}} = 4\,\epsilon_{\max,\text{node}}$ (where $1 - S_G(4) \approx 5.1 \times 10^{-7}$).</li>
+                  <li><strong>Per-primitive / Area-scaled $\epsilon_i$:</strong> A bottom-up M2M side array propagates $\epsilon_{\max,\text{node}} = \max_{i \in \text{node}} \epsilon_i$ without enlarging the cache-aligned 32-byte <code>BVH8Node</code> struct.</li>
+                </ul>
+                <p class="text-sm">
+                  The same opening criterion applies uniformly across forward, query-gradient, reversed-adjoint, and two-stage-adjoint traversals.
+                  Winder provides empirically calibrated default $\beta$ values for every pass:
+                </p>
+                <div class="overflow-x-auto my-4 border border-slate-200 rounded-md">
+                  <table class="min-w-full divide-y divide-slate-200 text-left text-xs">
+                    <thead class="bg-slate-100 font-mono text-slate-600">
+                      <tr>
+                        <th class="px-3 py-2">Primitive Type</th>
+                        <th class="px-3 py-2">Forward $\beta$</th>
+                        <th class="px-3 py-2">Query Grad $\beta$</th>
+                        <th class="px-3 py-2">Reversed Adjoint $\beta$</th>
+                        <th class="px-3 py-2">Two-Stage Adjoint $\beta$</th>
+                        <th class="px-3 py-2">Two-Stage Payload $\beta$</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-200 font-mono text-slate-700 bg-white">
+                      <tr>
+                        <td class="px-3 py-2 font-sans font-bold text-slate-900">Triangle</td>
+                        <td class="px-3 py-2">2.0</td>
+                        <td class="px-3 py-2">2.5</td>
+                        <td class="px-3 py-2">3.3</td>
+                        <td class="px-3 py-2">&mdash;</td>
+                        <td class="px-3 py-2">&mdash;</td>
+                      </tr>
+                      <tr>
+                        <td class="px-3 py-2 font-sans font-bold text-slate-900">PointNormal</td>
+                        <td class="px-3 py-2">2.3</td>
+                        <td class="px-3 py-2">3.3</td>
+                        <td class="px-3 py-2">4.5</td>
+                        <td class="px-3 py-2">5.0</td>
+                        <td class="px-3 py-2">6.5</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
 
                 <h4 class="text-sm font-bold text-slate-700 tracking-wide uppercase mt-6">Complexity</h4>
                 <p>
@@ -936,22 +894,25 @@
               <div class="my-4 bg-slate-50 p-4 rounded-lg border border-slate-200 text-sm space-y-4">
                   <div>
                       <span class="text-xs font-mono text-slate-500 block">Regularized Green's Function Gradient ($\nabla G_\epsilon \in \mathbb{R}^3$):</span>
-                      $$\nabla G_\epsilon(r) = \begin{cases} -\frac{r}{4\pi \|r\|^3} S(t) & \text{for } t \ge 0.1 \\ -\frac{r}{3\pi^{1.5}\epsilon^3} & \text{for } t < 0.1 \end{cases}$$
+                      $$\nabla G_\epsilon(r) = -\frac{r}{4\pi \|r\|^3} S(t) = -K_\epsilon(\|r\|)\, r$$
                   </div>
                   <hr class="border-slate-200" />
                   <div>
                       <span class="text-xs font-mono text-slate-500 block">Regularized Spatial Hessian Matrix ($\mathbf{H}_{G,\epsilon} \in \mathbb{R}^{3 \times 3}$):</span>
-                      $$\mathbf{H}_{G,\epsilon}(r) = \begin{cases} \left( \frac{3 K_\epsilon - R_\epsilon}{\|r\|^2} \right) r r^T - K_\epsilon \mathbf{I} & \text{for } t \ge 0.1 \\ -\frac{1}{3\pi^{1.5}\epsilon^3} \mathbf{I} & \text{for } t < 0.1 \end{cases}$$
+                      $$\mathbf{H}_{G,\epsilon}(r) = \left( \frac{3 K_\epsilon - R_\epsilon}{\|r\|^2} \right) r r^T - K_\epsilon \mathbf{I}$$
                       <div class="text-xs text-slate-500 mt-3 space-y-1.5">
-                          <p>where $\mathbf{I}$ is the $3 \times 3$ identity matrix, and the underlying scalar kernel components are partitioned
-                            into range-specific definitions:</p>
+                          <p>where $\mathbf{I}$ is the $3 \times 3$ identity matrix, and the scalar kernel components $(K_\epsilon, R_\epsilon)$ are defined for each dipole kernel:</p>
                       </div>
-                          <div class="bg-slate-100 p-2 rounded font-mono text-[11px] text-slate-600 space-y-1">
-                              $$K_\epsilon = \begin{cases} \frac{S(t)}{4\pi \|r\|^3} & \text{for } t < 2.0 \\ \frac{1}{4\pi \|r\|^3} & \text{for } t \ge 2.0 \end{cases}$$
-                              $$R_\epsilon = \begin{cases} \frac{e^{-t^2}}{\pi^{1.5}\epsilon^3} & \text{for } t < 2.0 \\ 0 & \text{for } t \ge 2.0 \end{cases}$$
+                          <div class="bg-slate-100 p-2.5 rounded font-mono text-[11px] text-slate-600 space-y-2 mt-2">
+                              <span class="font-sans font-semibold text-slate-700 block">Gaussian Dipole (<code>dipole_kernel="gaussian"</code>, cutoff $t_{\max} = 4.0$):</span>
+                              $$K_\epsilon = \begin{cases} \frac{1}{3\pi^{1.5}\epsilon^3}\!\left(1 - \frac{3}{5}t^2 + \frac{3}{14}t^4\right) & t < 0.1 \\ \frac{S_G(t)}{4\pi \|r\|^3} & 0.1 \le t < 4.0 \\ \frac{1}{4\pi \|r\|^3} & t \ge 4.0 \end{cases}, \qquad
+                                R_\epsilon = \begin{cases} \frac{e^{-t^2}}{\pi^{1.5}\epsilon^3} & t < 4.0 \\ 0 & t \ge 4.0 \end{cases}$$
+                              <span class="font-sans font-semibold text-slate-700 block pt-2 border-t border-slate-200">Compact Dipole (<code>dipole_kernel="compact"</code>, cutoff $t_{\max} = 1.0$):</span>
+                              $$K_\epsilon = \begin{cases} \frac{1}{4\pi\epsilon^3}\!\left(\frac{35}{8} - \frac{21}{4}t^2 + \frac{15}{8}t^4\right) & t < 1.0 \\ \frac{1}{4\pi \|r\|^3} & t \ge 1.0 \end{cases}, \qquad
+                                R_\epsilon = \begin{cases} \frac{105}{32\pi\epsilon^3}\left(1 - t^2\right)^2 & t < 1.0 \\ 0 & t \ge 1.0 \end{cases}$$
                           </div>
                       </div>
-                          <p class="pt-1 text-[11px] italic">Note: For $t \ge 2.0$, the regularization modifier $S(t) \to 1.0$ and the evaluation smoothly transitions back to standard free-space behavior.</p>
+                          <p class="pt-1 text-[11px] italic">Note: For $t \ge t_{\max}$ ($4.0$ for Gaussian, $1.0$ for Compact), $S(t) = 1$ and $R_\epsilon = 0$, recovering the exact free-space harmonic dipole and Hessian. Both kernels are $C^2$ continuous across $r = 0$ and $r = t_{\max}\epsilon$.</p>
                       </div>
                   </div>
 
@@ -1009,10 +970,8 @@
               </div>
               <div>
               <span class="text-[11px] text-slate-500 block italic leading-normal">
-                  Note: These formulations are well-defined everywhere except at singular boundaries (such as directly on the triangle's
-                  edges or vertices) where the denominator vanishes ($|D| < 10^{-12}$). In the forward pass, this condition corresponds to
-                    a boundary discontinuity where a constant value of $0.5$ is returned; consequently, the gradient is explicitly set to
-                    $0$ in this case.
+                  Note: These unregularized ($\epsilon = 0$) formulations are well-defined everywhere except at singular boundaries (directly on a triangle's
+                  edges or vertices) where $N^2 + D^2 = 0$; for $\epsilon > 0$, the exact <code>RegCompactConv</code> derivatives in Section 5.2 remain $C^1$-smooth and finite everywhere.
               </span>
               </div>
 
@@ -1153,6 +1112,46 @@
                   backward computational pass strictly to a highly efficient execution complexity of $\mathcal{O}((M + N) \log M)$,
                   which natively accounts for the initial $\mathcal{O}(M)$ tree construction overhead.
               </p>
+
+              <h3 class="text-lg font-semibold text-slate-800 mt-8 mb-2">5. Per-Primitive Payload Fields &amp; Two-Stage Harmonic Adjoints</h3>
+              <p>
+                  Beyond scalar occupancy, Winder supports arbitrary <strong>vector-valued per-primitive payload fields</strong>
+                  (double-layer potentials) over both triangle meshes and oriented point clouds. Assigning each primitive $i$ an
+                  arbitrary feature vector $v_i \in \mathbb{R}^D$ (with $D \in [1, 128]$, e.g., boundary temperatures, RGB textures,
+                  surface displacements, or neural latent codes), Winder evaluates the harmonic boundary-value extension:
+              </p>
+              <div class="my-6 bg-slate-50 p-4 rounded-lg border border-slate-200 text-center equation-container">
+                  $$\mathcal{F}(x) = \sum_{i=1}^{N} w_i(x) \, v_i \in \mathbb{R}^D, \qquad
+                    \Delta \mathcal{F}(x) = 0 \text{ away from } \partial \Omega.$$
+              </div>
+              <p>
+                  Because each channel $d \in \{1, \dots, D\}$ is linear in the same solid-angle or dipole kernel $w_i(x)$,
+                  all $D$ channels share a single BVH8 topology and traversal. Each node stores $D$-channel Taylor moments
+                  $(A^{(d)}_1, A^{(d)}_2, A^{(d)}_3)$ computed via a single bottom-up M2M pass; updating payloads without moving
+                  geometry only refreshes the payload moments without rebuilding the BVH. The backward pass exposes full exact
+                  gradients with respect to <strong>payloads</strong> ($\partial \mathcal{L} / \partial v_i$),
+                  <strong>geometry</strong> ($\partial \mathcal{L} / \partial p_i$, $\partial \mathcal{L} / \partial m_i$,
+                  $\partial \mathcal{L} / \partial v_{i,k}$), <strong>queries</strong> ($\partial \mathcal{L} / \partial x_j$),
+                  and <strong>regularization</strong> ($\partial \mathcal{L} / \partial \epsilon$).
+              </p>
+
+              <div class="my-5 bg-cyan-50/60 p-4 rounded-lg border border-cyan-200/80 text-sm text-slate-700 space-y-2">
+                  <strong class="text-cyan-950 block">Two-Stage Harmonic Adjoint (<code>adjoint_method="twostage"</code> / <code>"auto"</code>)</strong>
+                  <p>
+                      The reversed query-tree adjoint scales as $\mathcal{O}((N + M) \log M)$, which is ideal when $M \gtrsim N$,
+                      but builds a new query tree every backward call and slows down when $N \gg M$ (e.g., optimizing millions of
+                      surface primitives from sparse sensor queries). For point clouds, Winder also implements an
+                      <strong>$\mathcal{O}(M \log N + N)$ two-stage adjoint</strong> that reuses the existing geometry BVH8:
+                  </p>
+                  <ol class="list-decimal list-inside space-y-1 pl-1">
+                      <li><strong>Query-to-Node Accumulation (M2L):</strong> Each query $x_j$ traverses the geometry tree under the unified opening criterion ($\beta = 5.0$ for winding, $6.5$ for payload), accumulating local far-field adjoint tensors $(L_0, L_1, L_2)$ directly onto accepted BVH8 nodes and evaluating near-field leaf interactions directly.</li>
+                      <li><strong>Top-Down Pushdown (L2L):</strong> A single $\mathcal{O}(N)$ top-down pass shifts each node's accumulated local expansion down to its children and contracts at the leaves into $\partial \mathcal{L}/\partial p_i$, $\partial \mathcal{L}/\partial m_i$, and $\partial \mathcal{L}/\partial v_i$.</li>
+                  </ol>
+                  <p class="text-xs text-slate-600">
+                      With <code>adjoint_method="auto"</code> (default), Winder automatically selects between reversed and two-stage traversal based on $(N, M, D)$ and whether a geometry BVH8 is already cached.
+                  </p>
+              </div>
+              </div>
         </section>
 
 <section class="bg-white p-8 rounded-xl shadow-xs border border-slate-200/80 mt-6">
@@ -1243,179 +1242,104 @@
         </div>
     </div>
 </div>
-<div class="mb-10">
+<div class="mb-10">
     <h3 class="text-xl font-bold text-slate-900 mb-4 pb-2 border-b border-slate-100 flex items-center gap-2">
-        <span class="text-slate-400">5.2</span> Triangle Mesh Primitives (Analytic Vertex &amp; ε Gradient)
+        <span class="text-slate-400">5.2</span> Triangle Mesh Primitives (Analytic Vertex, Query, $\epsilon$, &amp; Area-Scale Gradients)
     </h3>
 
       <p class="text-slate-700 leading-relaxed mb-6">
-          The forward pass from Section 1 defines a fully regularized winding contribution $w_T(x)$ that is $C^1$ in the vertex
-          positions $v_0, v_1, v_2$ and in the regularization length $\epsilon$. The gradient derived in this section is
-          obtained by applying the chain rule to <em>that</em> composition. In particular, no additional regularization is
-          introduced here: the edge-length profile $r(\cdot)$ and the angular bump $\mathsf{bump}(\cdot)$ have already been
-          folded into the forward pass, and this section simply tracks how they propagate into the derivative.
+          Winder differentiates the exact regularized forward pass from Section 1: outside the $\epsilon$-band it uses the exact
+          Biot–Savart / Van Oosterom–Strackee solid-angle derivatives, and inside the $\epsilon$-band it differentiates the exact
+          3D compact-convolution field $w_{T,\epsilon}(x) = (w_T * K_\epsilon)(x)$ in closed form—guaranteeing bounded, $C^1$-continuous
+          gradients everywhere in $\mathbb{R}^3$ with zero heuristic clamping.
       </p>
 
       <!-- 5.2.1 -->
       <div class="mb-8 bg-slate-50 p-5 rounded-lg border border-slate-200/80">
-          <h4 class="text-lg font-semibold text-slate-900 mb-2">5.2.1 Forward Pass Recap</h4>
+          <h4 class="text-lg font-semibold text-slate-900 mb-2">5.2.1 Exact Far-Field &amp; Unregularized Derivatives ($\mathrm{dist}(x, T) \ge \epsilon$)</h4>
           <p class="text-slate-700 text-sm leading-relaxed mb-3">
-              With $a = v_0 - x$, $b = v_1 - x$, $c = v_2 - x$ and the regularized edge lengths
-              $r_a = r(\|a\|)$, $r_b = r(\|b\|)$, $r_c = r(\|c\|)$ the forward function is
+              Outside the $\epsilon$-band, $w_{T,\epsilon}(x) \equiv w_T(x)$ identically, so $\partial_\epsilon w_{T,\epsilon} = 0$
+              and the spatial and vertex gradients reduce to the classical Biot–Savart loop integral along the three directed edges
+              $e_0 = v_2 - v_1$, $e_1 = v_0 - v_2$, $e_2 = v_1 - v_0$ (written in terms of relative vertex vectors $r_0 = v_0 - x$,
+              $r_1 = v_1 - x$, $r_2 = v_2 - x$ with cyclic indexing $r_3 \equiv r_0$):
           </p>
           <div class="my-3 bg-white p-3 rounded border border-slate-200 text-center equation-container">
-              $$\begin{aligned}
-                  P &= \frac{a \cdot (b \times c)}{r_a r_b r_c}, &
-                  Q &= 1 + \frac{a \cdot b}{r_a r_b} + \frac{a \cdot c}{r_a r_c} + \frac{b \cdot c}{r_b r_c} \\[4pt]
-                  u &= \frac{P^2 + Q^2}{\epsilon^2}, &
-                  c_\star &= \frac{\epsilon}{\sqrt{2}} \, \mathsf{bump}(u) \\[4pt]
-                  P' &= P + c_\star, &
-                  Q' &= Q + c_\star \\[4pt]
-                  w_T(x) &= \frac{1}{2\pi} \, \mathrm{atan2}\!\bigl(P', \; Q'\bigr). &&
-              \end{aligned}$$
+              $$\nabla_x w_T(x) = \frac{1}{4\pi} \sum_{k=0}^{2} \frac{r_k \times r_{k+1}}{\|r_k\|\|r_{k+1}\| + r_k \cdot r_{k+1}} \left(\frac{1}{\|r_k\|} + \frac{1}{\|r_{k+1}\|}\right),$$
           </div>
           <p class="text-slate-700 text-sm leading-relaxed">
-              The regularized edge length $r(\cdot)$ also carries its own derivative with respect to the vertex positions. In the
-              implementation, each evaluator returns a scalar <code>hat_scale</code> such that
-              $\partial r_a / \partial v_0 = a \cdot \texttt{hat_scale}_a$, and the corresponding quantity
-              $\partial r_a / \partial \epsilon = \texttt{dr_deps}_a$. Both are already in the forward context (see
-              <code>RegularizedEdge</code> in <code>geometry.h</code>) and enter the chain below as known quantities.
+              and by differentiating the Van Oosterom–Strackee quotient (with the same cancellation-free denominator $Q$ used in
+              the forward pass), each vertex derivative $\partial_{v_k} w_T(x)$ is obtained in closed form while strictly satisfying
+              the translation-invariance identity $\sum_{k=0}^2 \partial_{v_k} w_T(x) = -\nabla_x w_T(x)$.
           </p>
       </div>
 
       <!-- 5.2.2 -->
       <div class="mb-8">
-          <h4 class="text-lg font-semibold text-slate-900 mb-2">5.2.2 Chain Rule Skeleton</h4>
+          <h4 class="text-lg font-semibold text-slate-900 mb-2">5.2.2 Mollified Biot–Savart &amp; Reynolds-Transport Vertex Gradients ($\mathrm{dist}(x, T) < \epsilon$)</h4>
           <p class="text-slate-700 leading-relaxed mb-3">
-              All quantities depend on the query through $a, b, c$ and through the regularization scalars $r_a, r_b, r_c$. It is
-              convenient to collect the two independent pieces of the derivative as follows. For any variable $\xi$
-              (standing for either a vertex coordinate or $\epsilon$),
+              Because $w_{T,\epsilon} = w_T * K_\epsilon$ is a linear spatial convolution, differentiation commutes with convolution:
+              moving a vertex $v_k$ sweeps out a ribbon along the two incident edges of $T$, and the exact derivative of the
+              convolved solid angle with respect to $x$ or any vertex $v_k$ is given by the exact <strong>mollified Biot–Savart / Reynolds transport</strong>
+              identity over the triangle surface and its edges:
           </p>
           <div class="my-3 bg-white p-3 rounded border border-slate-200 text-center equation-container">
-              $$\begin{aligned}
-                  \frac{\partial w_T}{\partial \xi}
-                  &= \frac{1}{2\pi} \cdot
-                     \frac{Q' \, \partial_\xi P' - P' \, \partial_\xi Q'}{(P')^2 + (Q')^2} \\[4pt]
-                  \partial_\xi P' &= \partial_\xi P + \partial_\xi c_\star \\[2pt]
-                  \partial_\xi Q' &= \partial_\xi Q + \partial_\xi c_\star \\[2pt]
-                  \partial_\xi c_\star &= \frac{\sqrt{2}}{\epsilon} \, \mathsf{bump}'(u) \,
-                                          \bigl( P \, \partial_\xi P + Q \, \partial_\xi Q \bigr).
-              \end{aligned}$$
+              $$\nabla_x w_{T,\epsilon}(x) = (\nabla w_T * K_\epsilon)(x) = \frac{1}{4\pi}\sum_{e \in \partial T} \int_e \frac{(y - x) \times dy}{\|y - x\|^3}\, S_K\!\left(\frac{\|y - x\|}{\epsilon}\right) \;-\; \hat{n} \int_T K_\epsilon(\|y - x\|)\,dA(y),$$
           </div>
           <p class="text-slate-700 text-sm leading-relaxed mb-3">
-              The first two identities are the quotient rule for $\mathrm{atan2}$ together with the definition of $P'$, $Q'$.
-              The last identity follows from
-              $\partial_\xi u = 2 (P\,\partial_\xi P + Q\,\partial_\xi Q)/\epsilon^2$ and
-              $\partial_\xi c_\star = (\epsilon/\sqrt{2}) \, \mathsf{bump}'(u) \, \partial_\xi u$.
-          </p>
-          <p class="text-slate-700 text-sm leading-relaxed">
-              Substituting the last identity into the first two collapses the whole expression onto
-              $\partial_\xi P$ and $\partial_\xi Q$ alone:
+              where $S_K(t) = \frac{35}{8}t^3 - \frac{21}{4}t^5 + \frac{15}{8}t^7$ (for $t < 1$, and $1$ for $t \ge 1$) is the exact
+              same compact dipole modifier from Section 1. Similarly, for vertex $v_k$ with barycentric weight $\lambda_k(y)$ on $T$,
+              the exact vertex gradient splits into a normal surface moment and two incident edge contributions:
           </p>
           <div class="my-3 bg-white p-3 rounded border border-slate-200 text-center equation-container">
-              $$\begin{aligned}
-                  \partial_\xi P' &= \partial_\xi P
-                      + \frac{\sqrt{2}}{\epsilon} \, \mathsf{bump}'(u)
-                        \bigl( P \, \partial_\xi P + Q \, \partial_\xi Q \bigr) \\[4pt]
-                  \partial_\xi Q' &= \partial_\xi Q
-                      + \frac{\sqrt{2}}{\epsilon} \, \mathsf{bump}'(u)
-                        \bigl( P \, \partial_\xi P + Q \, \partial_\xi Q \bigr).
-              \end{aligned}$$
+              $$\frac{\partial w_{T,\epsilon}}{\partial v_k}
+                = \hat{n} \int_T \lambda_k(y)\,K_\epsilon(\|y - x\|)\,dA(y)
+                \;+\; \frac{1}{4\pi} \sum_{e \ni v_k} \int_e \lambda_k(y)\,\frac{(y - x) \times dy}{\|y - x\|^3}\,S_K\!\left(\frac{\|y - x\|}{\epsilon}\right).$$
           </div>
           <p class="text-slate-700 text-sm leading-relaxed">
-              In the far-field region where $\mathsf{bump}'(u) = 0$ the second term drops out and the formula reverts to the
-              familiar quotient rule of the unregularized case. In the transition band it adds a coherent correction along the
-              direction $(P, Q)$ in the $(P, Q)$-plane, which is exactly what keeps the resulting gradient finite as
-              $(P, Q) \to 0$.
+              Every integral—both the surface moments of $K_\epsilon$ (reduced via 2D Green's theorem to clipped edge integrals) and
+              the polynomial-weighted edge integrals of $S_K(t)/\|y-x\|^3$—evaluates in <strong>exact closed form</strong> in single
+              precision without quadrature. Summing over $k \in \{0, 1, 2\}$ recovers $\sum_k \partial_{v_k} w_{T,\epsilon} = -\nabla_x w_{T,\epsilon}$
+              to machine precision because $\sum_k \lambda_k(y) \equiv 1$.
           </p>
       </div>
 
       <!-- 5.2.3 -->
       <div class="mb-8">
-          <h4 class="text-lg font-semibold text-slate-900 mb-2">5.2.3 Partial Derivatives of $P$ and $Q$</h4>
+          <h4 class="text-lg font-semibold text-slate-900 mb-2">5.2.3 Exact Regularization ($\epsilon$) &amp; Area-Scale Chain Rule</h4>
           <p class="text-slate-700 leading-relaxed mb-3">
-              It remains to compute $\partial_\xi P$ and $\partial_\xi Q$. There are two sources of dependence on the vertex
-              positions: through the vectors $a, b, c$ themselves, and through the regularized edge lengths $r_a, r_b, r_c$
-              (which themselves depend on $\|a\|, \|b\|, \|c\|$). Using the shorthands
-              $\hat{a} = a \cdot \texttt{hat_scale}_a$, etc., and the abbreviation $\delta_a^\xi = \partial_\xi r_a$ one obtains
-              for $\xi = v_0$ (the other two vertices follow from cyclic permutation of $(a, b, c)$):
+              Differentiating $w_{T,\epsilon}(x)$ with respect to the smoothing scale $\epsilon$ yields a compact closed-form boundary
+              expression supported strictly inside the $\epsilon$-band ($\partial_\epsilon w_{T,\epsilon} \equiv 0$ for $\mathrm{dist}(x, T) \ge \epsilon$):
           </p>
           <div class="my-3 bg-white p-3 rounded border border-slate-200 text-center equation-container">
-              $$\begin{aligned}
-                  \partial_{v_0} P &= \frac{1}{r_a r_b r_c}\Bigl[\, b \times c \;-\; P \, r_b r_c \, \hat{a} \,\Bigr] \\[4pt]
-                  \partial_{v_0} Q &= \frac{1}{r_a}\Bigl[\, \frac{b}{r_b} + \frac{c}{r_c}
-                      \;-\; \hat{a} \Bigl( \frac{a\cdot b}{r_a r_b} + \frac{a\cdot c}{r_a r_c} \Bigr) \Bigr].
-              \end{aligned}$$
+              $$\frac{\partial w_{T,\epsilon}}{\partial \epsilon} = \int_{\mathbb{R}^3} w_T(x - y)\,\frac{\partial K_\epsilon(\|y\|)}{\partial \epsilon}\,dy
+                = -\frac{1}{\epsilon}\int_{\partial T} \!\!\!\Psi_\epsilon(y - x)\,d\theta_e \;-\; \frac{\partial H_\epsilon(z)}{\partial \epsilon}\,\mathbf{1}_{x_\parallel \in T},$$
           </div>
-          <p class="text-slate-700 text-sm leading-relaxed">
-              The bracketed terms cleanly separate the two contributions: the cross-product / barycentric-like terms are the raw
-              derivatives of $N$ and $D$ that would appear in the unregularized formula, while the $\hat{a}$ terms carry the
-              effect of the edge-length regularization. Setting $r_a = \|a\|$ (the sharp case) reduces these to the classical
-              expressions.
+          <p class="text-slate-700 text-sm leading-relaxed mb-3">
+              which is accumulated directly into either a scalar $\partial\mathcal{L}/\partial\epsilon$ or a per-primitive vector
+              $\partial\mathcal{L}/\partial\epsilon_i$ during the same backward traversal.
           </p>
+          <p class="text-slate-700 text-sm leading-relaxed">
+              When area-derived radii are active (<code>epsilon_area_scale</code> $= c > 0$, so $\epsilon_i = c\sqrt{A_i}$ where
+              $A_i = \frac{1}{2}\|(v_1 - v_0) \times (v_2 - v_0)\|$ for triangles and $A_i = \|m_i\|$ for point-normals), the per-primitive
+              adjoint $g_{\epsilon,i} = \partial\mathcal{L}/\partial\epsilon_i$ automatically propagates through both $c$ and the
+              primitive geometry via the exact chain rule:
+          </p>
+          <div class="my-3 bg-white p-3 rounded border border-slate-200 text-center equation-container">
+              $$\frac{\partial \mathcal{L}}{\partial c} = \sum_{i=1}^{N} g_{\epsilon,i}\sqrt{A_i}, \qquad
+                \Delta \frac{\partial \mathcal{L}}{\partial v_{i,k}} = g_{\epsilon,i}\,\frac{c}{2\sqrt{A_i}}\,\frac{\partial A_i}{\partial v_{i,k}}, \qquad
+                \Delta \frac{\partial \mathcal{L}}{\partial m_i} = g_{\epsilon,i}\,\frac{c}{2\|m_i\|^{3/2}}\,m_i.$$
+          </div>
       </div>
 
       <!-- 5.2.4 -->
-      <div class="mb-8">
-          <h4 class="text-lg font-semibold text-slate-900 mb-2">5.2.4 Gradient with Respect to the Regularization Length $\epsilon$</h4>
-          <p class="text-slate-700 leading-relaxed mb-3">
-              The regularization length enters the forward pass at two places: through the edge lengths $r_a, r_b, r_c$ (via the
-              derivatives $\texttt{dr_deps}_a$ etc. returned by each edge evaluator), and through the angular bump shift $c_\star$.
-              Applying the chain rule,
-          </p>
-          <div class="my-3 bg-white p-3 rounded border border-slate-200 text-center equation-container">
-              $$\begin{aligned}
-                  \partial_\epsilon P &= -\frac{P}{r_a} \, \texttt{dr_deps}_a
-                                       -\frac{P}{r_b} \, \texttt{dr_deps}_b
-                                       -\frac{P}{r_c} \, \texttt{dr_deps}_c \\[4pt]
-                  \partial_\epsilon Q &= -\frac{a\cdot b}{r_a r_b}\Bigl(\frac{\texttt{dr_deps}_a}{r_a} + \frac{\texttt{dr_deps}_b}{r_b}\Bigr)
-                                       -\frac{a\cdot c}{r_a r_c}\Bigl(\frac{\texttt{dr_deps}_a}{r_a} + \frac{\texttt{dr_deps}_c}{r_c}\Bigr) \\
-                                      &\quad -\frac{b\cdot c}{r_b r_c}\Bigl(\frac{\texttt{dr_deps}_b}{r_b} + \frac{\texttt{dr_deps}_c}{r_c}\Bigr).
-              \end{aligned}$$
-          </div>
-          <p class="text-slate-700 text-sm leading-relaxed mb-3">
-              The shift $c_\star$ itself depends on $\epsilon$ in two ways: explicitly through the prefactor
-              $\epsilon/\sqrt{2}$, and implicitly through $u = (P^2 + Q^2)/\epsilon^2$. Combining:
-          </p>
-          <div class="my-3 bg-white p-3 rounded border border-slate-200 text-center equation-container">
-              $$\partial_\epsilon c_\star = \frac{1}{\sqrt{2}}\,\mathsf{bump}(u)
-                  + \frac{\epsilon}{\sqrt{2}}\,\mathsf{bump}'(u)\,\partial_\epsilon u,
-                  \quad\text{with}\quad
-                  \partial_\epsilon u = -\frac{2 u}{\epsilon}
-                  + \frac{2(P\,\partial_\epsilon P + Q\,\partial_\epsilon Q)}{\epsilon^2}.$$
-          </div>
-          <p class="text-slate-700 text-sm leading-relaxed">
-              Plugging $\partial_\epsilon P$, $\partial_\epsilon Q$ and $\partial_\epsilon c_\star$ into the chain rule of
-              Section 5.2.2 yields $\partial w_T / \partial \epsilon$. The sharp case returns $0$ trivially (no $\epsilon$
-              dependence), which is the correct behaviour for the unregularized kernel.
-          </p>
-      </div>
-
-      <!-- 5.2.5 -->
       <div class="bg-cyan-50/60 p-5 rounded-lg border border-cyan-200/80">
-          <h4 class="text-lg font-semibold text-cyan-950 mb-2">5.2.5 Assembly and Final Form</h4>
-          <p class="text-slate-700 text-sm leading-relaxed mb-3">
-              Combining the pieces gives the closed-form vertex gradient
-          </p>
-          <div class="my-3 bg-white p-3 rounded border border-slate-200 text-center equation-container">
-              $$\frac{\partial w_T}{\partial v_k}
-                  = \frac{1}{2\pi}\,\frac{Q' \, \partial_{v_k} P' - P' \, \partial_{v_k} Q'}{(P')^2 + (Q')^2},
-                  \qquad k \in \{0, 1, 2\}$$
-          </div>
-          <p class="text-slate-700 text-sm leading-relaxed mb-3">
-              with $\partial_{v_k} P'$ and $\partial_{v_k} Q'$ expanded as in Sections 5.2.2 – 5.2.3. The gradient with respect
-              to the regularization length is
-          </p>
-          <div class="my-3 bg-white p-3 rounded border border-slate-200 text-center equation-container">
-              $$\frac{\partial w_T}{\partial \epsilon}
-                  = \frac{1}{2\pi}\,\frac{Q' \, \partial_\epsilon P' - P' \, \partial_\epsilon Q'}{(P')^2 + (Q')^2},$$
-          </div>
+          <h4 class="text-lg font-semibold text-cyan-950 mb-2">5.2.4 Summary of Properties</h4>
           <p class="text-slate-700 text-sm leading-relaxed">
-              assembled from Section 5.2.4. Both expressions are finite everywhere. In the far field they reduce to the raw
-              Van Oosterom–Strackee derivatives; near the triangle they are smoothed by the edge-length profile $r(\cdot)$
-              (which keeps the $a, b, c$ prefactors bounded) and by the angular bump (which keeps the denominator
-              $(P')^2 + (Q')^2$ bounded below by $\epsilon^2/2$). No additional regularization is required on the backward pass:
-              every singular configuration was already removed by the forward modification documented in Section 1.
+              All triangle derivatives ($\partial_{v_k} w_{T,\epsilon}$, $\nabla_x w_{T,\epsilon}$, $\partial_\epsilon w_{T,\epsilon}$,
+              and the area-scale chain-rule terms) are exact analytical derivatives of the forward $C^2$ convolution field
+              $w_{T,\epsilon} = w_T * K_\epsilon$. They agree with <code>float64</code> finite differences and automatic differentiation
+              across triangle interiors, edges, vertices, thin double-walled shells, and multi-scale meshes, while maintaining zero
+              FP64 instructions and zero register spills in the CUDA traversal kernels.
           </p>
       </div>
   </div>
@@ -1544,9 +1468,11 @@
                     \;-\; \frac{(m \cdot \hat{r})\,S'(t)}{4\pi R^2 \epsilon} \, \hat{r}.$$
               </div>
               <p class="text-slate-700 text-sm leading-relaxed">
-                  In the far field ($t \ge 2$), $S'(t) = 0$ and $S(t) = 1$, so only the first term survives and the kernel
+                  In the far field ($t \ge 4.0$ for <code>dipole_kernel="gaussian"</code>, or $t \ge 1.0$ for
+                  <code>dipole_kernel="compact"</code>), $S'(t) = 0$ and $S(t) = 1$, so only the first term survives and the kernel
                   reduces to the exact free-space dipole gradient. In the near field, the second term cancels the leading
-                  radial singularity of the first term and keeps $\nabla_x w_i$ bounded as $R \to 0$. This is the exact kernel
+                  radial singularity of the first term and keeps $\nabla_x w_i$ bounded as $R \to 0$ (using the 5th-order Taylor
+                  branch for Gaussian $t < 0.1$, or the exact polynomial for Compact $t < 1$). This is the exact kernel
                   evaluated by <code>compute_brute_force_winding_number_grad_wrt_queries_point_normals</code>.
               </p>
           </div>
@@ -1558,16 +1484,15 @@
                   For triangle soups, the query gradient follows directly from the translation identity above:
               </p>
               <div class="my-3 bg-white p-3 rounded border border-slate-200 text-center equation-container">
-                  $$\nabla_x w_T(x)
-                    = -\,\partial_{v_0} w_T - \partial_{v_1} w_T - \partial_{v_2} w_T,$$
+                  $$\nabla_x w_{T,\epsilon}(x)
+                    = -\,\partial_{v_0} w_{T,\epsilon} - \partial_{v_1} w_{T,\epsilon} - \partial_{v_2} w_{T,\epsilon},$$
               </div>
               <p class="text-slate-700 leading-relaxed mb-3">
-                  with the three vertex gradients taken directly from Section 5.2.5. This is exactly what
-                  <code>compute_brute_force_winding_number_grad_wrt_queries_triangles</code> computes: it evaluates the three regularized
-                  vertex gradients, sums them, negates the sum, and applies the scalar adjoint $g_j$ once at the end.
-                  Because it uses the <em>regularized</em> vertex gradients (edge-length profile $r(\cdot)$ and angular bump
-                  $c_\star$), the resulting $\nabla_x w_T$ inherits the same smoothness properties as the primitive gradient
-                  and stays finite even for queries on the triangle interior, edge, or vertex.
+                  with the exact regularized derivatives from Section 5.2. This is what
+                  <code>compute_brute_force_winding_number_grad_wrt_queries_triangles</code> and the BVH8 query-gradient pass
+                  evaluate: outside the $\epsilon$-band it uses the exact Biot–Savart edge formula, and inside the $\epsilon$-band it
+                  evaluates the exact <code>RegCompactConv</code> mollified Biot–Savart gradient—staying $C^1$-smooth and finite even
+                  for queries directly on a triangle interior, edge, or vertex.
               </p>
               <p class="text-slate-700 text-sm leading-relaxed">
                   The sum $\partial_{v_0} + \partial_{v_1} + \partial_{v_2}$ has a physical interpretation: it is the net
@@ -1679,7 +1604,7 @@
 
         <section id="interactive-suite" class="bg-white p-8 rounded-xl shadow-xs border border-slate-200/80 space-y-8">
             <div>
-                <h2 class="text-2xl font-bold text-slate-900 tracking-tight">05. Interactive Performance Benchmarks - Forward Pass</h2>
+                <h2 class="text-2xl font-bold text-slate-900 tracking-tight">06. Interactive Performance Benchmarks - Forward Pass</h2>
                 <p class="text-slate-500 text-sm mt-1">
                     Compare performance metrics between different data modalities and execution backends using the interactive charts and options below.
                 </p>
