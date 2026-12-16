@@ -239,8 +239,10 @@ def winding_mesh(
     queries : torch.Tensor
         ``(M, 3)`` float32 CUDA evaluation positions.
     beta_forward, beta_backward : float, optional
-        Barnes-Hut accuracy; larger = slower + more precise; ``-1`` = library
-        default. Default ``-1.0``.
+        Barnes-Hut opening parameter (Barill et al. convention: a node of
+        radius ``R`` is approximated when ``dist > max(beta * R, R + 4 * eps)``;
+        ``beta > 1`` required for convergence; larger = slower + more precise;
+        ``-1`` = calibrated per-pass library default). Default ``-1.0``.
     epsilon : float, optional
         Regularization scale (fraction of scene diagonal), softens singularities
         without changing topology; ``<0`` disables. Default ``0.004``.

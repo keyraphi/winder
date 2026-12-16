@@ -8,17 +8,25 @@
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
 
+// Unified Barill et al. (2018) Barnes-Hut opening criterion across forward,
+// reversed adjoint, and two-stage adjoint traversals:
+//   dist(target, node_com) > max(beta * R, R + reg_band)
+// where R = aabb.max_distance is the node bounding-sphere radius around its
+// center of mass, and reg_band (4 * eps for Gaussian dipoles / RegCompact)
+// guarantees the entire cluster lies strictly outside the regularization
+// support. Notice max(beta * R, R + reg_band) >= R always, so even beta <= 1
+// never approves overlapping balls (Taylor convergence requires beta > 1).
 __device__ __forceinline__ auto
 should_node_be_approximated(const Vec3 &query, const AABB &aabb,
-                            const float beta_2, const float two_eps = 0.F)
+                            const float beta_2, const float reg_band = 0.F)
     -> bool {
   float R = __half2float(aabb.max_distance);
   Vec3 com = aabb.center_of_mass;
   float dist_query_to_com2 = (query - com).length2();
   float threshold_r2 = R * R * beta_2;
-  const float Re = R + two_eps;
-  const float threshhold_e2 = Re * Re;
-  return dist_query_to_com2 > fmaxf(threshold_r2, threshhold_e2);
+  const float Re = R + reg_band;
+  const float threshold_e2 = Re * Re;
+  return dist_query_to_com2 > fmaxf(threshold_r2, threshold_e2);
 }
 
 __device__ __forceinline__ auto
@@ -28,12 +36,9 @@ should_node_be_approximated(const PointNormal &geometry, const AABB &aabb,
   const float R = __half2float(aabb.max_distance);
   const float dist_com2 = (geometry.centroid() - aabb.center_of_mass).length2();
 
-  if (ctx.inv_eps_length <= 0.F) {
-    const float one_plus_beta = 1.F + beta;
-    return dist_com2 > (one_plus_beta * one_plus_beta) * (R * R);
-  }
-  const float thresh_r = (1.F + beta) * R;
-  const float thresh_e = R + 4.F * ctx.eps_length;
+  const float thresh_r = beta * R;
+  const float thresh_e =
+      (ctx.inv_eps_length <= 0.F) ? R : (R + 4.F * ctx.eps_length);
   const float thresh = fmaxf(thresh_r, thresh_e);
   return dist_com2 > thresh * thresh;
 }
@@ -47,13 +52,13 @@ should_node_be_approximated(const Triangle &geometry, const AABB &aabb,
   const float R = __half2float(aabb.max_distance);
   const float dist_com2 = geometry.distance_to2(com);
 
+  const float thresh_r = beta * R;
   if constexpr (std::is_same_v<Reg, RegSharp>) {
-    // Sharp: only the BH opening criterion applies.
-    const float one_plus_beta = 1.F + beta;
-    return dist_com2 > (one_plus_beta * one_plus_beta) * (R * R);
+    // Sharp: BH opening cone with strict non-overlap floor R.
+    const float thresh = fmaxf(thresh_r, R);
+    return dist_com2 > thresh * thresh;
   } else {
-    // Regularized: ball must clear both the band and the BH opening cone.
-    const float thresh_r = (1.F + beta) * R;
+    // Regularized: ball must clear both the regularization band and BH cone.
     const float thresh_e = R + 4.F * ctx.eps_length;
     const float thresh = fmaxf(thresh_r, thresh_e);
     return dist_com2 > thresh * thresh;

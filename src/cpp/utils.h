@@ -108,10 +108,13 @@ template <IsPrimitiveGeometry PrimitiveGeometry>
 auto computeSceneBounds(const PrimitiveGeometry *geometry, size_t count,
                         cudaStream_t stream = nullptr) -> SceneBounds;
 
+// Calibrated Barill et al. (2018) Barnes-Hut opening thresholds
+// (dist > max(beta * R, R + reg_band)) across forward, query-gradient,
+// reversed-adjoint, and two-stage-adjoint traversals.
 template <typename T> struct GeometryTraits {
   static constexpr float default_beta = 2.3F;
   static constexpr float default_query_beta = 3.3F;
-  static constexpr float default_gradient_beta = 3.5F;
+  static constexpr float default_gradient_beta = 4.5F;
   // Calibrated on RTX 4090 across Stanford meshes (1k..28M) to match
   // reversed default_gradient_beta (~1e-4 for dN/dP, ~2-3e-4 for dV).
   static constexpr float default_twostage_gradient_beta = 5.0F;
@@ -121,7 +124,7 @@ template <typename T> struct GeometryTraits {
 template <> struct GeometryTraits<Triangle> {
   static constexpr float default_beta = 2.0F;
   static constexpr float default_query_beta = 2.5F;
-  static constexpr float default_gradient_beta = 2.3F;
+  static constexpr float default_gradient_beta = 3.3F;
 };
 
 enum class AdjointMethod : uint8_t {

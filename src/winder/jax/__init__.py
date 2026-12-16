@@ -123,8 +123,10 @@ def winding_mesh(
     queries : jax.Array
         ``(M, 3)`` float32 evaluation positions on GPU.
     beta_forward, beta_backward : float
-        Barnes-Hut accuracy; larger=slower+more precise; ``-1``=library
-        default. Default ``-1.0``.
+        Barnes-Hut opening parameter (Barill et al. convention:
+        ``dist > max(beta * R, R + 4 * eps)``; ``beta > 1`` required for
+        convergence; larger=slower+more precise; ``-1``=calibrated library
+        default). Default ``-1.0``.
     epsilon : float
         Regularization scale (fraction of scene diagonal); ``<0`` disables.
         Default ``0.004``.

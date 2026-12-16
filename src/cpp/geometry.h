@@ -89,7 +89,9 @@ constexpr float D = 0.5355339059327378F;  // -3 + 5/sqrt(2)
 __host__ __device__ __forceinline__ auto S_regularization(const float t)
     -> float {
   if (t < 0.1F) {
-    return FOUR_OVER_3SQRT_PI * (t * t * t);
+    const float t2 = t * t;
+    return FOUR_OVER_3SQRT_PI * (t2 * t) *
+           (1.F + t2 * (-0.6F + (3.F / 14.F) * t2));
   }
 #ifdef __CUDA_ARCH__
   return erff(t) - (TWO_OVER_SQRT_PI * t * __expf(-t * t));
@@ -1300,8 +1302,10 @@ struct PointNormal {
     if (ctx.inv_eps_length <= 0.F) {
       s_over_dist3 = inv_dist3;
     } else if (t < 0.1F) {
-      s_over_dist3 = FOUR_OVER_3SQRT_PI * ctx.inv_eps_length *
-                     ctx.inv_eps_length * ctx.inv_eps_length;
+      const float inv_eps2 = ctx.inv_eps_length * ctx.inv_eps_length;
+      const float t2 = dist2 * inv_eps2;
+      s_over_dist3 = FOUR_OVER_3SQRT_PI * (inv_eps2 * ctx.inv_eps_length) *
+                     (1.F + t2 * (-0.6F + (3.F / 14.F) * t2));
     } else if (t < 4.F) {
       s_over_dist3 = S_regularization(t) * inv_dist3;
     } else {
@@ -1339,11 +1343,16 @@ struct PointNormal {
       scale_d = g * n_dot_d * inv_dist2 * (-3.F * g_denum);
       eps_grad = 0.F;
     } else if (t < 0.1F) {
-      // Near field:
-      const float inv_eps_angle = ctx.inv_eps_angle;
-      scale_n = g * ctx.near_field_g_denum;
-      scale_d = 0.F;
-      eps_grad = -3.F * inv_eps_angle * g * n_dot_d * ctx.near_field_g_denum;
+      // Near field: S(t)/t^3 = c0 * (1 - 3/5 t^2 + 3/14 t^4 + O(t^6))
+      const float inv_eps2 = ctx.inv_eps_length * ctx.inv_eps_length;
+      const float t2 = dist2 * inv_eps2;
+      const float poly = 1.F + t2 * (-0.6F + (3.F / 14.F) * t2);
+      const float exp_poly = 1.F + t2 * (-1.F + 0.5F * t2);
+      scale_n = g * ctx.near_field_g_denum * poly;
+      scale_d = g * n_dot_d * ctx.near_field_g_denum * inv_eps2 *
+                (-1.2F + (6.F / 7.F) * t2);
+      eps_grad = -ctx.reg_term_const * ctx.inv_eps_angle * g * n_dot_d *
+                 exp_poly;
     } else if (t < 4.F) {
       // Mid field:
       const float s_over_dist3 = S_regularization(t) * inv_dist3;
@@ -1414,8 +1423,12 @@ struct PointNormal {
       scale_n = g * g_denum;
       scale_d = g * n_dot_d * inv_dist2 * (-3.F * g_denum);
     } else if (t < 0.1F) {
-      scale_n = g * ctx.near_field_g_denum;
-      scale_d = 0.F;
+      const float inv_eps2 = ctx.inv_eps_length * ctx.inv_eps_length;
+      const float t2 = dist2 * inv_eps2;
+      const float poly = 1.F + t2 * (-0.6F + (3.F / 14.F) * t2);
+      scale_n = g * ctx.near_field_g_denum * poly;
+      scale_d = g * n_dot_d * ctx.near_field_g_denum * inv_eps2 *
+                (-1.2F + (6.F / 7.F) * t2);
     } else if (t < 4.F) {
       const float s_over_dist3 = S_regularization(t) * inv_dist3;
       const float t2 = t * t;
@@ -1464,15 +1477,21 @@ struct PointNormal {
     const float t = distance * ctx.inv_eps_length;
     const float s = n.x * d.x + n.y * d.y + n.z * d.z;
 
-    float A; // f'(r) / r
-    float C; // f''(r) - f'(r)/r
+    float A;         // f'(r) / r
+    float C_over_r2; // (f''(r) - f'(r)/r) / r^2
 
     if (ctx.inv_eps_length <= 0.F || t >= 4.F) {
       A = -3.F * inv_dist5;
-      C = 15.F * inv_dist5;
+      C_over_r2 = 15.F * inv_dist5 * inv_dist2;
     } else if (t < 0.1F) {
-      A = 0.F;
-      C = 0.F;
+      const float inv_eps2 = ctx.inv_eps_length * ctx.inv_eps_length;
+      const float t2 = dist2 * inv_eps2;
+      const float inv_eps5 = inv_eps2 * inv_eps2 * ctx.inv_eps_length;
+      const float inv_eps7 = inv_eps5 * inv_eps2;
+      A = (FOUR_OVER_3SQRT_PI * inv_eps5) *
+          (-1.2F + t2 * ((6.F / 7.F) - (1.F / 3.F) * t2));
+      C_over_r2 = (FOUR_OVER_3SQRT_PI * inv_eps7) *
+                  ((12.F / 7.F) - (4.F / 3.F) * t2);
     } else {
       const float S_t = S_regularization(t);
       const float t2 = t * t;
@@ -1485,13 +1504,15 @@ struct PointNormal {
       const float t3 = t2 * t;
       const float t5 = t3 * t2;
       A = (C1 * t3 * beta - 3.F * S_t) * inv_dist5;
-      C = (-2.F * C1 * t5 * beta - 5.F * C1 * t3 * beta + 15.F * S_t) *
+      const float C =
+          (-2.F * C1 * t5 * beta - 5.F * C1 * t3 * beta + 15.F * S_t) *
           inv_dist5;
+      C_over_r2 = C * inv_dist2;
     }
 
     const float pref = g * INV_FOUR_PI;
     const float t_xy = pref * A;
-    const float t_ij = pref * s * C * inv_dist2;
+    const float t_ij = pref * s * C_over_r2;
 
     SymMat3x3 H = SymMat3x3::sym_outer(d, n) * t_xy;
     H += SymMat3x3::identity() * (t_xy * s);
