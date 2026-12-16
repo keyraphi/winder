@@ -4,8 +4,8 @@ The scripts here are used to verify the correctness of the implementations.
 The brute force implementations are tested against torch.autograd implementations.
 The fast Barnes Hut schemes are tested against the brute force implementations.
 
-### brute_force_payload_forward.py
-Tests the following functions against float64 implementations:
+### test_brute_force_payload_forward.py
+Tests the following functions against float64 implementations (via `_ref_kernels.py`, covering `RegCompactConv`, Gaussian & compact dipoles, per-primitive `(N,)` epsilon, and `epsilon_area_scale`):
 
 * brute_force_payload_field_point_normal
 * brute_force_payload_field_triangle_soup
@@ -13,8 +13,8 @@ Tests the following functions against float64 implementations:
 
 Also verifies that the payload implementation for D=1 equals the winding numbers implementation.
 
-### brute_force_payload_grad_wrt_everything.py
-Tests the following functions against float64 torch.autograd implementations:
+### test_brute_force_payload_grad_wrt_everything.py
+Tests the following functions against float64 `torch.autograd` implementations (via `_ref_kernels.py`):
 
 * brute_force_payload_field_grad_wrt_payload_point_normal
 * brute_force_payload_field_grad_wrt_payload_triangle_soup
@@ -26,17 +26,15 @@ Tests the following functions against float64 torch.autograd implementations:
 * brute_force_payload_field_grad_wrt_queries_triangle_soup
 * brute_force_payload_field_grad_wrt_queries_mesh
 
-Also verifies consistency to winding number impementations (scalar) for D=1.
+Also verifies consistency to winding number implementations (scalar) for D=1, per-primitive `(N,)` epsilon, `epsilon_area_scale`, and `dipole_kernel="compact"`.
 
-### brute_force_winding_grads_wrt_everything.py
-Test the following functions against float64 torch autograd implementations:
+### test_brute_force_winding.py
+Tests the following functions against float64 `torch.autograd` implementations (via `_ref_kernels.py`):
 
-* brute_force_winding_number_grad_wrt_geometry_triangle_soup
-* brute_force_winding_numbers_grad_wrt_queries_triangle_soup
-* brute_force_winding_number_grad_wrt_geometry_mesh
-* brute_force_winding_numbers_grad_wrt_queries_mesh
-* brute_force_winding_number_grad_wrt_geometry_point_normal
-* brute_force_winding_numbers_grad_wrt_queries_point_normal
+* brute_force_winding_numbers_triangle_soup / _mesh / _point_normal
+* brute_force_winding_number_grad_wrt_geometry_triangle_soup / _mesh / _point_normal
+* brute_force_winding_numbers_grad_wrt_queries_triangle_soup / _mesh / _point_normal
+* per-primitive `(N,)` epsilon, `epsilon_area_scale`, and `dipole_kernel="compact"`
 
 
 ### payload_forward.py
