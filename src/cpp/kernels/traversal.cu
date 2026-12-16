@@ -320,8 +320,7 @@ __global__ void __launch_bounds__(128) traverse_geometry_tree_kernel(
     }
     stack_ptr++; // increment stack pointer for all lanes
 
-    float two_eps = 0.F;
-    two_eps = 4.F * ctx.eps_length;
+    const float two_eps = ctx.reg_band();
     // Do traversal as full warps
     while (true) {
       // Check if stack is empty
@@ -1635,8 +1634,7 @@ __global__ void __launch_bounds__(128) payload_field_kernel(
     if (lane_id == 0)
       shared_stack[warp_id][stack_ptr] = 0;
     stack_ptr++;
-    const float two_eps = 4.F * ctx.eps_length;
-
+    const float two_eps = ctx.reg_band();
     while (true) {
       uint32_t stack_not_empty_mask = __ballot_sync(0xFFFFFFFF, stack_ptr > 0);
       if (stack_not_empty_mask == 0)
@@ -2118,7 +2116,7 @@ __global__ void __launch_bounds__(128) payload_field_grad_wrt_query_kernel(
     if (lane_id == 0)
       shared_stack[warp_id][stack_ptr] = 0;
     stack_ptr++;
-    const float two_eps = 4.F * ctx.eps_length;
+    const float two_eps = ctx.reg_band();
 
     while (true) { // traversal
       uint32_t stack_not_empty_mask = __ballot_sync(0xFFFFFFFF, stack_ptr > 0);
@@ -4541,7 +4539,7 @@ __global__ void __launch_bounds__(128)
   __shared__ BVH8Node current_node_cache[4];
   __shared__ LeafPointers shared_leaf_ptrs[4];
   uint32_t warp_tile_base;
-  const float two_eps = 4.F * params.ctx.eps_length;
+  const float two_eps = params.ctx.reg_band();
   const float beta_2 = params.beta_2;
   // lane 0 only: reserved slots of the near-field record list
   uint32_t chunk_next = 0;
@@ -5189,7 +5187,7 @@ __global__ void __launch_bounds__(128) payload_field_twostage_gather_kernel(
   __shared__ BVH8Node current_node_cache[4];
   __shared__ LeafPointers shared_leaf_ptrs[4];
   uint32_t warp_tile_base;
-  const float two_eps = 4.F * params.ctx.eps_length;
+  const float two_eps = params.ctx.reg_band();
   const float beta_2 = params.beta_2;
   const uint32_t dim = params.dim;
 

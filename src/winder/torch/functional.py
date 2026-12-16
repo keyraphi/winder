@@ -240,8 +240,9 @@ def winding_mesh(
         ``(M, 3)`` float32 CUDA evaluation positions.
     beta_forward, beta_backward : float, optional
         Barnes-Hut opening parameter (Barill et al. convention: a node of
-        radius ``R`` is approximated when ``dist > max(beta * R, R + 4 * eps)``;
-        ``beta > 1`` required for convergence; larger = slower + more precise;
+        radius ``R`` is approximated when ``dist > max(beta * R, R + reg_band)``
+        where ``reg_band = eps`` for meshes/triangles and ``4 * eps`` for
+        Gaussian point-normal dipoles; ``beta > 1`` required for convergence;
         ``-1`` = calibrated per-pass library default). Default ``-1.0``.
     epsilon : float or torch.Tensor, optional
         Regularization length in **world-space units** (independent of scene

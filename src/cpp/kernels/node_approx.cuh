@@ -12,9 +12,9 @@
 // reversed adjoint, and two-stage adjoint traversals:
 //   dist(target, node_com) > max(beta * R, R + reg_band)
 // where R = aabb.max_distance is the node bounding-sphere radius around its
-// center of mass, and reg_band (4 * eps for Gaussian dipoles / RegCompact)
-// guarantees the entire cluster lies strictly outside the regularization
-// support. Notice max(beta * R, R + reg_band) >= R always, so even beta <= 1
+// center of mass, and reg_band (eps for RegCompactConv meshes, 4 * eps for
+// Gaussian point-normal dipoles) guarantees the entire cluster lies strictly
+// outside the regularization support. Notice max(beta * R, R + reg_band) >= R
 // never approves overlapping balls (Taylor convergence requires beta > 1).
 __device__ __forceinline__ auto
 should_node_be_approximated(const Vec3 &query, const AABB &aabb,
@@ -38,7 +38,7 @@ should_node_be_approximated(const PointNormal &geometry, const AABB &aabb,
 
   const float thresh_r = beta * R;
   const float thresh_e =
-      (ctx.inv_eps_length <= 0.F) ? R : (R + 4.F * ctx.eps_length);
+      (ctx.inv_eps_length <= 0.F) ? R : (R + ctx.reg_band());
   const float thresh = fmaxf(thresh_r, thresh_e);
   return dist_com2 > thresh * thresh;
 }
@@ -59,7 +59,7 @@ should_node_be_approximated(const Triangle &geometry, const AABB &aabb,
     return dist_com2 > thresh * thresh;
   } else {
     // Regularized: ball must clear both the regularization band and BH cone.
-    const float thresh_e = R + 4.F * ctx.eps_length;
+    const float thresh_e = R + ctx.reg_band();
     const float thresh = fmaxf(thresh_r, thresh_e);
     return dist_com2 > thresh * thresh;
   }

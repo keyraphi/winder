@@ -147,7 +147,8 @@ def winding_mesh(
         ``(M, 3)`` float32 evaluation positions on GPU.
     beta_forward, beta_backward : float
         Barnes-Hut opening parameter (Barill et al. convention:
-        ``dist > max(beta * R, R + 4 * eps)``; ``beta > 1`` required for
+        ``dist > max(beta * R, R + reg_band)`` where ``reg_band = eps`` for
+        meshes/triangles and ``4 * eps`` for Gaussian dipoles; ``beta > 1`` required for
         convergence; ``-1`` = calibrated library default). Default ``-1.0``.
     epsilon : float or tf.Tensor
         Regularization length in world-space units (independent of scene

@@ -20,28 +20,29 @@ template <typename Geometry> struct GeometryGradient;
 // =============================================================================
 // Regularization strategies
 //
-//   RegSharp    r_a = |a|                     exact, no regularization
-//   RegPlummer  r_a = sqrt(|a|^2 + eps^2)     Plummer softening
-//   RegCompact  r_a = eps * g(|a|/eps)        compact-support polynomial
-//                                             (quartic on [0,1], cubic
-//                                              bridge on [1,2], identity
-//                                              for t > 2)
+//   RegSharp       r_a = |a|                     exact, no regularization
+//   RegPlummer     r_a = sqrt(|a|^2 + eps^2)     Plummer softening
+//   RegCompactConv exact 3D radial convolution of the solid angle with the
+//                  C^1 nonnegative compact mollifier
+//                    K_1(u) = (105 / (32*pi)) * (1 - u^2)_+^2
+//                  (exact [0, 1] maximum principle on closed meshes, C^2
+//                  across r = eps, exact support radius eps, closed-form
+//                  forward / grad_v / grad_q / grad_eps / Hessian_q).
 //
-// `eps = 0` at runtime falls back to the sharp kernel for RegPlummer and
-// RegCompact. RegSharp ignores `eps` and takes the sharp branch at compile
-// time.
+// `eps = 0` at runtime falls back to the sharp kernel. RegSharp ignores `eps`
+// and takes the sharp branch at compile time.
 //
 // The library-wide default is `DefaultReg`. Override with
-//   -DWINDER_DEFAULT_REG=RegCompact
+//   -DWINDER_DEFAULT_REG=RegCompactConv
 // or by editing the typedef below.
 // =============================================================================
 
 struct RegSharp {};
 struct RegPlummer {};
-struct RegCompact {};
+struct RegCompactConv {};
 
 #ifndef WINDER_DEFAULT_REG
-using DefaultReg = RegCompact;
+using DefaultReg = RegCompactConv;
 #else
 using DefaultReg = WINDER_DEFAULT_REG;
 #endif
@@ -73,18 +74,6 @@ struct RegularizedEdge {
 constexpr float INV_SQRT2 = 0.7071067811865476F;
 constexpr float SQRT2 = std::numbers::sqrt2_v<float>;
 
-namespace winder_reg_compact {
-// Quartic [0, 1]: g(t) = 1 + A2 t^2 + A4 t^4
-constexpr float A2 = 0.4748737341529164F;
-constexpr float A4 = -0.0606601717798213F;
-
-// Cubic bridge [1, 2]: g(u) = V + S u + C u^2 + D u^3, u = t - 1
-constexpr float V = SQRT2;
-constexpr float S = INV_SQRT2;
-constexpr float C = -0.6568542494923802F; //  5 - 4 sqrt(2)
-constexpr float D = 0.5355339059327378F;  // -3 + 5/sqrt(2)
-} // namespace winder_reg_compact
-
 // PointNormal regularization
 __host__ __device__ __forceinline__ auto S_regularization(const float t)
     -> float {
@@ -113,6 +102,10 @@ template <> struct TriangleContext<RegPlummer> {
   float d_eps_angle;
   float norm_scale;
 
+  __host__ __device__ __forceinline__ auto reg_band() const -> float {
+    return 4.F * eps_length;
+  }
+
   __host__ __device__ __forceinline__ static auto make(float eps_world,
                                                        float norm_scale = 1.F)
       -> TriangleContext {
@@ -131,32 +124,27 @@ template <> struct TriangleContext<RegPlummer> {
   }
 };
 
-template <> struct TriangleContext<RegCompact> {
+template <> struct TriangleContext<RegCompactConv> {
   float eps_length;
   float eps_length2;
   float inv_eps_length;
   float inv_eps_length2;
-  float eps_angle;
-  float inv_eps_angle;
-  float inv_eps_angle2;
-  float d_eps_angle;
   float norm_scale;
+
+  __host__ __device__ __forceinline__ auto reg_band() const -> float {
+    // Exact compact support on ball r <= eps (4x tighter than Gaussian/RegCompact).
+    return eps_length;
+  }
 
   __host__ __device__ __forceinline__ static auto make(float eps_world,
                                                        float norm_scale = 1.F)
       -> TriangleContext {
-    constexpr float kMaxAngularEps = 0.004F;
     TriangleContext ctx{};
-    ctx.eps_angle = fminf(fmaxf(eps_world, 0.F), kMaxAngularEps);
-    ctx.inv_eps_angle = ctx.eps_angle > 0.F ? 1.F / ctx.eps_angle : 0.F;
-    ctx.inv_eps_angle2 =
-        ctx.eps_angle > 0.F ? 1.F / (ctx.eps_angle * ctx.eps_angle) : 0.F;
-    ctx.d_eps_angle = (eps_world > 0.F && eps_world < kMaxAngularEps) ? 1.F : 0.F;
     ctx.eps_length = fmaxf(eps_world, 0.F) * norm_scale;
     ctx.eps_length2 = ctx.eps_length * ctx.eps_length;
     if (ctx.eps_length > 0.F) {
       ctx.inv_eps_length = 1.F / ctx.eps_length;
-      ctx.inv_eps_length2 = 1.F / ctx.eps_length2;
+      ctx.inv_eps_length2 = ctx.inv_eps_length * ctx.inv_eps_length;
     } else {
       ctx.inv_eps_length = 0.F;
       ctx.inv_eps_length2 = 0.F;
@@ -176,6 +164,10 @@ struct PointNormalContext {
   float reg_term_const;
   float near_field_g_denum;
   float norm_scale;
+
+  __host__ __device__ __forceinline__ auto reg_band() const -> float {
+    return 4.F * eps_length;
+  }
 
   __host__ __device__ __forceinline__ static auto make(float eps_world,
                                                        float norm_scale = 1.F)
@@ -206,8 +198,11 @@ struct PointNormalContext {
 };
 
 template <> struct TriangleContext<RegSharp> {
-  __host__ __device__ __forceinline__ static auto make(float /*eps*/)
-      -> TriangleContext {
+  __host__ __device__ __forceinline__ auto reg_band() const -> float {
+    return 0.F;
+  }
+  __host__ __device__ __forceinline__ static auto
+  make(float /*eps*/, float /*norm_scale*/ = 1.F) -> TriangleContext {
     return {};
   }
 };
@@ -257,79 +252,18 @@ plummer_edge(const float a2, const float eps, const float eps2)
   return out;
 }
 
-template <bool NeedFull>
-__host__ __device__ __forceinline__ auto
-compact_edge(const float a2, const float eps, const float inv_eps,
-             const float inv_eps2) -> RegularizedEdge {
-  using namespace winder_reg_compact;
-
-  RegularizedEdge out;
-  const float t2 = a2 * inv_eps2; // (|a| / eps)^2
-
-  if (t2 <= 1.F) {
-    // Quartic [0, 1].  No sqrt.
-    const float t4 = t2 * t2;
-    const float g = 1.F + A2 * t2 + A4 * t4;
-    out.inv_r = inv_eps / g;
-    if constexpr (NeedFull) {
-      out.r = g * eps;
-      out.hat_scale = (2.F * A2 + 4.F * A4 * t2) * inv_eps;
-      out.dr_deps = 1.F - A2 * t2 - 3.F * A4 * t4;
-      out.hess_scale = 8.F * A4 * inv_eps * inv_eps2; // 8 A4 / eps^3
-    }
-  } else if (t2 <= 4.F) {
-    // Cubic bridge [1, 2].
-    const float t = sqrtf(t2);
-    const float u = t - 1.F;
-    const float u2 = u * u;
-    const float u3 = u2 * u;
-    const float g = V + S * u + C * u2 + D * u3;
-    out.inv_r = inv_eps / g;
-    if constexpr (NeedFull) {
-      const float gp = S + 2.F * C * u + 3.F * D * u2;
-      out.r = g * eps;
-      out.hat_scale = gp * inv_eps / t;
-      out.dr_deps = (V - S) - 2.F * C * u - (C + 3.F * D) * u2 - 2.F * D * u3;
-      const float gpp = 2.F * C + 6.F * D * u;
-      const float inv_t = 1.F / t;
-      // (g'' - g'/t) / (eps^3 t^2)
-      out.hess_scale =
-          (gpp - gp * inv_t) * inv_eps * inv_eps2 * (inv_t * inv_t);
-    }
-  } else {
-    // Sharp r = |a| exactly.
-#if defined(__CUDA_ARCH__)
-    out.inv_r = rsqrtf(a2);
-#else
-    out.inv_r = 1.F / sqrtf(a2);
-#endif
-    if constexpr (NeedFull) {
-      out.r = a2 * out.inv_r;
-      out.hat_scale = out.inv_r;
-      out.dr_deps = 0.F;
-      out.hess_scale = -out.inv_r * out.inv_r * out.inv_r;
-    }
-  }
-  return out;
-}
-
 template <typename Reg, bool NeedFull>
 __host__ __device__ __forceinline__ auto
 regularize_edge(const float a2, const TriangleContext<Reg> ctx)
     -> RegularizedEdge {
   if constexpr (std::is_same_v<Reg, RegSharp>) {
+    (void)ctx;
     return sharp_edge<NeedFull>(a2);
-  } else if constexpr (std::is_same_v<Reg, RegPlummer>) {
+  } else {
     if (ctx.eps_length2 <= 0.F) {
       return sharp_edge<NeedFull>(a2);
     }
     return plummer_edge<NeedFull>(a2, ctx.eps_length, ctx.eps_length2);
-  } else {
-    if (ctx.eps_length <= 0.F) {
-      return sharp_edge<NeedFull>(a2);
-    }
-    return compact_edge<NeedFull>(a2, ctx.eps_length, ctx.inv_eps_length,
-                                  ctx.inv_eps_length2);
   }
 }
 
@@ -456,6 +390,216 @@ all_edges_sharp(const TriangleContext<Reg> ctx) -> bool {
     return ctx.eps_length <= 0.F;
   }
 }
+
+// =============================================================================
+// Exact 3D Compact-Support Radial Convolution Helpers (RegCompactConv)
+//
+// Pure-float32, closed-form, cancellation-free edge primitives for the exact
+// 3D convolution of the solid angle with K_1(u) = (105/(32*pi)) * (1 - u^2)_+^2.
+// =============================================================================
+namespace winder_reg_compact_conv {
+
+constexpr float PI_F = 3.14159265358979323846F;
+constexpr float TWO_PI_F = 6.28318530717958647692F;
+constexpr float C_M0 = 0.17407571885020575F; // 35 / (64 * pi)
+constexpr float C_N0 = 1.0444543131012345F;  // 105 / (32 * pi)
+
+__host__ __device__ __forceinline__ auto eval_M_poly(const float z) -> float {
+  const float z2 = z * z;
+  return z * (2.1875F + z2 * (-2.1875F + z2 * (1.3125F - 0.3125F * z2)));
+}
+
+__host__ __device__ __forceinline__ auto
+eval_poly_diffs_5(const float at, const float bt, float &d1, float &d3,
+                  float &d5) -> void {
+  d1 = bt - at;
+  const float a2 = at * at;
+  const float b2 = bt * bt;
+  const float ab = at * bt;
+  const float s2 = a2 + ab + b2;
+  d3 = d1 * s2 * (1.F / 3.F);
+  const float p4 = s2 * (a2 + b2) - ab * ab;
+  d5 = d1 * p4 * 0.2F;
+}
+
+__host__ __device__ __forceinline__ auto
+eval_poly_diffs_7(const float at, const float bt, float &d1, float &d3,
+                  float &d5, float &d7) -> void {
+  d1 = bt - at;
+  const float a2 = at * at;
+  const float b2 = bt * bt;
+  const float ab = at * bt;
+  const float ab2 = ab * ab;
+  const float s2 = a2 + ab + b2;
+  const float apb2 = a2 + b2;
+  d3 = d1 * s2 * (1.F / 3.F);
+  const float p4 = s2 * apb2 - ab2;
+  d5 = d1 * p4 * 0.2F;
+  const float p6 = p4 * apb2 - ab2 * s2;
+  d7 = d1 * p6 * (1.F / 7.F);
+}
+
+// Compute outside segment (dtheta, dphi) on [u0, u1] (u0 < u1, r >= eps).
+// Every point on an outside segment has rho >= sqrt(eps^2 - h^2) > 0, so both
+// dtheta and dphi are completely free of any origin singularity (even when
+// q_perp lies exactly on a vertex or edge!).
+__host__ __device__ __forceinline__ auto
+eval_outside_forward(const float u0, const float u1, const float h,
+                     const float d, float &out_dtheta, float &out_dphi)
+    -> void {
+  if (u1 <= u0 || d == 0.F) {
+    out_dtheta = 0.F;
+    out_dphi = 0.F;
+    return;
+  }
+  out_dtheta = atan2f(d * (u1 - u0), d * d + u0 * u1);
+  if (h == 0.F) {
+    out_dphi = 0.F;
+    return;
+  }
+  const float p2 = h * h + d * d;
+  const float r0 = sqrtf(p2 + u0 * u0);
+  const float r1 = sqrtf(p2 + u1 * u1);
+  if (u0 * u1 >= 0.F) {
+    const float denom_ss = u1 * r0 + u0 * r1;
+    if (fabsf(denom_ss) < 1e-24F) {
+      out_dphi = 0.F;
+      return;
+    }
+    const float num_ss = (u1 - u0) * (u1 + u0) * p2 / denom_ss;
+    out_dphi = atan2f(d * h * num_ss, d * d * r0 * r1 + h * h * u0 * u1);
+    return;
+  }
+  // u0 < 0 < u1 => p2 >= eps^2 > h^2 => d != 0 strictly.
+  const float d2 = d * d;
+  out_dphi = atan2f(d * h * u1, d2 * r1) - atan2f(d * h * u0, d2 * r0);
+}
+
+__host__ __device__ __forceinline__ auto
+eval_outside_dtheta(const float u0, const float u1, const float d) -> float {
+  if (u1 <= u0 || d == 0.F) {
+    return 0.F;
+  }
+  return atan2f(d * (u1 - u0), d * d + u0 * u1);
+}
+
+// Compute J0 = int_{u0}^{u1} ds / r^3 on an outside segment [u0, u1].
+__host__ __device__ __forceinline__ auto
+eval_outside_J0(const float u0, const float u1, const float h, const float d)
+    -> float {
+  if (u1 <= u0) {
+    return 0.F;
+  }
+  const float p2 = h * h + d * d;
+  const float r0 = sqrtf(p2 + u0 * u0);
+  const float r1 = sqrtf(p2 + u1 * u1);
+  if (u0 * u1 >= 0.F) {
+    const float denom = r0 * r1 * (u1 * r0 + u0 * r1);
+    return fabsf(denom) > 1e-30F ? ((u1 - u0) * (u1 + u0) / denom) : 0.F;
+  }
+  return p2 > 1e-30F ? ((u1 / r1 - u0 / r0) / p2) : 0.F;
+}
+
+// Compute H0 = int_{u0}^{u1} 3 ds / r^5 on an outside segment [u0, u1].
+__host__ __device__ __forceinline__ auto
+eval_outside_H0(const float u0, const float u1, const float h, const float d)
+    -> float {
+  if (u1 <= u0) {
+    return 0.F;
+  }
+  const float p2 = h * h + d * d;
+  const float r0 = sqrtf(p2 + u0 * u0);
+  const float r1 = sqrtf(p2 + u1 * u1);
+  if (u0 * u1 >= 0.F) {
+    const float r0r1 = r0 * r1;
+    const float u0u1 = u0 * u1;
+    const float denom = (r0r1 * r0r1 * r0r1) * (u1 * r0 + u0 * r1);
+    if (fabsf(denom) <= 1e-36F) {
+      return 0.F;
+    }
+    const float sum_u2 = u0 * u0 + u1 * u1;
+    const float den_in = r0r1 + u0u1;
+    const float bracket =
+        3.F * p2 + 2.F * sum_u2 -
+        (den_in > 1e-30F ? (u0u1 * (p2 + sum_u2) / den_in) : 0.F);
+    return (u1 - u0) * (u1 + u0) * bracket / denom;
+  }
+  if (p2 <= 1e-30F) {
+    return 0.F;
+  }
+  const float p4 = p2 * p2;
+  return (u1 * (3.F * p2 + 2.F * u1 * u1) / (r1 * r1 * r1) -
+          u0 * (3.F * p2 + 2.F * u0 * u0) / (r0 * r0 * r0)) /
+         p4;
+}
+
+// Cancellation-free J1 = Q(r1) - Q(r0) where Q'(r) = S_K(r/eps) / r^2.
+__host__ __device__ __forceinline__ auto
+eval_Q_diff(const float r0_sq, const float r1_sq, const float s0,
+            const float s1, const float eps2, const float inv_eps,
+            const float inv_eps2) -> float {
+  const bool in0 = r0_sq < eps2;
+  const bool in1 = r1_sq < eps2;
+  if (!in0 && !in1) {
+    const float r0 = sqrtf(r0_sq);
+    const float r1 = sqrtf(r1_sq);
+    const float denom = r0 * r1 * (r0 + r1);
+    return denom > 1e-30F ? ((s1 - s0) * (s1 + s0) / denom) : 0.F;
+  }
+  if (in0 && in1) {
+    const float u0_2 = r0_sq * inv_eps2;
+    const float u1_2 = r1_sq * inv_eps2;
+    const float du2 = (s1 - s0) * (s1 + s0) * inv_eps2;
+    return du2 *
+           (2.1875F - 1.3125F * (u0_2 + u1_2) +
+            0.3125F * (u0_2 * u0_2 + u0_2 * u1_2 + u1_2 * u1_2)) *
+           inv_eps;
+  }
+  auto eval_Q = [&](float r2, bool inside) -> float {
+    if (inside) {
+      const float u2 = r2 * inv_eps2;
+      const float P = u2 * (2.1875F + u2 * (-1.3125F + 0.3125F * u2));
+      return (P - 2.1875F) * inv_eps;
+    }
+    return -1.F / sqrtf(fmaxf(r2, 1e-30F));
+  };
+  return eval_Q(r1_sq, in1) - eval_Q(r0_sq, in0);
+}
+
+// Cancellation-free H1 = psi(r0) - psi(r1) where psi(r) = S_K(r/eps) / r^3.
+__host__ __device__ __forceinline__ auto
+eval_H1_diff(const float r0_sq, const float r1_sq, const float s0,
+             const float s1, const float eps2, const float inv_eps2,
+             const float inv_eps3) -> float {
+  const bool in0 = r0_sq < eps2;
+  const bool in1 = r1_sq < eps2;
+  if (!in0 && !in1) {
+    const float r0 = sqrtf(r0_sq);
+    const float r1 = sqrtf(r1_sq);
+    const float r0r1 = r0 * r1;
+    const float denom = (r0r1 * r0r1 * r0r1) * (r0 + r1);
+    return denom > 1e-36F
+               ? ((s1 - s0) * (s1 + s0) * (r0_sq + r0r1 + r1_sq) / denom)
+               : 0.F;
+  }
+  if (in0 && in1) {
+    const float u0_2 = r0_sq * inv_eps2;
+    const float u1_2 = r1_sq * inv_eps2;
+    const float du2 = (s1 - s0) * (s1 + s0) * inv_eps2;
+    return du2 * (5.25F - 1.875F * (u0_2 + u1_2)) * inv_eps3;
+  }
+  auto eval_psi = [&](float r2, bool inside) -> float {
+    if (inside) {
+      const float u2 = r2 * inv_eps2;
+      return (4.375F + u2 * (-5.25F + 1.875F * u2)) * inv_eps3;
+    }
+    const float inv_r = rsqrtf(fmaxf(r2, 1e-30F));
+    return inv_r * inv_r * inv_r;
+  };
+  return eval_psi(r0_sq, in0) - eval_psi(r1_sq, in1);
+}
+
+} // namespace winder_reg_compact_conv
 
 template <typename Geometry> struct GeometryGradient {
   Geometry geometry;
@@ -729,12 +873,499 @@ struct Triangle {
       -> void;
 
   // -------------------------------------------------------------------------
+  // Fast conservative AABB rejection for RegCompactConv:
+  // returns true iff triangle AABB intersects [q - eps, q + eps]^3.
+  // -------------------------------------------------------------------------
+  __host__ __device__ __forceinline__ auto
+  aabb_intersects_eps_ball(const Vec3 &q, const float eps) const -> bool {
+    const Vec3 a = v0 - q;
+    const Vec3 b = v1 - q;
+    const Vec3 c = v2 - q;
+    return !(fminf(a.x, fminf(b.x, c.x)) >= eps ||
+             fmaxf(a.x, fmaxf(b.x, c.x)) <= -eps ||
+             fminf(a.y, fminf(b.y, c.y)) >= eps ||
+             fmaxf(a.y, fmaxf(b.y, c.y)) <= -eps ||
+             fminf(a.z, fminf(b.z, c.z)) >= eps ||
+             fmaxf(a.z, fmaxf(b.z, c.z)) <= -eps);
+  }
+
+  // -------------------------------------------------------------------------
+  // RegCompactConv near-field evaluators (called only when d(q, T) < eps).
+  // Zero local arrays so nvcc keeps STACK: 0 across all traversal kernels.
+  // -------------------------------------------------------------------------
+  __host__ __device__ __forceinline__ auto
+  reg_compact_conv_contribution(const Vec3 &q,
+                                const TriangleContext<RegCompactConv> ctx) const
+      -> float {
+    using namespace winder_reg_compact_conv;
+    const Vec3 n_raw = Vec3::cross(v1 - v0, v2 - v0);
+    const float two_area2 = n_raw.length2();
+    if (two_area2 <= 1e-24F) {
+      return 0.F;
+    }
+    const Vec3 n_hat = n_raw * rsqrtf(two_area2);
+    const float h = (v0 - q).dot(n_hat);
+    if (fabsf(h) >= ctx.eps_length) {
+      return contributionToQuery<RegSharp>(q, TriangleContext<RegSharp>{});
+    }
+
+    const float inv_eps = ctx.inv_eps_length;
+    const float ht = h * inv_eps;
+    const float zh = ht * ht;
+    const float M_h = eval_M_poly(ht);
+    const float c0 = (35.F - 42.F * zh + 15.F * zh * zh) * 0.0625F;
+    const float c1 = (-21.F + 15.F * zh) * 0.0625F;
+    constexpr float c2 = 0.3125F;
+    const float R_h2 = fmaxf(0.F, ctx.eps_length2 - h * h);
+
+    float sum_dtheta_out = 0.F;
+    float sum_dphi_out = 0.F;
+    float sum_I_in = 0.F;
+    bool any_inside = false;
+    bool all_d_pos = true;
+
+#ifdef __CUDA_ARCH__
+#pragma unroll 1
+#endif
+    for (int k = 0; k < 3; ++k) {
+      const Vec3 va = (k == 0) ? v0 : ((k == 1) ? v1 : v2);
+      const Vec3 vb = (k == 0) ? v1 : ((k == 1) ? v2 : v0);
+      const Vec3 edge = vb - va;
+      const float L_sq = edge.length2();
+      if (L_sq <= 1e-24F) {
+        continue;
+      }
+      const float inv_L = rsqrtf(L_sq);
+      const float L = L_sq * inv_L;
+      const Vec3 e_hat = edge * inv_L;
+      const Vec3 nu_hat = Vec3::cross(e_hat, n_hat);
+      const Vec3 pa = va - q;
+      const float d = pa.dot(nu_hat);
+      all_d_pos = all_d_pos && (d > 0.F);
+      const float s0 = pa.dot(e_hat);
+      const float s1 = s0 + L;
+      const float D_k = R_h2 - d * d;
+
+      if (D_k <= 0.F) {
+        float dt_o, dp_o;
+        eval_outside_forward(s0, s1, h, d, dt_o, dp_o);
+        sum_dtheta_out += dt_o;
+        sum_dphi_out += dp_o;
+      } else {
+        const float s_max = sqrtf(D_k);
+        if (s0 < -s_max) {
+          float dt_o, dp_o;
+          eval_outside_forward(s0, fminf(s1, -s_max), h, d, dt_o, dp_o);
+          sum_dtheta_out += dt_o;
+          sum_dphi_out += dp_o;
+        }
+        if (s1 > s_max) {
+          float dt_o, dp_o;
+          eval_outside_forward(fmaxf(s0, s_max), s1, h, d, dt_o, dp_o);
+          sum_dtheta_out += dt_o;
+          sum_dphi_out += dp_o;
+        }
+        const float a = fmaxf(s0, -s_max);
+        const float b = fminf(s1, s_max);
+        if (a < b) {
+          any_inside = true;
+          const float at = a * inv_eps;
+          const float bt = b * inv_eps;
+          const float dt = d * inv_eps;
+          const float dt2 = dt * dt;
+          float d1, d3, d5;
+          eval_poly_diffs_5(at, bt, d1, d3, d5);
+          const float p0 = c0 + c1 * dt2 + c2 * dt2 * dt2;
+          const float p2 = c1 + 2.F * c2 * dt2;
+          sum_I_in += ht * dt * (p0 * d1 + p2 * d3 + c2 * d5);
+        }
+      }
+    }
+    const float theta_out =
+        any_inside ? sum_dtheta_out : (all_d_pos ? TWO_PI_F : 0.F);
+    return (M_h * theta_out - sum_dphi_out + sum_I_in) * INV_FOUR_PI;
+  }
+
+  __host__ __device__ __forceinline__ auto
+  reg_compact_conv_grad_geometry(const Vec3 &q, const float g,
+                                 const TriangleContext<RegCompactConv> ctx) const
+      -> GeometryGradient<Triangle> {
+    using namespace winder_reg_compact_conv;
+    const Vec3 e0 = v1 - v0;
+    const Vec3 e1 = v2 - v1;
+    const Vec3 e2 = v0 - v2;
+    const Vec3 n_raw = Vec3::cross(e0, v2 - v0);
+    const float two_area2 = n_raw.length2();
+    if (two_area2 <= 1e-24F) {
+      return GeometryGradient<Triangle>{
+          .geometry = Triangle{.v0 = Vec3::zero(),
+                               .v1 = Vec3::zero(),
+                               .v2 = Vec3::zero()},
+          .epsilon = 0.F};
+    }
+    const float inv_two_area = rsqrtf(two_area2);
+    const Vec3 n_hat = n_raw * inv_two_area;
+    const float h = (v0 - q).dot(n_hat);
+    if (fabsf(h) >= ctx.eps_length) {
+      return gradContributionOfQuery<RegSharp>(q, g,
+                                               TriangleContext<RegSharp>{});
+    }
+
+    const float inv_eps = ctx.inv_eps_length;
+    const float inv_eps2 = ctx.inv_eps_length2;
+    const float ht = h * inv_eps;
+    const float zh = ht * ht;
+    const float one_m_zh = 1.F - zh;
+    const float R_h2 = fmaxf(0.F, ctx.eps_length2 - h * h);
+
+    float sum_dtheta_out = 0.F;
+    float sum_M0_in = 0.F;
+    Vec3 M1_vec = Vec3::zero();
+    Vec3 eg0 = Vec3::zero();
+    Vec3 eg1 = Vec3::zero();
+    Vec3 eg2 = Vec3::zero();
+    bool any_inside = false;
+    bool all_d_pos = true;
+
+#ifdef __CUDA_ARCH__
+#pragma unroll 1
+#endif
+    for (int k = 0; k < 3; ++k) {
+      const Vec3 va = (k == 0) ? v0 : ((k == 1) ? v1 : v2);
+      const Vec3 vb = (k == 0) ? v1 : ((k == 1) ? v2 : v0);
+      const Vec3 edge = vb - va;
+      const float L_sq = edge.length2();
+      if (L_sq <= 1e-24F) {
+        continue;
+      }
+      const float inv_L = rsqrtf(L_sq);
+      const float L = L_sq * inv_L;
+      const Vec3 e_hat = edge * inv_L;
+      const Vec3 nu_hat = Vec3::cross(e_hat, n_hat);
+      const Vec3 pa = va - q;
+      const Vec3 pb = vb - q;
+      const float d = pa.dot(nu_hat);
+      all_d_pos = all_d_pos && (d > 0.F);
+      const float s0 = pa.dot(e_hat);
+      const float s1 = s0 + L;
+      const float r0_sq = pa.length2();
+      const float r1_sq = pb.length2();
+      const float D_k = R_h2 - d * d;
+
+      float J0 = 0.F;
+      if (D_k <= 0.F) {
+        sum_dtheta_out += eval_outside_dtheta(s0, s1, d);
+        J0 = eval_outside_J0(s0, s1, h, d);
+      } else {
+        const float s_max = sqrtf(D_k);
+        if (s0 < -s_max) {
+          const float u1_l = fminf(s1, -s_max);
+          sum_dtheta_out += eval_outside_dtheta(s0, u1_l, d);
+          J0 += eval_outside_J0(s0, u1_l, h, d);
+        }
+        if (s1 > s_max) {
+          const float u0_r = fmaxf(s0, s_max);
+          sum_dtheta_out += eval_outside_dtheta(u0_r, s1, d);
+          J0 += eval_outside_J0(u0_r, s1, h, d);
+        }
+        const float a = fmaxf(s0, -s_max);
+        const float b = fminf(s1, s_max);
+        if (a < b) {
+          any_inside = true;
+          const float at = a * inv_eps;
+          const float bt = b * inv_eps;
+          const float dt = d * inv_eps;
+          const float dt2 = dt * dt;
+          float d1, d3, d5, d7;
+          eval_poly_diffs_7(at, bt, d1, d3, d5, d7);
+
+          const float m_p0 =
+              3.F * one_m_zh * one_m_zh - 3.F * one_m_zh * dt2 + dt2 * dt2;
+          const float m_p2 = -3.F * one_m_zh + 2.F * dt2;
+          sum_M0_in += dt * (m_p0 * d1 + m_p2 * d3 + d5);
+
+          const float Dt = one_m_zh - dt2;
+          const float m1_int =
+              (Dt * Dt * Dt) * d1 - 3.F * (Dt * Dt) * d3 + 3.F * Dt * d5 - d7;
+          M1_vec = M1_vec - nu_hat * (C_M0 * m1_int);
+
+          const float pt2 = zh + dt2;
+          const float j_p0 = 4.375F - 5.25F * pt2 + 1.875F * pt2 * pt2;
+          const float j_p2 = -5.25F + 3.75F * pt2;
+          J0 += inv_eps2 * (j_p0 * d1 + j_p2 * d3 + 1.875F * d5);
+        }
+      }
+
+      const float J1 = eval_Q_diff(r0_sq, r1_sq, s0, s1, ctx.eps_length2,
+                                   inv_eps, inv_eps2);
+      const Vec3 u_cross_e = nu_hat * (-h) + n_hat * d;
+      const Vec3 c_k = u_cross_e * (INV_FOUR_PI * (s1 * J0 - J1) * inv_L);
+      const Vec3 c_k1 = u_cross_e * (INV_FOUR_PI * (J1 - s0 * J0) * inv_L);
+      if (k == 0) {
+        eg0 = eg0 - c_k;
+        eg1 = eg1 - c_k1;
+      } else if (k == 1) {
+        eg1 = eg1 - c_k;
+        eg2 = eg2 - c_k1;
+      } else {
+        eg2 = eg2 - c_k;
+        eg0 = eg0 - c_k1;
+      }
+    }
+
+    const float theta_out =
+        any_inside ? sum_dtheta_out : (all_d_pos ? TWO_PI_F : 0.F);
+    const float M0 =
+        C_M0 * inv_eps *
+        ((one_m_zh * one_m_zh * one_m_zh) * theta_out + sum_M0_in);
+
+    const Vec3 g0 = Vec3::cross(n_hat, e1) * inv_two_area;
+    const Vec3 g1 = Vec3::cross(n_hat, e2) * inv_two_area;
+    const Vec3 g2 = Vec3::cross(n_hat, e0) * inv_two_area;
+
+    const float f0 = -g0.dot(v1 - q) * M0 + g0.dot(M1_vec);
+    const float f1 = -g1.dot(v2 - q) * M0 + g1.dot(M1_vec);
+    const float f2 = -g2.dot(v0 - q) * M0 + g2.dot(M1_vec);
+
+    return GeometryGradient<Triangle>{
+        .geometry =
+            Triangle{
+                .v0 = (n_hat * f0 + eg0) * g,
+                .v1 = (n_hat * f1 + eg1) * g,
+                .v2 = (n_hat * f2 + eg2) * g,
+            },
+        .epsilon = -(ht * M0) * g * ctx.norm_scale,
+    };
+  }
+
+  __host__ __device__ __forceinline__ auto
+  reg_compact_conv_grad_query(const Vec3 &q, const float g,
+                              const TriangleContext<RegCompactConv> ctx) const
+      -> Vec3 {
+    using namespace winder_reg_compact_conv;
+    const Vec3 n_raw = Vec3::cross(v1 - v0, v2 - v0);
+    const float two_area2 = n_raw.length2();
+    if (two_area2 <= 1e-24F) {
+      return Vec3::zero();
+    }
+    const Vec3 n_hat = n_raw * rsqrtf(two_area2);
+    const float h = (v0 - q).dot(n_hat);
+    if (fabsf(h) >= ctx.eps_length) {
+      return queryGradContribution<RegSharp>(q, g, TriangleContext<RegSharp>{});
+    }
+
+    const float inv_eps = ctx.inv_eps_length;
+    const float inv_eps2 = ctx.inv_eps_length2;
+    const float ht = h * inv_eps;
+    const float zh = ht * ht;
+    const float one_m_zh = 1.F - zh;
+    const float R_h2 = fmaxf(0.F, ctx.eps_length2 - h * h);
+
+    float sum_dtheta_out = 0.F;
+    float sum_M0_in = 0.F;
+    Vec3 edge_bs = Vec3::zero();
+    bool any_inside = false;
+    bool all_d_pos = true;
+
+#ifdef __CUDA_ARCH__
+#pragma unroll 1
+#endif
+    for (int k = 0; k < 3; ++k) {
+      const Vec3 va = (k == 0) ? v0 : ((k == 1) ? v1 : v2);
+      const Vec3 vb = (k == 0) ? v1 : ((k == 1) ? v2 : v0);
+      const Vec3 edge = vb - va;
+      const float L_sq = edge.length2();
+      if (L_sq <= 1e-24F) {
+        continue;
+      }
+      const float inv_L = rsqrtf(L_sq);
+      const float L = L_sq * inv_L;
+      const Vec3 e_hat = edge * inv_L;
+      const Vec3 nu_hat = Vec3::cross(e_hat, n_hat);
+      const Vec3 pa = va - q;
+      const float d = pa.dot(nu_hat);
+      all_d_pos = all_d_pos && (d > 0.F);
+      const float s0 = pa.dot(e_hat);
+      const float s1 = s0 + L;
+      const float D_k = R_h2 - d * d;
+
+      float J0 = 0.F;
+      if (D_k <= 0.F) {
+        sum_dtheta_out += eval_outside_dtheta(s0, s1, d);
+        J0 = eval_outside_J0(s0, s1, h, d);
+      } else {
+        const float s_max = sqrtf(D_k);
+        if (s0 < -s_max) {
+          const float u1_l = fminf(s1, -s_max);
+          sum_dtheta_out += eval_outside_dtheta(s0, u1_l, d);
+          J0 += eval_outside_J0(s0, u1_l, h, d);
+        }
+        if (s1 > s_max) {
+          const float u0_r = fmaxf(s0, s_max);
+          sum_dtheta_out += eval_outside_dtheta(u0_r, s1, d);
+          J0 += eval_outside_J0(u0_r, s1, h, d);
+        }
+        const float a = fmaxf(s0, -s_max);
+        const float b = fminf(s1, s_max);
+        if (a < b) {
+          any_inside = true;
+          const float at = a * inv_eps;
+          const float bt = b * inv_eps;
+          const float dt = d * inv_eps;
+          const float dt2 = dt * dt;
+          float d1, d3, d5;
+          eval_poly_diffs_5(at, bt, d1, d3, d5);
+
+          const float m_p0 =
+              3.F * one_m_zh * one_m_zh - 3.F * one_m_zh * dt2 + dt2 * dt2;
+          const float m_p2 = -3.F * one_m_zh + 2.F * dt2;
+          sum_M0_in += dt * (m_p0 * d1 + m_p2 * d3 + d5);
+
+          const float pt2 = zh + dt2;
+          const float j_p0 = 4.375F - 5.25F * pt2 + 1.875F * pt2 * pt2;
+          const float j_p2 = -5.25F + 3.75F * pt2;
+          J0 += inv_eps2 * (j_p0 * d1 + j_p2 * d3 + 1.875F * d5);
+        }
+      }
+
+      edge_bs += (nu_hat * (-h) + n_hat * d) * J0;
+    }
+
+    const float theta_out =
+        any_inside ? sum_dtheta_out : (all_d_pos ? TWO_PI_F : 0.F);
+    const float M0 =
+        C_M0 * inv_eps *
+        ((one_m_zh * one_m_zh * one_m_zh) * theta_out + sum_M0_in);
+    return (edge_bs * INV_FOUR_PI - n_hat * M0) * g;
+  }
+
+  __host__ __device__ __forceinline__ auto
+  reg_compact_conv_hessian_query(const Vec3 &q, const float g,
+                                 const TriangleContext<RegCompactConv> ctx) const
+      -> SymMat3x3 {
+    using namespace winder_reg_compact_conv;
+    const Vec3 n_raw = Vec3::cross(v1 - v0, v2 - v0);
+    const float two_area2 = n_raw.length2();
+    if (two_area2 <= 1e-24F) {
+      return SymMat3x3::zero();
+    }
+    const Vec3 n_hat = n_raw * rsqrtf(two_area2);
+    const float h = (v0 - q).dot(n_hat);
+    if (fabsf(h) >= ctx.eps_length) {
+      return queryHessianContribution<RegSharp>(q, g,
+                                                TriangleContext<RegSharp>{});
+    }
+
+    const float inv_eps = ctx.inv_eps_length;
+    const float inv_eps2 = ctx.inv_eps_length2;
+    const float inv_eps3 = inv_eps2 * inv_eps;
+    const float inv_eps4 = inv_eps2 * inv_eps2;
+    const float ht = h * inv_eps;
+    const float zh = ht * ht;
+    const float one_m_zh = 1.F - zh;
+    const float R_h2 = fmaxf(0.F, ctx.eps_length2 - h * h);
+
+    float sum_dtheta_out = 0.F;
+    float sum_N0_in = 0.F;
+    Vec3 N1_vec = Vec3::zero();
+    SymMat3x3 H = SymMat3x3::zero();
+    bool any_inside = false;
+    bool all_d_pos = true;
+
+#ifdef __CUDA_ARCH__
+#pragma unroll 1
+#endif
+    for (int k = 0; k < 3; ++k) {
+      const Vec3 va = (k == 0) ? v0 : ((k == 1) ? v1 : v2);
+      const Vec3 vb = (k == 0) ? v1 : ((k == 1) ? v2 : v0);
+      const Vec3 edge = vb - va;
+      const float L_sq = edge.length2();
+      if (L_sq <= 1e-24F) {
+        continue;
+      }
+      const float inv_L = rsqrtf(L_sq);
+      const float L = L_sq * inv_L;
+      const Vec3 e_hat = edge * inv_L;
+      const Vec3 nu_hat = Vec3::cross(e_hat, n_hat);
+      const Vec3 pa = va - q;
+      const Vec3 pb = vb - q;
+      const float d = pa.dot(nu_hat);
+      all_d_pos = all_d_pos && (d > 0.F);
+      const float s0 = pa.dot(e_hat);
+      const float s1 = s0 + L;
+      const float r0_sq = pa.length2();
+      const float r1_sq = pb.length2();
+      const float D_k = R_h2 - d * d;
+
+      float H0 = 0.F;
+      if (D_k <= 0.F) {
+        sum_dtheta_out += eval_outside_dtheta(s0, s1, d);
+        H0 = eval_outside_H0(s0, s1, h, d);
+      } else {
+        const float s_max = sqrtf(D_k);
+        if (s0 < -s_max) {
+          const float u1_l = fminf(s1, -s_max);
+          sum_dtheta_out += eval_outside_dtheta(s0, u1_l, d);
+          H0 += eval_outside_H0(s0, u1_l, h, d);
+        }
+        if (s1 > s_max) {
+          const float u0_r = fmaxf(s0, s_max);
+          sum_dtheta_out += eval_outside_dtheta(u0_r, s1, d);
+          H0 += eval_outside_H0(u0_r, s1, h, d);
+        }
+        const float a = fmaxf(s0, -s_max);
+        const float b = fminf(s1, s_max);
+        if (a < b) {
+          any_inside = true;
+          const float at = a * inv_eps;
+          const float bt = b * inv_eps;
+          const float dt = d * inv_eps;
+          const float dt2 = dt * dt;
+          float d1, d3, d5;
+          eval_poly_diffs_5(at, bt, d1, d3, d5);
+
+          sum_N0_in += dt * ((2.F * one_m_zh - dt2) * d1 - d3);
+
+          const float Dt = one_m_zh - dt2;
+          const float n1_int = (Dt * Dt) * d1 - 2.F * Dt * d3 + d5;
+          N1_vec = N1_vec - nu_hat * (C_N0 * inv_eps2 * n1_int);
+
+          const float pt2 = zh + dt2;
+          H0 += (1.5F * inv_eps4) * ((7.F - 5.F * pt2) * d1 - 5.F * d3);
+        }
+      }
+
+      const float H1 = eval_H1_diff(r0_sq, r1_sq, s0, s1, ctx.eps_length2,
+                                    inv_eps2, inv_eps3);
+      const Vec3 u_cross_e = nu_hat * (-h) + n_hat * d;
+      const Vec3 int_phi_u = (n_hat * h + nu_hat * d) * H0 + e_hat * H1;
+      H += SymMat3x3::sym_outer(u_cross_e, int_phi_u) * (0.5F * INV_FOUR_PI);
+    }
+
+    const float theta_out =
+        any_inside ? sum_dtheta_out : (all_d_pos ? TWO_PI_F : 0.F);
+    const float N0 =
+        C_N0 * inv_eps3 *
+        ((one_m_zh * one_m_zh) * theta_out + sum_N0_in);
+    H -= SymMat3x3::outer(n_hat) * (h * N0);
+    H -= SymMat3x3::sym_outer(n_hat, N1_vec) * 0.5F;
+    return H * g;
+  }
+
+  // -------------------------------------------------------------------------
   // Forward: contribution to winding number at query.
   // -------------------------------------------------------------------------
   template <typename Reg = DefaultReg>
   __host__ __device__ __forceinline__ auto
   contributionToQuery(const Vec3 &query, const TriangleContext<Reg> ctx) const
       -> float {
+    if constexpr (std::is_same_v<Reg, RegCompactConv>) {
+      if (ctx.eps_length > 0.F && aabb_intersects_eps_ball(query, ctx.eps_length) &&
+          distance_to2(query) < ctx.eps_length2) {
+        return reg_compact_conv_contribution(query, ctx);
+      }
+      return contributionToQuery<RegSharp>(query, TriangleContext<RegSharp>{});
+    } else {
     const Vec3 a = v0 - query;
     const Vec3 b = v1 - query;
     const Vec3 c = v2 - query;
@@ -776,6 +1407,7 @@ struct Triangle {
       }
     }
     return atan2f(P, Q) * INV_TWO_PI;
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -786,6 +1418,14 @@ struct Triangle {
   gradContributionOfQuery(const Vec3 &q, float g,
                           const TriangleContext<Reg> ctx) const
       -> GeometryGradient<Triangle> {
+    if constexpr (std::is_same_v<Reg, RegCompactConv>) {
+      if (ctx.eps_length > 0.F && aabb_intersects_eps_ball(q, ctx.eps_length) &&
+          distance_to2(q) < ctx.eps_length2) {
+        return reg_compact_conv_grad_geometry(q, g, ctx);
+      }
+      return gradContributionOfQuery<RegSharp>(q, g,
+                                               TriangleContext<RegSharp>{});
+    } else {
     const Vec3 a = v0 - q;
     const Vec3 b = v1 - q;
     const Vec3 c = v2 - q;
@@ -907,12 +1547,20 @@ struct Triangle {
             },
         .epsilon = 0.F,
     };
+    }
   }
 
   template <typename Reg = DefaultReg>
   __host__ __device__ __forceinline__ auto
   queryGradContribution(const Vec3 &q, const float g,
                         const TriangleContext<Reg> ctx) const -> Vec3 {
+    if constexpr (std::is_same_v<Reg, RegCompactConv>) {
+      if (ctx.eps_length > 0.F && aabb_intersects_eps_ball(q, ctx.eps_length) &&
+          distance_to2(q) < ctx.eps_length2) {
+        return reg_compact_conv_grad_query(q, g, ctx);
+      }
+      return queryGradContribution<RegSharp>(q, g, TriangleContext<RegSharp>{});
+    } else {
     // Returns d(w_T) / dq = -(d(w_T)/dv0 + d(w_T)/dv1 + d(w_T)/dv2).
     const Vec3 a = v0 - q;
     const Vec3 b = v1 - q;
@@ -994,6 +1642,7 @@ struct Triangle {
     }
     const float factor = g * INV_TWO_PI * (inv_L / denom_norm);
     return (sum_dN * Q - sum_dD * P) * (-factor);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1021,6 +1670,14 @@ struct Triangle {
   __host__ __device__ __forceinline__ auto
   queryHessianContribution(const Vec3 &q, const float g,
                            const TriangleContext<Reg> ctx) const -> SymMat3x3 {
+    if constexpr (std::is_same_v<Reg, RegCompactConv>) {
+      if (ctx.eps_length > 0.F && aabb_intersects_eps_ball(q, ctx.eps_length) &&
+          distance_to2(q) < ctx.eps_length2) {
+        return reg_compact_conv_hessian_query(q, g, ctx);
+      }
+      return queryHessianContribution<RegSharp>(q, g,
+                                                TriangleContext<RegSharp>{});
+    } else {
     const Vec3 a = v0 - q;
     const Vec3 b = v1 - q;
     const Vec3 c = v2 - q;
@@ -1196,6 +1853,7 @@ struct Triangle {
     H += SymMat3x3::outer(gQ) * t_QQ;
 
     return H * (g * INV_TWO_PI);
+    }
   }
 
   [[nodiscard]] auto dump() const -> std::string {
