@@ -23,9 +23,10 @@ The generalized winding number `W(q)` measures how much a surface surrounds a 3D
 
 `winder` evaluates generalized winding numbers and per-primitive **payload fields** on NVIDIA GPUs using a BVH8 with Barnes–Hut approximation:
 
-- **Three geometry formats:** indexed triangle meshes, explicit triangle soups, and oriented point clouds (surfels).
+- **Three geometry formats:** indexed triangle meshes, explicit triangle soups, and oriented point clouds (surfels), with a pure-`float32` cancellation-free Van Oosterom–Strackee solid-angle kernel.
 - **Payload fields (`D = 1..128`):** smoothly blend any per-primitive vector `vᵢ ∈ ℝᴰ` (RGB colors, neural features, labels, …) via the winding-weighted sum `W_V(q) = Σᵢ wᵢ(q) · vᵢ` (approaches `0` outside the surface; divide by `W(q)` for normalized interpolation).
-- **Full differentiability:** analytic gradients w.r.t. query positions, geometry (vertices or points + normals), per-primitive payloads, and the regularization scale `ε`.
+- **Exact $C^2$ regularization & adaptive scales:** world-space `epsilon` (default `0.0`, bounding-box independent) supporting scalar, per-primitive `(N,)` arrays, and zero-overhead area-derived `epsilon_area_scale` (`εᵢ = c · √Aᵢ`). Triangle meshes use exact 3D radial compact convolution (`RegCompactConv`, strict `[0, 1]` maximum principle, smooth face-interior gradients); point clouds support both default Gaussian (`"gaussian"`) and fast compact-support (`"compact"`, 4×–15× faster at large `ε`) dipole kernels.
+- **Full differentiability:** analytic gradients w.r.t. query positions, geometry (vertices or points + normals), per-primitive payloads, scalar/per-primitive `ε`, and `epsilon_area_scale`.
 - **Fast BVH8 + exact GPU brute-force kernels:** every forward and gradient operation is available both via the Barnes–Hut BVH8 (`mode="fast"`) and as a dedicated, optimized exact `O(N·M)` CUDA brute-force kernel (`mode="brute_force"` / `winder.brute_force_*`)—handy for small geometries, exact ground truth, or accuracy verification.
 - **Framework bindings & zero-copy DLPack:** drop-in autodiff wrappers for **PyTorch**, **JAX**, and **TensorFlow**, plus a zero-copy low-level CUDA API usable with any DLPack array library.
 
@@ -104,22 +105,26 @@ faces = torch.tensor(
     dtype=torch.uint32, device="cuda",
 )
 queries = torch.rand(10_000, 3, device="cuda", requires_grad=True)
-epsilon = torch.tensor(0.004, device="cuda", requires_grad=True)
+# `epsilon` is in world-space units (default 0.0 = exact sharp solid angle).
+# Use `winder.relative_epsilon(vertices, 0.004)` to scale from the scene extent.
+epsilon = torch.tensor(0.01, device="cuda", requires_grad=True)
 
 w = winding_mesh(vertices, faces, queries, epsilon=epsilon)  # shape (10_000,)
 w.square().mean().backward()
 # Populates vertices.grad, queries.grad, and epsilon.grad
 ```
 
-### 2. Payload Fields & Oriented Point Clouds (PyTorch)
+### 2. Payload Fields, Oriented Point Clouds & Adaptive Regularization (PyTorch)
 
 ```python
 import torch
+import winder
 from winder.torch import payload_mesh, winding_point_normals, payload_point_normals
 
 # Per-face RGB payload field: output shape (M, 3)
 colors = torch.rand(len(faces), 3, device="cuda", requires_grad=True)
-rgb = payload_mesh(vertices, faces, colors, queries, epsilon=0.004)
+eps = winder.relative_epsilon(vertices, 0.004)  # world-space scalar from scene extent
+rgb = payload_mesh(vertices, faces, colors, queries, epsilon=eps)
 rgb.sum().backward()
 
 # Oriented point cloud: centroids + area-scaled normals (0.5 * cross(e1, e2))
@@ -129,8 +134,16 @@ v2 = vertices.detach()[faces[:, 2].long()]
 points = ((v0 + v1 + v2) / 3.0).requires_grad_(True)
 scaled_normals = (0.5 * torch.cross(v1 - v0, v2 - v0, dim=-1)).requires_grad_(True)
 
-w_pc = winding_point_normals(points, scaled_normals, queries)
-rgb_pc = payload_point_normals(points, scaled_normals, colors.detach().requires_grad_(True), queries)
+# Default Gaussian dipole ("gaussian") or fast C^2 compact dipole ("compact"),
+# with scalar epsilon, per-primitive (N,) epsilon, or area-derived epsilon_area_scale:
+w_pc = winding_point_normals(
+    points, scaled_normals, queries,
+    epsilon_area_scale=0.5,          # εᵢ = 0.5 * sqrt(||scaled_normalᵢ||)
+    dipole_kernel="compact",         # exact support R + ε (4x-15x faster at large ε)
+)
+rgb_pc = payload_point_normals(
+    points, scaled_normals, colors.detach().requires_grad_(True), queries, epsilon=eps
+)
 (w_pc.sum() + rgb_pc.sum()).backward()
 ```
 
@@ -140,7 +153,7 @@ rgb_pc = payload_point_normals(points, scaled_normals, colors.detach().requires_
 import torch
 from winder.torch import MeshWindingField, PointNormalWindingField
 
-field = MeshWindingField(vertices.detach(), faces)  # registers vertices as nn.Parameter
+field = MeshWindingField(vertices.detach(), faces, epsilon=0.01)  # registers vertices as nn.Parameter
 optimizer = torch.optim.Adam(field.parameters(), lr=1e-3)
 
 for _ in range(10):
@@ -247,14 +260,16 @@ All inputs and outputs must be **contiguous CUDA tensors on the same GPU**:
 - **Winding sign:** Counter-clockwise outward-facing triangles give `+1` inside and `0` outside; clockwise faces flip the sign to `-1`.
 - **Point-cloud normals must be area-scaled:** Passing unit normals instead of `unit_normal * surfel_area` will produce uncalibrated winding values. For triangle centroids, use `0.5 * cross(v1 - v0, v2 - v0)`.
 - **Low-level point-cloud gradient layout:** `out_gradients` has shape `(N, 2, 3)` where **`[:, 0, :]` is `dL/d(scaled_normals)`** and **`[:, 1, :]` is `dL/d(points)`** (reversed from the `(points, scaled_normals)` input order). High-level wrappers (`winder.torch`/`jax`/`tensorflow`) unpack this automatically.
-- **Regularization (`epsilon`):** Dimensionless fraction of the scene diagonal (default `0.004`; passing `-1.0` uses the default on point clouds, and `<= 0` disables regularization on meshes). Very small `epsilon` near vertices can produce steep gradients.
+- **Regularization (`epsilon` & `epsilon_area_scale`):** `epsilon` is a **world-space length** (default **`0.0`** — exact unregularized kernel, bounding-box independent so deforming shapes never leak gradients through scene bounds). Pass a scalar `float` / 0-D tensor, a `(N,)` per-primitive CUDA `float32` tensor (yielding `(N,)` `grad_epsilon`), or use `epsilon_area_scale` (`εᵢ = c · √Aᵢ` with zero extra memory and exact chain-rule gradients). Use `winder.relative_epsilon(points, fraction=0.004)` if you want to initialize a fixed world-space scalar from a scene's extent. Triangle meshes use exact 3D radial compact convolution (`RegCompactConv`, strictly preserving `[0, 1]` on closed shells).
 
 ### Key Parameters
 
 | Parameter | Default | Description |
 | :--- | :--- | :--- |
-| `beta` / `beta_forward` / `beta_backward` | `-1.0` | Barnes–Hut opening criterion. Higher = more accurate & slower. **`-1.0` selects calibrated defaults** matched across reversed and two-stage adjoints. |
-| `epsilon` | `0.004` (`-1.0` for `*_point_normals`) | Regularization scale as a fraction of the scene diagonal. |
+| `beta` / `beta_forward` / `beta_backward` | `-1.0` | Unified Barill et al. Barnes–Hut opening criterion `‖q − p̃‖ > max(β·R, R + b_reg)`. Higher = more accurate & slower. **`-1.0` selects calibrated defaults** (`Triangle`: `2.0 / 2.5 / 3.3`; `PointNormal`: `2.3 / 3.3 / 4.5 / 5.0 / 6.5`). |
+| `epsilon` | `0.0` | World-space regularization radius: scalar `float` / 0-D tensor, or `(N,)` per-primitive `float32` CUDA tensor. `0.0` evaluates the exact unregularized kernel. |
+| `epsilon_area_scale` | `0.0` | Zero-memory area-derived per-primitive scale `εᵢ = c · √Aᵢ` (mutually exclusive with `epsilon > 0`; supports differentiable scalar `c` with exact chain-rule gradients into geometry). |
+| `dipole_kernel` *(point clouds)* | `"gaussian"` | `"gaussian"` (Chen et al. smooth dipole, 5th-order `t < 0.1` Taylor, `t < 4.0` cutoff, BVH band `R + 4ε`) or `"compact"` ($C^2$ compact polynomial matching `RegCompactConv`, BVH band `R + ε`, **4×–15× faster** at equal `ε` / **2.7×–4.6× faster** at matched RMS width). |
 | `mode` *(frameworks)* | `"fast"` | `"fast"` (BVH8 Barnes–Hut) or `"brute_force"` (exact `O(N·M)` reference). |
 | `adjoint_method` / `method` *(point clouds)* | `"auto"` | `"auto"`, `"reversed"`, or `"twostage"` — see [Adjoint Methods & Performance](#adjoint-methods--performance). |
 | `exact_transpose` *(point clouds)* | `False` | In two-stage scalar winding adjoints, uses rank-3 `dL/dn` (exact transpose of the order-2 forward pass) instead of default harmonic rank-5 `dL/dn`. |
@@ -272,7 +287,8 @@ All inputs and outputs must be **contiguous CUDA tensors on the same GPU**:
 | **Scalar winding** | `winding_mesh`, `winding_triangles`, `winding_point_normals` |
 | **Payload fields** | `payload_mesh`, `payload_triangles`, `payload_point_normals` |
 | **`ε`-only gradients** *(skips per-primitive outputs)* | `winding_mesh_epsilon`, `winding_triangles_epsilon`, `winding_point_normals_epsilon` |
-| **PyTorch `nn.Module`s** (`winder.torch`) | `MeshWindingField`, `TriangleWindingField`, `PointNormalWindingField` |
+| **PyTorch `nn.Module`s** (`winder.torch`) | `MeshWindingField`, `TriangleWindingField`, `PointNormalWindingField` (all support `epsilon`, `epsilon_area_scale`, and `dipole_kernel` on point clouds) |
+| **Helpers** (`winder`) | `winder.relative_epsilon(geometry, fraction=0.004)` |
 
 ### Low-Level CUDA API (`winder`)
 
