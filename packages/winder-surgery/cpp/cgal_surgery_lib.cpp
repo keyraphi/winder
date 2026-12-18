@@ -282,12 +282,22 @@ void* cgal_autorefine_local(
         visitor.parents = &handle->parents;
         visitor.verbatim = &verbatim;
 
+#if defined(CGAL_VERSION_NR) && CGAL_VERSION_NR >= 1060100000
         bool ok = PMP::autorefine_triangle_soup(
             pts,
             tris,
             CGAL::parameters::concurrency_tag(CGAL::Parallel_if_available_tag())
                 .visitor(visitor)
                 .apply_iterative_snap_rounding(snap_round != 0));
+#else
+        (void)snap_round;
+        PMP::autorefine_triangle_soup(
+            pts,
+            tris,
+            CGAL::parameters::concurrency_tag(CGAL::Parallel_if_available_tag())
+                .visitor(visitor));
+        bool ok = true;
+#endif
         handle->ok = ok ? 1 : 0;
 
         if (ok) {

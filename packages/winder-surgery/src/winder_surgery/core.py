@@ -1776,7 +1776,7 @@ def run_winder_surgery(
             of remaining degree>=3 pinch/T-seams and non-manifold vertices with zero-SI guard.
         close_holes: ``"auto"`` (Stage 3B `winder`-guided small-hole closing — seals pinholes
             on closed meshes while keeping open meshes open) or ``"off"``.
-        assume_closed: If True (for solid-only pipelines like `yggdrasil`), relaxes Pass 2B
+        assume_closed: If True (for solid-only pipelines), relaxes Pass 2B
             to also prune stray non-Stage-2 open modeling fins (`< 2%` area) and widens
             Stage 3B hole-closing diameter (`0.15 * L_comp`).
     """
