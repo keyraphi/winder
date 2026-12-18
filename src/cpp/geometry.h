@@ -17,6 +17,14 @@
 
 template <typename Geometry> struct GeometryGradient;
 
+__host__ __device__ __forceinline__ auto winder_rsqrtf(const float x) -> float {
+#ifdef __CUDA_ARCH__
+  return rsqrtf(x);
+#else
+  return 1.F / sqrtf(x);
+#endif
+}
+
 // =============================================================================
 // Regularization strategies
 //
@@ -665,7 +673,7 @@ eval_H1_diff(const float r0_sq, const float r1_sq, const float s0,
       const float u2 = r2 * inv_eps2;
       return (4.375F + u2 * (-5.25F + 1.875F * u2)) * inv_eps3;
     }
-    const float inv_r = rsqrtf(fmaxf(r2, 1e-30F));
+    const float inv_r = winder_rsqrtf(fmaxf(r2, 1e-30F));
     return inv_r * inv_r * inv_r;
   };
   return eval_psi(r0_sq, in0) - eval_psi(r1_sq, in1);
@@ -975,7 +983,7 @@ struct Triangle {
     if (two_area2 <= 1e-24F) {
       return 0.F;
     }
-    const Vec3 n_hat = n_raw * rsqrtf(two_area2);
+    const Vec3 n_hat = n_raw * winder_rsqrtf(two_area2);
     const float h = (v0 - q).dot(n_hat);
     if (fabsf(h) >= ctx.eps_length) {
       return contributionToQuery<RegSharp>(q, TriangleContext<RegSharp>{});
@@ -1007,7 +1015,7 @@ struct Triangle {
       if (L_sq <= 1e-24F) {
         continue;
       }
-      const float inv_L = rsqrtf(L_sq);
+      const float inv_L = winder_rsqrtf(L_sq);
       const float L = L_sq * inv_L;
       const Vec3 e_hat = edge * inv_L;
       const Vec3 nu_hat = Vec3::cross(e_hat, n_hat);
@@ -1075,7 +1083,7 @@ struct Triangle {
                                .v2 = Vec3::zero()},
           .epsilon = 0.F};
     }
-    const float inv_two_area = rsqrtf(two_area2);
+    const float inv_two_area = winder_rsqrtf(two_area2);
     const Vec3 n_hat = n_raw * inv_two_area;
     const float h = (v0 - q).dot(n_hat);
     if (fabsf(h) >= ctx.eps_length) {
@@ -1110,7 +1118,7 @@ struct Triangle {
       if (L_sq <= 1e-24F) {
         continue;
       }
-      const float inv_L = rsqrtf(L_sq);
+      const float inv_L = winder_rsqrtf(L_sq);
       const float L = L_sq * inv_L;
       const Vec3 e_hat = edge * inv_L;
       const Vec3 nu_hat = Vec3::cross(e_hat, n_hat);
@@ -1220,7 +1228,7 @@ struct Triangle {
     if (two_area2 <= 1e-24F) {
       return Vec3::zero();
     }
-    const Vec3 n_hat = n_raw * rsqrtf(two_area2);
+    const Vec3 n_hat = n_raw * winder_rsqrtf(two_area2);
     const float h = (v0 - q).dot(n_hat);
     if (fabsf(h) >= ctx.eps_length) {
       return queryGradContribution<RegSharp>(q, g, TriangleContext<RegSharp>{});
@@ -1250,7 +1258,7 @@ struct Triangle {
       if (L_sq <= 1e-24F) {
         continue;
       }
-      const float inv_L = rsqrtf(L_sq);
+      const float inv_L = winder_rsqrtf(L_sq);
       const float L = L_sq * inv_L;
       const Vec3 e_hat = edge * inv_L;
       const Vec3 nu_hat = Vec3::cross(e_hat, n_hat);
@@ -1321,7 +1329,7 @@ struct Triangle {
     if (two_area2 <= 1e-24F) {
       return SymMat3x3::zero();
     }
-    const Vec3 n_hat = n_raw * rsqrtf(two_area2);
+    const Vec3 n_hat = n_raw * winder_rsqrtf(two_area2);
     const float h = (v0 - q).dot(n_hat);
     if (fabsf(h) >= ctx.eps_length) {
       return queryHessianContribution<RegSharp>(q, g,
@@ -1355,7 +1363,7 @@ struct Triangle {
       if (L_sq <= 1e-24F) {
         continue;
       }
-      const float inv_L = rsqrtf(L_sq);
+      const float inv_L = winder_rsqrtf(L_sq);
       const float L = L_sq * inv_L;
       const Vec3 e_hat = edge * inv_L;
       const Vec3 nu_hat = Vec3::cross(e_hat, n_hat);
