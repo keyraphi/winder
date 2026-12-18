@@ -1,0 +1,87 @@
+[build-system]
+requires = ["scikit-build-core>=0.10.0"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "winder-surgery"
+version = "0.1.0b1"
+description = "Minimal-Invasive 3D Mesh Surgery via GPU Generalized Winding Numbers"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+authors = [
+    { name = "Raphael Braun", email = "keyraphi@gmail.com" },
+]
+keywords = [
+    "3d",
+    "mesh-repair",
+    "winding-number",
+    "geometry-processing",
+    "cuda",
+    "cgal",
+    "computer-graphics",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Operating System :: POSIX :: Linux",
+    "Environment :: GPU :: NVIDIA CUDA",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Multimedia :: Graphics :: 3D Modeling",
+]
+dependencies = [
+    "winder>=0.1.0b7",
+    "torch>=2.1",
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "trimesh>=4.0",
+]
+
+[project.optional-dependencies]
+viewer = [
+    "open3d>=0.18",
+]
+dev = [
+    "pytest>=8.0",
+    "build>=1.2",
+    "twine>=5.0",
+    "open3d>=0.18",
+]
+
+[project.scripts]
+winder-surgery = "winder_surgery.cli:main"
+
+[project.urls]
+Homepage = "https://keyraphi.github.io/winder/"
+Repository = "https://github.com/keyraphi/winder"
+Issues = "https://github.com/keyraphi/winder/issues"
+
+[tool.scikit-build]
+cmake.version = ">=3.18"
+cmake.build-type = "Release"
+wheel.packages = ["src/winder_surgery"]
+install.strip = true
+sdist.include = [
+    "CMakeLists.txt",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md",
+    "pyproject.toml",
+    "cpp/**",
+    "src/winder_surgery/**",
+]
+sdist.exclude = [
+    "build",
+    "dist",
+    "wheelhouse",
+    "*.so",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

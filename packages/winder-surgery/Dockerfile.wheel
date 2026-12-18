@@ -1,0 +1,40 @@
+# Self-contained manylinux_2_28 builder for `winder-surgery` PyPI wheels.
+# Bundles GMP, MPFR, and oneTBB into the repaired wheel via `auditwheel` so end users
+# can `pip install --pre winder-surgery` without installing system CGAL/GMP libraries.
+#
+# Build image:
+#   docker build -f Dockerfile.wheel -t winder_surgery_builder .
+# Build wheels:
+#   docker run --rm -v "$(pwd)":/io winder_surgery_builder /io/build_wheels.sh
+
+FROM quay.io/pypa/manylinux_2_28_x86_64
+
+ARG CGAL_VERSION=6.0.1
+
+RUN yum install -y epel-release && \
+    yum install -y \
+        gcc-toolset-13-gcc \
+        gcc-toolset-13-gcc-c++ \
+        ninja-build \
+        cmake \
+        gmp-devel \
+        mpfr-devel \
+        boost-devel \
+        tbb-devel \
+        curl \
+        tar \
+        xz && \
+    yum clean all
+
+# Install header-only CGAL 6.x into /usr/local
+RUN curl -fsSL "https://github.com/CGAL/cgal/releases/download/v${CGAL_VERSION}/CGAL-${CGAL_VERSION}.tar.xz" -o /tmp/cgal.tar.xz && \
+    tar -xf /tmp/cgal.tar.xz -C /tmp && \
+    cmake -S "/tmp/CGAL-${CGAL_VERSION}" -B /tmp/cgal_build -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_BUILD_TYPE=Release && \
+    cmake --install /tmp/cgal_build && \
+    rm -rf /tmp/cgal.tar.xz "/tmp/CGAL-${CGAL_VERSION}" /tmp/cgal_build
+
+ENV TOOLSET_BIN=/opt/rh/gcc-toolset-13/root/usr/bin
+ENV PATH="${TOOLSET_BIN}:${PATH}"
+ENV CC="${TOOLSET_BIN}/gcc"
+ENV CXX="${TOOLSET_BIN}/g++"
+ENV CMAKE_GENERATOR=Ninja
