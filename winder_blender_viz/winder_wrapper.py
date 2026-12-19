@@ -88,6 +88,9 @@ def extract_geometry_data(obj, mode="Mesh", stream=None):
     host_refs = [raw_verts, homo_verts, world_verts, tri_indices]
 
     if mode == "Mesh":
+        tri_pts = world_verts[tri_indices].reshape(-1, 3) if len(tri_indices) > 0 else world_verts
+        bounds_min = tri_pts.min(axis=0).astype(np.float32) if len(tri_pts) > 0 else np.zeros(3, dtype=np.float32)
+        bounds_max = tri_pts.max(axis=0).astype(np.float32) if len(tri_pts) > 0 else np.ones(3, dtype=np.float32)
         v_buf = CudaBuffer(world_verts.shape, dtype=np.float32)
         i_buf = CudaBuffer(tri_indices.shape, dtype=np.uint32)
         v_buf.copy_from_numpy_async(world_verts, stream=stream)
@@ -100,6 +103,8 @@ def extract_geometry_data(obj, mode="Mesh", stream=None):
             "num_verts": len(world_verts),
             "num_tris": len(tri_indices),
             "count": len(tri_indices),
+            "bounds_min": bounds_min,
+            "bounds_max": bounds_max,
             "_host_refs": host_refs,
         }
     elif mode == "PointNormal":
@@ -108,6 +113,8 @@ def extract_geometry_data(obj, mode="Mesh", stream=None):
         centroids = ((v0 + v1 + v2) / 3.0).astype(np.float32)
         cross_prod = np.cross(v1 - v0, v2 - v0)
         scaled_normals = (0.5 * cross_prod).astype(np.float32)
+        bounds_min = centroids.min(axis=0).astype(np.float32) if len(centroids) > 0 else np.zeros(3, dtype=np.float32)
+        bounds_max = centroids.max(axis=0).astype(np.float32) if len(centroids) > 0 else np.ones(3, dtype=np.float32)
         host_refs.extend([world_tris, centroids, scaled_normals])
         pts_buf = CudaBuffer(centroids.shape, dtype=np.float32)
         norm_buf = CudaBuffer(scaled_normals.shape, dtype=np.float32)
@@ -119,10 +126,15 @@ def extract_geometry_data(obj, mode="Mesh", stream=None):
             "normals": norm_buf,
             "scaled_normals": norm_buf,
             "count": len(tri_indices),
+            "bounds_min": bounds_min,
+            "bounds_max": bounds_max,
             "_host_refs": host_refs,
         }
     elif mode == "Triangle":
         world_tris = world_verts[tri_indices].astype(np.float32)
+        tri_pts = world_tris.reshape(-1, 3) if len(world_tris) > 0 else world_verts
+        bounds_min = tri_pts.min(axis=0).astype(np.float32) if len(tri_pts) > 0 else np.zeros(3, dtype=np.float32)
+        bounds_max = tri_pts.max(axis=0).astype(np.float32) if len(tri_pts) > 0 else np.ones(3, dtype=np.float32)
         host_refs.append(world_tris)
         tri_buf = CudaBuffer(world_tris.shape, dtype=np.float32)
         tri_buf.copy_from_numpy_async(world_tris, stream=stream)
@@ -130,6 +142,8 @@ def extract_geometry_data(obj, mode="Mesh", stream=None):
             "mode": "Triangle",
             "triangles": tri_buf,
             "count": len(world_tris),
+            "bounds_min": bounds_min,
+            "bounds_max": bounds_max,
             "_host_refs": host_refs,
         }
     else:
@@ -318,7 +332,7 @@ def compute_winding_field(
             engine = winder.WindingField(
                 geom_data["points"], geom_data["scaled_normals"], stream_handle
             )
-            engine.compute(
+            engine.evaluate(
                 queries_buf, out_buf, float(beta), float(epsilon), stream_handle
             )
             host_refs.append(engine)
@@ -334,7 +348,7 @@ def compute_winding_field(
     elif mode == "Triangle":
         if use_engine:
             engine = winder.WindingField(geom_data["triangles"], stream_handle)
-            engine.compute(
+            engine.evaluate(
                 queries_buf, out_buf, float(beta), float(epsilon), stream_handle
             )
             host_refs.append(engine)
@@ -351,7 +365,7 @@ def compute_winding_field(
             engine = winder.WindingField(
                 geom_data["vertices"], geom_data["triangle_indices"], stream_handle
             )
-            engine.compute(
+            engine.evaluate(
                 queries_buf, out_buf, float(beta), float(epsilon), stream_handle
             )
             host_refs.append(engine)
@@ -748,7 +762,7 @@ def compute_payload_field(
                 payload_buf,
                 stream_handle,
             )
-            engine.compute(
+            engine.evaluate(
                 queries_buf,
                 out_buf,
                 float(beta),
@@ -775,7 +789,7 @@ def compute_payload_field(
                 payload_buf,
                 stream_handle,
             )
-            engine.compute(
+            engine.evaluate(
                 queries_buf,
                 out_buf,
                 float(beta),
@@ -802,7 +816,7 @@ def compute_payload_field(
                 payload_buf,
                 stream_handle,
             )
-            engine.compute(
+            engine.evaluate(
                 queries_buf,
                 out_buf,
                 float(beta),

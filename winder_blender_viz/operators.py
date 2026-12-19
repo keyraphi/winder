@@ -845,6 +845,163 @@ class WM_OT_create_optimization(bpy.types.Operator):
 # ===========================================================================
 # BVH debug operators
 # ===========================================================================
+def _padded_world_bbox(obj, padding=0.2, min_aspect_ratio=0.33):
+    bbox = np.array(
+        [obj.matrix_world @ mathutils.Vector(b) for b in obj.bound_box],
+        dtype=np.float32,
+    )
+    min_raw, max_raw = bbox.min(axis=0), bbox.max(axis=0)
+    center = (min_raw + max_raw) * 0.5
+    extent = max_raw - min_raw
+    max_dim = float(np.max(extent))
+    if max_dim < 1e-6:
+        max_dim = 1.0
+    adj_extent = np.maximum(extent, max_dim * min_aspect_ratio)
+    padded_half = (adj_extent * 0.5) * (1.0 + 2.0 * padding)
+    return (center - padded_half).astype(np.float32), (center + padded_half).astype(np.float32)
+
+
+def _sample_backward_bvh_queries(obj, props):
+    """Generates world-space query points according to `props.bwd_bvh_query_mode`."""
+    mode = getattr(props, "bwd_bvh_query_mode", "GRID")
+    count = max(16, int(getattr(props, "bwd_bvh_query_count", 2048)))
+    rng = np.random.default_rng(42)
+
+    if mode == "GRID":
+        queries, _, _ = get_grid_queries(
+            obj, res=props.query_res, padding=props.grid_padding
+        )
+        return queries.reshape(-1, 3).astype(np.float32)
+
+    if mode == "UNIFORM_BBOX":
+        min_b, max_b = _padded_world_bbox(obj, padding=props.grid_padding)
+        u = rng.uniform(0.0, 1.0, size=(count, 3)).astype(np.float32)
+        return (min_b + u * (max_b - min_b)).astype(np.float32)
+
+    if mode == "SURFACE_BAND":
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        obj_eval = obj.evaluated_get(depsgraph)
+        mesh_eval = obj_eval.to_mesh()
+        try:
+            num_verts = len(mesh_eval.vertices)
+            raw_verts = np.empty((num_verts, 3), dtype=np.float32)
+            mesh_eval.vertices.foreach_get("co", raw_verts.ravel())
+            world_mat = np.array(obj_eval.matrix_world, dtype=np.float32).T
+            homo = np.hstack([raw_verts, np.ones((num_verts, 1), dtype=np.float32)])
+            world_verts = (homo @ world_mat)[:, :3].astype(np.float32)
+
+            mesh_eval.calc_loop_triangles()
+            num_tris = len(mesh_eval.loop_triangles)
+            tri_indices = np.empty((num_tris, 3), dtype=np.uint32)
+            mesh_eval.loop_triangles.foreach_get("vertices", tri_indices.ravel())
+        finally:
+            obj_eval.to_mesh_clear()
+
+        if len(tri_indices) == 0:
+            raise ValueError("Active mesh has no triangles for Surface Narrow-Band sampling")
+
+        tris = world_verts[tri_indices]
+        v0, v1, v2 = tris[:, 0], tris[:, 1], tris[:, 2]
+        cross = np.cross(v1 - v0, v2 - v0)
+        areas = 0.5 * np.linalg.norm(cross, axis=1)
+        area_sum = float(np.sum(areas))
+        if area_sum <= 1e-12:
+            probs = np.full(len(areas), 1.0 / len(areas), dtype=np.float64)
+        else:
+            probs = (areas / area_sum).astype(np.float64)
+            probs /= probs.sum()
+
+        chosen = rng.choice(len(tris), size=count, p=probs)
+        r1 = np.sqrt(rng.uniform(0.0, 1.0, size=count)).astype(np.float32)
+        r2 = rng.uniform(0.0, 1.0, size=count).astype(np.float32)
+        b0 = (1.0 - r1)[:, None]
+        b1 = (r1 * (1.0 - r2))[:, None]
+        b2 = (r1 * r2)[:, None]
+        pts = b0 * v0[chosen] + b1 * v1[chosen] + b2 * v2[chosen]
+
+        norms = cross[chosen]
+        n_len = np.linalg.norm(norms, axis=1, keepdims=True)
+        norms = np.where(n_len > 1e-12, norms / np.maximum(n_len, 1e-12), 0.0)
+
+        diag = float(np.linalg.norm(world_verts.max(axis=0) - world_verts.min(axis=0)))
+        sigma = float(getattr(props, "bwd_bvh_band_width", 0.08)) * max(diag, 1e-6)
+        offsets = rng.normal(0.0, sigma, size=(count, 1)).astype(np.float32)
+        return (pts + offsets * norms).astype(np.float32)
+
+    if mode == "SPHERE_SHELL":
+        min_b, max_b = _padded_world_bbox(obj, padding=props.grid_padding)
+        center = 0.5 * (min_b + max_b)
+        radius = 0.5 * float(np.linalg.norm(max_b - min_b))
+        dirs = rng.normal(0.0, 1.0, size=(count, 3)).astype(np.float32)
+        dirs /= np.maximum(np.linalg.norm(dirs, axis=1, keepdims=True), 1e-8)
+        r_jitter = radius * rng.uniform(0.95, 1.05, size=(count, 1)).astype(np.float32)
+        return (center[None, :] + dirs * r_jitter).astype(np.float32)
+
+    if mode == "SLICE_PLANE":
+        min_b, max_b = _padded_world_bbox(obj, padding=props.grid_padding)
+        center = 0.5 * (min_b + max_b)
+        axis = getattr(props, "bwd_bvh_slice_axis", "Y")
+        side = max(4, int(round(np.sqrt(count))))
+        if axis == "X":
+            u = np.linspace(min_b[1], max_b[1], side, dtype=np.float32)
+            v = np.linspace(min_b[2], max_b[2], side, dtype=np.float32)
+            gu, gv = np.meshgrid(u, v, indexing="ij")
+            gw = np.full_like(gu, center[0])
+            return np.stack([gw.ravel(), gu.ravel(), gv.ravel()], axis=-1).astype(np.float32)
+        elif axis == "Y":
+            u = np.linspace(min_b[0], max_b[0], side, dtype=np.float32)
+            v = np.linspace(min_b[2], max_b[2], side, dtype=np.float32)
+            gu, gv = np.meshgrid(u, v, indexing="ij")
+            gw = np.full_like(gu, center[1])
+            return np.stack([gu.ravel(), gw.ravel(), gv.ravel()], axis=-1).astype(np.float32)
+        else:  # Z
+            u = np.linspace(min_b[0], max_b[0], side, dtype=np.float32)
+            v = np.linspace(min_b[1], max_b[1], side, dtype=np.float32)
+            gu, gv = np.meshgrid(u, v, indexing="ij")
+            gw = np.full_like(gu, center[2])
+            return np.stack([gu.ravel(), gv.ravel(), gw.ravel()], axis=-1).astype(np.float32)
+
+    if mode == "CUSTOM_OBJECT":
+        q_obj = getattr(props, "bwd_bvh_query_object", None)
+        if q_obj is None:
+            raise ValueError("Select a Query Object in the BVH8 Tree Debug panel")
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        q_eval = q_obj.evaluated_get(depsgraph)
+        if q_obj.type == "POINTCLOUD" and hasattr(q_eval.data, "points"):
+            n_pts = len(q_eval.data.points)
+            raw = np.empty((n_pts, 3), dtype=np.float32)
+            q_eval.data.points.foreach_get("co", raw.ravel())
+        elif q_obj.type == "MESH":
+            q_mesh = q_eval.to_mesh()
+            try:
+                n_pts = len(q_mesh.vertices)
+                raw = np.empty((n_pts, 3), dtype=np.float32)
+                q_mesh.vertices.foreach_get("co", raw.ravel())
+            finally:
+                q_eval.to_mesh_clear()
+        else:
+            raise ValueError(f"Unsupported Query Object type: {q_obj.type} (use Mesh or Point Cloud)")
+        if len(raw) == 0:
+            raise ValueError("Selected Query Object has no vertices/points")
+        world_mat = np.array(q_eval.matrix_world, dtype=np.float32).T
+        homo = np.hstack([raw, np.ones((len(raw), 1), dtype=np.float32)])
+        return (homo @ world_mat)[:, :3].astype(np.float32)
+
+    raise ValueError(f"Unknown backward query distribution mode: {mode}")
+
+
+def _spawn_query_point_cloud(context, queries, obj_name):
+    existing = bpy.data.objects.get(obj_name)
+    if existing:
+        bpy.data.objects.remove(existing, do_unlink=True)
+    mesh = bpy.data.meshes.new(f"{obj_name}_Mesh")
+    mesh.from_pydata(queries.tolist(), [], [])
+    mesh.update()
+    pt_obj = bpy.data.objects.new(obj_name, mesh)
+    context.collection.objects.link(pt_obj)
+    return pt_obj
+
+
 class WM_OT_dump_forward_bvh(bpy.types.Operator):
     bl_idname = "winder.dump_forward_bvh"
     bl_label = "Visualize Forward BVH8"
@@ -871,7 +1028,11 @@ class WM_OT_dump_forward_bvh(bpy.types.Operator):
             return {"CANCELLED"}
 
         bvh_obj = build_bvh_wireframe_mesh(
-            nodes, adj, root_id, obj_name=f"BVH8_Forward_{obj.name}"
+            nodes,
+            adj,
+            root_id,
+            obj_name=f"BVH8_Forward_{obj.name}",
+            scene_bounds=(geom_data["bounds_min"], geom_data["bounds_max"]),
         )
 
         bpy.ops.object.select_all(action="DESELECT")
@@ -901,13 +1062,21 @@ class WM_OT_dump_backward_bvh(bpy.types.Operator):
 
         props = context.scene.winder_props
 
-        with CudaStream() as stream:
-            queries, shape, (min_b, max_b) = get_grid_queries(
-                obj, res=props.query_res, padding=props.grid_padding
-            )
-            queries = queries.reshape([-1, 3])
-            num_q = len(queries)
+        try:
+            queries = _sample_backward_bvh_queries(obj, props)
+        except Exception as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
 
+        num_q = len(queries)
+        if num_q == 0:
+            self.report({"WARNING"}, "No query points generated for Backward BVH8")
+            return {"CANCELLED"}
+
+        q_min = queries.min(axis=0).astype(np.float32)
+        q_max = queries.max(axis=0).astype(np.float32)
+
+        with CudaStream() as stream:
             q_buf = CudaBuffer(queries.shape, dtype=np.float32)
             q_buf.copy_from_numpy_async(queries, stream=stream)
 
@@ -931,7 +1100,13 @@ class WM_OT_dump_backward_bvh(bpy.types.Operator):
             root_id,
             obj_name=f"BVH8_Backward_{obj.name}",
             pass_type="Backward_Jet",
+            scene_bounds=(q_min, q_max),
         )
+
+        if getattr(props, "bwd_bvh_spawn_points", False):
+            _spawn_query_point_cloud(
+                context, queries, obj_name=f"BVH8_Backward_Queries_{obj.name}"
+            )
 
         bpy.ops.object.select_all(action="DESELECT")
         bvh_obj.select_set(True)
@@ -939,7 +1114,7 @@ class WM_OT_dump_backward_bvh(bpy.types.Operator):
 
         self.report(
             {"INFO"},
-            f"Created Backward BVH8 Mesh for {obj.name} ({len(nodes)} total AABB nodes)",
+            f"Created Backward BVH8 ({props.bwd_bvh_query_mode}, {num_q} queries, {len(nodes)} AABB nodes)",
         )
         return {"FINISHED"}
 
@@ -2983,7 +3158,7 @@ def _winding_grid(verts, faces, queries, eps, use_fast_engine, stream):
     if use_fast_engine:
         wf = winder.WindingField(v_buf, i_buf, sh)
         stream.keep_alive(wf)
-        wf.compute(q_buf, out, -1.0, float(eps), sh)
+        wf.evaluate(q_buf, out, -1.0, float(eps), sh)
     else:
         winder.brute_force_winding_numbers_mesh(v_buf, i_buf, q_buf, out, float(eps), sh)
     stream.synchronize()
@@ -3201,13 +3376,13 @@ def _winding_grid_mode(mode, geom, queries, eps, use_fast_engine, stream):
         i_buf = CudaBuffer(geom["faces"].shape, dtype=np.uint32); i_buf.copy_from_numpy_async(geom["faces"], stream=stream)
         keep += [v_buf, i_buf]
         wf = winder.WindingField(v_buf, i_buf, sh) if use_fast_engine else None
-        if wf is not None: wf.compute(q_buf, out, -1.0, float(eps), sh)
+        if wf is not None: wf.evaluate(q_buf, out, -1.0, float(eps), sh)
         else: winder.brute_force_winding_numbers_mesh(v_buf, i_buf, q_buf, out, float(eps), sh)
         geom_bufs = dict(v_buf=v_buf, i_buf=i_buf)
     elif mode == "Triangle":
         tri_buf = CudaBuffer(geom["tris"].shape, dtype=np.float32); tri_buf.copy_from_numpy_async(geom["tris"], stream=stream); keep.append(tri_buf)
         wf = winder.WindingField(tri_buf, sh) if use_fast_engine else None
-        if wf is not None: wf.compute(q_buf, out, -1.0, float(eps), sh)
+        if wf is not None: wf.evaluate(q_buf, out, -1.0, float(eps), sh)
         else: winder.brute_force_winding_numbers_triangle_soup(tri_buf, q_buf, out, float(eps), sh)
         geom_bufs = dict(tri_buf=tri_buf)
     elif mode == "PointNormal":
@@ -3215,7 +3390,7 @@ def _winding_grid_mode(mode, geom, queries, eps, use_fast_engine, stream):
         nrm_buf = CudaBuffer(geom["scaled_normals"].shape, dtype=np.float32); nrm_buf.copy_from_numpy_async(geom["scaled_normals"], stream=stream)
         keep += [pts_buf, nrm_buf]
         wf = winder.WindingField(pts_buf, nrm_buf, sh) if use_fast_engine else None
-        if wf is not None: wf.compute(q_buf, out, -1.0, float(eps), sh)
+        if wf is not None: wf.evaluate(q_buf, out, -1.0, float(eps), sh)
         else: winder.brute_force_winding_numbers_point_normal(pts_buf, nrm_buf, q_buf, out, float(eps), sh)
         geom_bufs = dict(pts_buf=pts_buf, nrm_buf=nrm_buf)
     else:

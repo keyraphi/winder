@@ -103,9 +103,10 @@ class WinderProperties(bpy.types.PropertyGroup):
         name="epsilon",
         default=0.004,
         min=0.0,
-        max=1,
+        soft_max=1.0,
+        max=1000.0,
         precision=4,
-        description="Regularization size as fraction of AABB diagonal.",
+        description="Regularization radius in world-space Blender units (0 = sharp).",
         update=update_all_winding_fields,
     )
     is_quiver_creation_active: bpy.props.BoolProperty(
@@ -321,6 +322,55 @@ class WinderProperties(bpy.types.PropertyGroup):
         update=update_payload_isosurface,
     )
 
+    bwd_bvh_query_mode: bpy.props.EnumProperty(
+        name="Bwd Queries",
+        items=[
+            ("GRID", "Uniform 3D Grid", "Regular 3D grid around object bounding box (uses Grid Resolution)"),
+            ("SURFACE_BAND", "Surface Narrow-Band", "Area-weighted samples near the mesh surface (adaptive non-uniform BVH8)"),
+            ("UNIFORM_BBOX", "Random in BBox", "Uniformly random query points inside the padded bounding box"),
+            ("SPHERE_SHELL", "Spherical Shell", "Query points distributed on a padded bounding sphere around the object"),
+            ("SLICE_PLANE", "2D Slice Plane", "Dense 2D query plane cutting through the object center"),
+            ("CUSTOM_OBJECT", "Custom Object Verts", "Use the world-space vertices of a chosen Blender object as queries"),
+        ],
+        default="SURFACE_BAND",
+        description="Query point distribution used when dumping the Backward (Query) BVH8",
+    )
+    bwd_bvh_query_count: bpy.props.IntProperty(
+        name="Query Count",
+        default=2048,
+        min=16,
+        max=200000,
+        description="Number of query points for non-grid backward BVH8 distributions",
+    )
+    bwd_bvh_band_width: bpy.props.FloatProperty(
+        name="Band Width",
+        default=0.08,
+        min=0.001,
+        max=1.0,
+        precision=3,
+        description="Normal offset std-dev as a fraction of the object bounding-box diagonal (Surface Narrow-Band)",
+    )
+    bwd_bvh_slice_axis: bpy.props.EnumProperty(
+        name="Slice Axis",
+        items=[
+            ("X", "X (YZ Plane)", "Slice plane normal to X axis"),
+            ("Y", "Y (XZ Plane)", "Slice plane normal to Y axis"),
+            ("Z", "Z (XY Plane)", "Slice plane normal to Z axis"),
+        ],
+        default="Y",
+        description="Plane normal for the 2D Slice Plane query distribution",
+    )
+    bwd_bvh_query_object: bpy.props.PointerProperty(
+        name="Query Object",
+        type=bpy.types.Object,
+        description="Blender mesh/point-cloud object whose world-space vertices serve as backward queries",
+    )
+    bwd_bvh_spawn_points: bpy.props.BoolProperty(
+        name="Spawn Query Points",
+        default=True,
+        description="Also create a vertex-cloud object showing the query points inside the Backward BVH8",
+    )
+
 
 class VIEW3D_PT_winder_panel(bpy.types.Panel):
     bl_label = "Winding Field & Optimization"
@@ -474,6 +524,16 @@ class VIEW3D_PT_winder_panel(bpy.types.Panel):
         bvh_row = box.row(align=True)
         bvh_row.operator("winder.dump_forward_bvh", text="Dump Forward", icon="FORWARD")
         bvh_row.operator("winder.dump_backward_bvh", text="Dump Backward", icon="BACK")
+        box.prop(props, "bwd_bvh_query_mode")
+        if props.bwd_bvh_query_mode not in {"GRID", "CUSTOM_OBJECT"}:
+            box.prop(props, "bwd_bvh_query_count")
+        if props.bwd_bvh_query_mode == "SURFACE_BAND":
+            box.prop(props, "bwd_bvh_band_width")
+        elif props.bwd_bvh_query_mode == "SLICE_PLANE":
+            box.prop(props, "bwd_bvh_slice_axis")
+        elif props.bwd_bvh_query_mode == "CUSTOM_OBJECT":
+            box.prop(props, "bwd_bvh_query_object")
+        box.prop(props, "bwd_bvh_spawn_points")
 
 
 @bpy.app.handlers.persistent

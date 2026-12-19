@@ -58,10 +58,10 @@ def parse_bvh_dot(dot_str: str):
 
     float_re = r'([-\d.eE+]+)'
     aabb_min_pattern = re.compile(
-        rf'AABB Min:\s*\(\s*{float_re}\s*,\s*{float_re}\s*,\s*{float_re}\s*\)'
+        rf'(?:AABB|True)\s+Min:\s*\(\s*{float_re}\s*,\s*{float_re}\s*,\s*{float_re}\s*\)'
     )
     aabb_max_pattern = re.compile(
-        rf'AABB Max:\s*\(\s*{float_re}\s*,\s*{float_re}\s*,\s*{float_re}\s*\)'
+        rf'(?:(?:AABB|True)\s+)?Max:\s*\(\s*{float_re}\s*,\s*{float_re}\s*,\s*{float_re}\s*\)'
     )
 
     for match in node_pattern.finditer(dot_str):
@@ -105,13 +105,29 @@ def build_bvh_wireframe_mesh(
     root_id: str,
     obj_name: str = "BVH8_Pass",
     pass_type: str = "Jet",
+    scene_bounds: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> bpy.types.Object:
     """Builds a renderable BVH wireframe mesh object with per-level material slots
-
     and a Wireframe Modifier.
+
+    When `scene_bounds=(bounds_min, bounds_max)` is provided, un-normalizes
+    winder's internal `[0, 1]^3` SceneNormalization coordinates back into exact
+    world space (`p_world = bounds_min + p_norm * max_dim`).
     """
     if not nodes or not root_id:
         return None
+
+    # Inverse of C++ SceneNormalization::from_scene_bounds
+    if scene_bounds is not None:
+        raw_min = np.asarray(scene_bounds[0], dtype=np.float32)
+        raw_max = np.asarray(scene_bounds[1], dtype=np.float32)
+        extent_world = raw_max - raw_min
+        max_dim = float(np.max(extent_world))
+        if not np.isfinite(max_dim) or max_dim < 1e-20:
+            max_dim = 1.0
+    else:
+        raw_min = np.zeros(3, dtype=np.float32)
+        max_dim = 1.0
 
     # Compute BFS depths for each node
     levels = {}
@@ -164,8 +180,8 @@ def build_bvh_wireframe_mesh(
     overall_max = np.array([float('-inf')] * 3)
 
     for node_id, data in nodes.items():
-        min_b = np.array(data['min'], dtype=np.float32)
-        max_b = np.array(data['max'], dtype=np.float32)
+        min_b = raw_min + np.array(data['min'], dtype=np.float32) * max_dim
+        max_b = raw_min + np.array(data['max'], dtype=np.float32) * max_dim
         extent = max_b - min_b
 
         overall_min = np.minimum(overall_min, min_b)

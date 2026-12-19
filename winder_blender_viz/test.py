@@ -112,7 +112,7 @@ def main():
     # -------------------------------------------------------------
     print("\n--- Running WindingNumbersEngine Variant ---")
     engine = winder.WindingField(pts_buf, normals_buf, stream=stream_handle)
-    engine.compute(queries_buf, out_eng_buf, float(beta), float(epsilon), stream_handle)
+    engine.evaluate(queries_buf, out_eng_buf, float(beta), float(epsilon), stream_handle)
 
     out_eng_np = np.zeros(num_queries, dtype=np.float32)
     out_eng_buf.copy_to_numpy_async(out_eng_np, stream=stream)

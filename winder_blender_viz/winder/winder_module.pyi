@@ -6,12 +6,12 @@ Compatible with any framework supporting DLPack / Array API
 CUDA device.
 """
 
-from typing import Literal, overload
+from typing import Annotated, Any, Literal, overload
 
 import winder.types
 
 
-def brute_force_winding_numbers_point_normal(points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_winding_numbers: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = True) -> None:
+def brute_force_winding_numbers_point_normal(points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_winding_numbers: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = True) -> None:
     """
     Computes the winding number at the given query locations on GPU
      for a point cloud with scaled normals.
@@ -65,7 +65,7 @@ def brute_force_winding_numbers_point_normal(points: winder.types.Array[winder.t
         cost. The default is chosen per pass to be the best tradeoff.
     """
 
-def brute_force_winding_numbers_mesh(vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_winding_numbers: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = True) -> None:
+def brute_force_winding_numbers_mesh(vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_winding_numbers: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = True) -> None:
     """
     Computes the winding number at the given query locations on GPU
      for a triangle mesh with shared vertices and an index array.
@@ -118,7 +118,7 @@ def brute_force_winding_numbers_mesh(vertices: winder.types.Array[winder.types.S
         cost. The default is chosen per pass to be the best tradeoff.
     """
 
-def brute_force_winding_numbers_triangle_soup(triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_winding_numbers: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = True) -> None:
+def brute_force_winding_numbers_triangle_soup(triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_winding_numbers: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = True) -> None:
     """
     Computes the winding number at the given query locations on GPU
      for an explicit triangle soup.
@@ -170,7 +170,7 @@ def brute_force_winding_numbers_triangle_soup(triangles: winder.types.Array[wind
         cost. The default is chosen per pass to be the best tradeoff.
     """
 
-def brute_force_payload_field_point_normal(points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_payload: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None:
+def brute_force_payload_field_point_normal(points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_payload: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
     """
     Computes the payload field at the given query locations on GPU
      for a point cloud with scaled normals.
@@ -247,7 +247,7 @@ def brute_force_payload_field_point_normal(points: winder.types.Array[winder.typ
         cost. The default is chosen per pass to be the best tradeoff.
     """
 
-def brute_force_payload_field_mesh(vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_payload: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None:
+def brute_force_payload_field_mesh(vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_payload: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
     """
     Computes the payload field at the given query locations on GPU
      for a triangle mesh with shared vertices and an index array.
@@ -324,7 +324,7 @@ def brute_force_payload_field_mesh(vertices: winder.types.Array[winder.types.Sha
         cost. The default is chosen per pass to be the best tradeoff.
     """
 
-def brute_force_payload_field_triangle_soup(triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_payload: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None:
+def brute_force_payload_field_triangle_soup(triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_payload: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
     """
     Computes the payload field at the given query locations on GPU
      for an explicit triangle soup.
@@ -399,21 +399,212 @@ def brute_force_payload_field_triangle_soup(triangles: winder.types.Array[winder
         cost. The default is chosen per pass to be the best tradeoff.
     """
 
-def brute_force_winding_number_grad_wrt_geometry_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, Literal[2], Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None:
+def brute_force_winding_number_grad_wrt_epsilon_point_normal(grad_output: Annotated[Any, dict(dtype='float32', shape=(None,), order='C', device='cuda')], points: Annotated[Any, dict(dtype='float32', shape=(None, 3), order='C', device='cuda')], scaled_normals: Annotated[Any, dict(dtype='float32', shape=(None, 3), order='C', device='cuda')], queries: Annotated[Any, dict(dtype='float32', shape=(None, 3), order='C', device='cuda')], epsilon_gradient: Annotated[Any, dict(dtype='float32', shape=(1), order='C', device='cuda')], epsilon: float = 0.004000000189989805, stream: int = 0, use_kahan: bool = True) -> None:
+    """
+    Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
+     respect to the regularization scale `epsilon`, for an oriented
+     point cloud; no per-primitive outputs are accumulated or
+     scattered.
+
+     NOTE: Brute Force implementation: exact, but in `O(N*M)`!
+
+     Numerically identical to
+     `brute_force_winding_number_grad_wrt_geometry_point_normal`
+     restricted to `epsilon_gradient`. Since `epsilon` is a single
+     scalar shared by the entire field, contributions from all `N`
+     primitives and `M` queries are accumulated into this one `(1,)`
+     output.
+
+     Parameters
+     ----------
+     `grad_output` : Array
+         (M,) float32 CUDA array, `grad_output[j]` = dL/dW at query
+         `j`, aligned with `queries`.
+     `points` : Array
+         (N, 3) float32 CUDA array of point positions.
+     `scaled_normals` : Array
+         (N, 3) float32 CUDA array of area-scaled normals. The
+         scaled normal direction is the orientation; the scale is
+         the associated Voronoi area.
+     `queries` : Array
+         (M, 3) float32 CUDA array of query points.
+     `epsilon_gradient` : Array
+         (1,) float32 CUDA array pre-allocated by the caller. Will
+         be filled with dL/depsilon.
+
+    `epsilon` : float, optional
+        Dimensionless regularization scale for the singular winding-number
+        kernel, expressed as a fraction of the scene's bounding box max dimension.
+        The input geometry is normalized internally, so epsilon is invariant
+        to the units and scale of the input, and is safe to optimize as a
+        trainable parameter across meshes of different sizes.
+
+        Regularization sets a softening length (epsilon * diag) below which
+        the unregularized kernel is replaced by a smooth falloff that is
+        finite at zero distance. This prevents NaN/Inf when a query lands
+        near a source primitive (a point for point clouds, a triangle edge
+        or vertex for triangle soups), and stabilizes both the forward
+        winding-number field and its gradient with respect to the geometry.
+
+        Behavior as a function of `t = d / (epsilon * diag)`, where `d` is
+        the distance from the query to the nearest source primitive:
+          - large t : unregularized field
+          - small t : smooth falloff, finite at t = 0
+
+        Negative values disable regularization (treated as 0). The default
+        is 1/250 = 0.004.
+
+     `stream` : int, optional
+         The raw 64-bit identifier (handle) of a CUDA stream.
+         Default is 0 (the default/null stream).
+
+    `use_kahan` : bool, optional
+        Use compensated (Kahan) summation for numerical stability.
+        Reduces floating-point roundoff noise at a modest performance
+        cost. The default is chosen per pass to be the best tradeoff.
+    """
+
+def brute_force_winding_number_grad_wrt_epsilon_mesh(grad_output: Annotated[Any, dict(dtype='float32', shape=(None,), order='C', device='cuda')], vertices: Annotated[Any, dict(dtype='float32', shape=(None, 3), order='C', device='cuda')], triangle_indices: Annotated[Any, dict(dtype='uint32', shape=(None, 3), order='C', device='cuda')], queries: Annotated[Any, dict(dtype='float32', shape=(None, 3), order='C', device='cuda')], epsilon_gradient: Annotated[Any, dict(dtype='float32', shape=(1), order='C', device='cuda')], epsilon: float = 0.004000000189989805, stream: int = 0, use_kahan: bool = True) -> None:
+    """
+    Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
+     respect to the regularization scale `epsilon`, for a
+     shared-vertex triangle mesh; no per-primitive outputs are
+     accumulated, scattered, or summed into shared vertices.
+
+     NOTE: Brute Force implementation: exact, but in `O(N*M)`!
+
+     Numerically identical to `brute_force_winding_number_grad_wrt_geometry_mesh`
+     restricted to `epsilon_gradient`. Since `epsilon` is a single
+     scalar shared by the entire field, contributions from all `N`
+     triangles and `M` queries are accumulated into this one `(1,)`
+     output.
+
+     Parameters
+     ----------
+     `grad_output` : Array
+         (M,) float32 CUDA array, `grad_output[j]` = dL/dW at query
+         `j`, aligned with `queries`.
+     `vertices` : Array
+         (K, 3) float32 CUDA array holding the shared vertices.
+     `triangle_indices` : Array
+         (N, 3) uint32 CUDA array, each row indexes the 3 vertices
+         of a triangle. Order vertices counter-clockwise when seen
+         from the front.
+     `queries` : Array
+         (M, 3) float32 CUDA array of query points.
+     `epsilon_gradient` : Array
+         (1,) float32 CUDA array pre-allocated by the caller. Will
+         be filled with dL/depsilon.
+
+    `epsilon` : float, optional
+        Dimensionless regularization scale for the singular winding-number
+        kernel, expressed as a fraction of the scene's bounding box max dimension.
+        The input geometry is normalized internally, so epsilon is invariant
+        to the units and scale of the input, and is safe to optimize as a
+        trainable parameter across meshes of different sizes.
+
+        Regularization sets a softening length (epsilon * diag) below which
+        the unregularized kernel is replaced by a smooth falloff that is
+        finite at zero distance. This prevents NaN/Inf when a query lands
+        near a source primitive (a point for point clouds, a triangle edge
+        or vertex for triangle soups), and stabilizes both the forward
+        winding-number field and its gradient with respect to the geometry.
+
+        Behavior as a function of `t = d / (epsilon * diag)`, where `d` is
+        the distance from the query to the nearest source primitive:
+          - large t : unregularized field
+          - small t : smooth falloff, finite at t = 0
+
+        Negative values disable regularization (treated as 0). The default
+        is 1/250 = 0.004.
+
+     `stream` : int, optional
+         The raw 64-bit identifier (handle) of a CUDA stream.
+         Default is 0 (the default/null stream).
+
+    `use_kahan` : bool, optional
+        Use compensated (Kahan) summation for numerical stability.
+        Reduces floating-point roundoff noise at a modest performance
+        cost. The default is chosen per pass to be the best tradeoff.
+    """
+
+def brute_force_winding_number_grad_wrt_epsilon_triangle_soup(grad_output: Annotated[Any, dict(dtype='float32', shape=(None,), order='C', device='cuda')], triangles: Annotated[Any, dict(dtype='float32', shape=(None, 3, 3), order='C', device='cuda')], queries: Annotated[Any, dict(dtype='float32', shape=(None, 3), order='C', device='cuda')], epsilon_gradient: Annotated[Any, dict(dtype='float32', shape=(1), order='C', device='cuda')], epsilon: float = 0.004000000189989805, stream: int = 0, use_kahan: bool = True) -> None:
+    """
+    Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
+     respect to the regularization scale `epsilon`, for an explicit
+     triangle soup; no per-primitive outputs are accumulated or
+     scattered.
+
+     NOTE: Brute Force implementation: exact, but in `O(N*M)`!
+
+     Numerically identical to
+     `brute_force_winding_number_grad_wrt_geometry_triangle_soup`
+     restricted to `epsilon_gradient`. Since `epsilon` is a single
+     scalar shared by the entire field, contributions from all `N`
+     triangles and `M` queries are accumulated into this one `(1,)`
+     output.
+
+     Parameters
+     ----------
+     `grad_output` : Array
+         (M,) float32 CUDA array, `grad_output[j]` = dL/dW at query
+         `j`, aligned with `queries`.
+     `triangles` : Array
+         (N, 3, 3) float32 CUDA array holding N triangles. Order
+         vertices counter-clockwise when seen from the front.
+     `queries` : Array
+         (M, 3) float32 CUDA array of query points.
+     `epsilon_gradient` : Array
+         (1,) float32 CUDA array pre-allocated by the caller. Will
+         be filled with dL/depsilon.
+
+    `epsilon` : float, optional
+        Dimensionless regularization scale for the singular winding-number
+        kernel, expressed as a fraction of the scene's bounding box max dimension.
+        The input geometry is normalized internally, so epsilon is invariant
+        to the units and scale of the input, and is safe to optimize as a
+        trainable parameter across meshes of different sizes.
+
+        Regularization sets a softening length (epsilon * diag) below which
+        the unregularized kernel is replaced by a smooth falloff that is
+        finite at zero distance. This prevents NaN/Inf when a query lands
+        near a source primitive (a point for point clouds, a triangle edge
+        or vertex for triangle soups), and stabilizes both the forward
+        winding-number field and its gradient with respect to the geometry.
+
+        Behavior as a function of `t = d / (epsilon * diag)`, where `d` is
+        the distance from the query to the nearest source primitive:
+          - large t : unregularized field
+          - small t : smooth falloff, finite at t = 0
+
+        Negative values disable regularization (treated as 0). The default
+        is 1/250 = 0.004.
+
+     `stream` : int, optional
+         The raw 64-bit identifier (handle) of a CUDA stream.
+         Default is 0 (the default/null stream).
+
+    `use_kahan` : bool, optional
+        Use compensated (Kahan) summation for numerical stability.
+        Reduces floating-point roundoff noise at a modest performance
+        cost. The default is chosen per pass to be the best tradeoff.
+    """
+
+def brute_force_winding_number_grad_wrt_geometry_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, Literal[2], Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
     """
     Compute the partial derivatives of the winding number field w.r.t.
      the given point positions and scaled normals.
 
      NOTE: Brute Force implementation: exact, but in `O(N*M)`!
 
-     This method propagates the gradient of a scalar loss function with 
+     This method propagates the gradient of a scalar loss function with
      respect to the computed winding numbers back to the geometry.
 
 
      Parameters
      ----------
      `grad_output` : Array
-         (M,) float32 CUDA array representing the gradient of the loss 
+         (M,) float32 CUDA array representing the gradient of the loss
          with respect to the winding numbers at the query locations
          (dL/dw). Aligned index-for-index with `queries`.
      `points`  : Array
@@ -478,20 +669,20 @@ def brute_force_winding_number_grad_wrt_geometry_point_normal(grad_output: winde
         cost. The default is chosen per pass to be the best tradeoff.
     """
 
-def brute_force_winding_number_grad_wrt_geometry_mesh(grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None:
+def brute_force_winding_number_grad_wrt_geometry_mesh(grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
     """
     Compute the partial derivatives of the winding numbers field w.r.t.
      the given triangle mesh vertex positions (shared vertices, indexed triangles).
 
      NOTE: Brute Force implementation: exact, but in `O(N*M)`!
 
-     This method propagates the gradient of a scalar loss function with 
+     This method propagates the gradient of a scalar loss function with
      respect to the computed winding numbers back to the geometry.
 
      Parameters
      ----------
      `grad_output` : Array
-         (M,) float32 CUDA array representing the gradient of the loss 
+         (M,) float32 CUDA array representing the gradient of the loss
          with respect to the winding numbers at the query locations
          (dL/dw). Aligned index-for-index with `queries`.
      `vertices`  : Array
@@ -552,20 +743,20 @@ def brute_force_winding_number_grad_wrt_geometry_mesh(grad_output: winder.types.
         cost. The default is chosen per pass to be the best tradeoff.
     """
 
-def brute_force_winding_number_grad_wrt_geometry_triangle_soup(grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None:
+def brute_force_winding_number_grad_wrt_geometry_triangle_soup(grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
     """
     Compute the partial derivatives of the winding number field w.r.t.
      the vertices of an explicit triangle soup.
 
      NOTE: Brute Force implementation: exact, but in `O(N*M)`!
 
-     This method propagates the gradient of a scalar loss function with 
+     This method propagates the gradient of a scalar loss function with
      respect to the computed winding numbers back to the geometry.
 
      Parameters
      ----------
      `grad_output` : Array
-         (M,) float32 CUDA array representing the gradient of the loss 
+         (M,) float32 CUDA array representing the gradient of the loss
          with respect to the winding numbers at the query locations
          (dL/dw). Aligned index-for-index with `queries`.
      `triangles`  : Array
@@ -623,7 +814,7 @@ def brute_force_winding_number_grad_wrt_geometry_triangle_soup(grad_output: wind
         cost. The default is chosen per pass to be the best tradeoff.
     """
 
-def brute_force_winding_numbers_grad_wrt_queries_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = True) -> None:
+def brute_force_winding_numbers_grad_wrt_queries_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = True) -> None:
     """
     Computes the gradient of the loss with respect to the query
      positions for a point cloud with scaled normals.
@@ -695,7 +886,7 @@ def brute_force_winding_numbers_grad_wrt_queries_point_normal(grad_output: winde
         cost. The default is chosen per pass to be the best tradeoff.
     """
 
-def brute_force_winding_numbers_grad_wrt_queries_triangle_soup(grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = True) -> None:
+def brute_force_winding_numbers_grad_wrt_queries_triangle_soup(grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = True) -> None:
     """
     Computes the gradient of the loss with respect to the query
      positions for an explicit triangle soup.
@@ -761,7 +952,7 @@ def brute_force_winding_numbers_grad_wrt_queries_triangle_soup(grad_output: wind
         cost. The default is chosen per pass to be the best tradeoff.
     """
 
-def brute_force_winding_numbers_grad_wrt_queries_mesh(grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = True) -> None:
+def brute_force_winding_numbers_grad_wrt_queries_mesh(grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = True) -> None:
     """
     Computes the gradient of the loss with respect to the query
      positions for a mesh.
@@ -829,7 +1020,7 @@ def brute_force_winding_numbers_grad_wrt_queries_mesh(grad_output: winder.types.
         cost. The default is chosen per pass to be the best tradeoff.
     """
 
-def brute_force_payload_field_grad_wrt_payload_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None:
+def brute_force_payload_field_grad_wrt_payload_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
     """
     Computes the gradient of the loss with respect to the
      per-primitive payloads of a point cloud.
@@ -899,7 +1090,7 @@ def brute_force_payload_field_grad_wrt_payload_point_normal(grad_output: winder.
         cost. The default is chosen per pass to be the best tradeoff.
     """
 
-def brute_force_payload_field_grad_wrt_payload_mesh(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None:
+def brute_force_payload_field_grad_wrt_payload_mesh(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
     """
     Computes the gradient of the loss with respect to the
      per-triangle payloads of a shared-vertex mesh.
@@ -972,7 +1163,7 @@ def brute_force_payload_field_grad_wrt_payload_mesh(grad_output: winder.types.Ar
         cost. The default is chosen per pass to be the best tradeoff.
     """
 
-def brute_force_payload_field_grad_wrt_payload_triangle_soup(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None:
+def brute_force_payload_field_grad_wrt_payload_triangle_soup(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
     """
     Computes the gradient of the loss with respect to the
      per-triangle payloads of an explicit triangle soup.
@@ -1037,7 +1228,219 @@ def brute_force_payload_field_grad_wrt_payload_triangle_soup(grad_output: winder
         cost. The default is chosen per pass to be the best tradeoff.
     """
 
-def brute_force_payload_field_grad_wrt_geometry_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, Literal[2], Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None:
+def brute_force_payload_field_grad_wrt_epsilon_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
+    """
+    Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
+     respect to the regularization scale `epsilon`, for an oriented
+     point cloud; no per-primitive outputs are accumulated or
+     scattered.
+
+     NOTE: Brute Force implementation: exact, but in `O(N*M*D)`!
+
+     The payload field interpolates a per-primitive D-vector payload
+     `v_i` with the per-primitive winding contribution `w_i(q_j)`;
+     `grad_output` row `j` is the incoming D-vector adjoint at query
+     `j` (dL/dW). `epsilon` is a single scalar shared by the entire
+     field, so contributions from all `N` primitives and `M` queries
+     are accumulated into this one `(1,)` output. Numerically
+     identical to `brute_force_payload_field_grad_wrt_geometry_point_normal`
+     restricted to `epsilon_gradient`.
+
+     Parameters
+     ----------
+     `grad_output` : Array
+         (M, D) float32 CUDA array, row `j` = D-vector adjoint for
+         query `j`, aligned with `queries`.
+     `points` : Array
+         (N, 3) float32 CUDA array of point positions.
+     `scaled_normals` : Array
+         (N, 3) float32 CUDA array of area-scaled normals. The
+         scaled normal direction is the orientation; the scale is
+         the associated Voronoi area.
+     `payload` : Array
+         (N, D) float32 CUDA array of per-primitive payloads.
+         Row `i` is the D-vector blended by primitive `i`.
+     `queries` : Array
+         (M, 3) float32 CUDA array of query points.
+     `epsilon_gradient` : Array
+         (1,) float32 CUDA array pre-allocated by the caller. Will
+         be filled with dL/depsilon.
+
+    `epsilon` : float, optional
+        Dimensionless regularization scale for the singular winding-number
+        kernel, expressed as a fraction of the scene's bounding box max dimension.
+        The input geometry is normalized internally, so epsilon is invariant
+        to the units and scale of the input, and is safe to optimize as a
+        trainable parameter across meshes of different sizes.
+
+        Regularization sets a softening length (epsilon * diag) below which
+        the unregularized kernel is replaced by a smooth falloff that is
+        finite at zero distance. This prevents NaN/Inf when a query lands
+        near a source primitive (a point for point clouds, a triangle edge
+        or vertex for triangle soups), and stabilizes both the forward
+        winding-number field and its gradient with respect to the geometry.
+
+        Behavior as a function of `t = d / (epsilon * diag)`, where `d` is
+        the distance from the query to the nearest source primitive:
+          - large t : unregularized field
+          - small t : smooth falloff, finite at t = 0
+
+        Negative values disable regularization (treated as 0). The default
+        is 1/250 = 0.004.
+
+     `stream` : int, optional
+         The raw 64-bit identifier (handle) of a CUDA stream.
+         Allows enqueuing operations asynchronously within deep learning frameworks.
+         For example, in PyTorch pass: `torch.cuda.current_stream().cuda_stream`.
+         Default is 0 (the default/null stream).
+
+    `use_kahan` : bool, optional
+        Use compensated (Kahan) summation for numerical stability.
+        Reduces floating-point roundoff noise at a modest performance
+        cost. The default is chosen per pass to be the best tradeoff.
+    """
+
+def brute_force_payload_field_grad_wrt_epsilon_mesh(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
+    """
+    Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
+     respect to the regularization scale `epsilon`, for a
+     shared-vertex triangle mesh; no per-primitive outputs are
+     accumulated, scattered, or summed into shared vertices.
+
+     NOTE: Brute Force implementation: exact, but in `O(N*M*D)`!
+
+     Payload is per-triangle. `grad_output` row `j` is the incoming
+     D-vector adjoint at query `j`; `payload` row `i` is the
+     D-vector payload blended by triangle `i`. Since `epsilon` is a
+     single scalar shared by the entire field, all per-triangle and
+     per-query contributions are accumulated into this one `(1,)`
+     output. Numerically identical to
+     `brute_force_payload_field_grad_wrt_geometry_mesh` restricted
+     to `epsilon_gradient`. Per-primitive payload gradients are
+     computed separately by `brute_force_payload_field_grad_wrt_payload_mesh`.
+
+     Parameters
+     ----------
+     `grad_output` : Array
+         (M, D) float32 CUDA array, row `j` = D-vector adjoint for
+         query `j`, aligned with `queries`.
+     `vertices` : Array
+         (K, 3) float32 CUDA array holding the shared vertices.
+     `triangle_indices` : Array
+         (N, 3) uint32 CUDA array, each row indexes the 3 vertices
+         of a triangle. Order vertices counter-clockwise when seen
+         from the front.
+     `payload` : Array
+         (N, D) float32 CUDA array of per-triangle payloads.
+     `queries` : Array
+         (M, 3) float32 CUDA array of query points.
+     `epsilon_gradient` : Array
+         (1,) float32 CUDA array pre-allocated by the caller. Will
+         be filled with dL/depsilon.
+
+    `epsilon` : float, optional
+        Dimensionless regularization scale for the singular winding-number
+        kernel, expressed as a fraction of the scene's bounding box max dimension.
+        The input geometry is normalized internally, so epsilon is invariant
+        to the units and scale of the input, and is safe to optimize as a
+        trainable parameter across meshes of different sizes.
+
+        Regularization sets a softening length (epsilon * diag) below which
+        the unregularized kernel is replaced by a smooth falloff that is
+        finite at zero distance. This prevents NaN/Inf when a query lands
+        near a source primitive (a point for point clouds, a triangle edge
+        or vertex for triangle soups), and stabilizes both the forward
+        winding-number field and its gradient with respect to the geometry.
+
+        Behavior as a function of `t = d / (epsilon * diag)`, where `d` is
+        the distance from the query to the nearest source primitive:
+          - large t : unregularized field
+          - small t : smooth falloff, finite at t = 0
+
+        Negative values disable regularization (treated as 0). The default
+        is 1/250 = 0.004.
+
+     `stream` : int, optional
+         The raw 64-bit identifier (handle) of a CUDA stream.
+         Allows enqueuing operations asynchronously within deep learning frameworks.
+         For example, in PyTorch pass: `torch.cuda.current_stream().cuda_stream`.
+         Default is 0 (the default/null stream).
+
+    `use_kahan` : bool, optional
+        Use compensated (Kahan) summation for numerical stability.
+        Reduces floating-point roundoff noise at a modest performance
+        cost. The default is chosen per pass to be the best tradeoff.
+    """
+
+def brute_force_payload_field_grad_wrt_epsilon_triangle_soup(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
+    """
+    Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
+     respect to the regularization scale `epsilon`, for an explicit
+     triangle soup; no per-primitive outputs are accumulated or
+     scattered.
+
+     NOTE: Brute Force implementation: exact, but in `O(N*M*D)`!
+
+     `grad_output` row `j` is the incoming D-vector adjoint at
+     query `j`; `payload` row `i` is the D-vector payload blended
+     by triangle `i`. Since `epsilon` is a single scalar shared by
+     the entire field, contributions from all `N` triangles and `M`
+     queries are accumulated into this one `(1,)` output.
+     Numerically identical to
+     `brute_force_payload_field_grad_wrt_geometry_triangle_soup`
+     restricted to `epsilon_gradient`.
+
+     Parameters
+     ----------
+     `grad_output` : Array
+         (M, D) float32 CUDA array, row `j` = D-vector adjoint for
+         query `j`, aligned with `queries`.
+     `triangles` : Array
+         (N, 3, 3) float32 CUDA array holding N triangles. Order
+         vertices counter-clockwise when seen from the front.
+     `payload` : Array
+         (N, D) float32 CUDA array of per-triangle payloads.
+     `queries` : Array
+         (M, 3) float32 CUDA array of query points.
+     `epsilon_gradient` : Array
+         (1,) float32 CUDA array pre-allocated by the caller. Will
+         be filled with dL/depsilon.
+
+    `epsilon` : float, optional
+        Dimensionless regularization scale for the singular winding-number
+        kernel, expressed as a fraction of the scene's bounding box max dimension.
+        The input geometry is normalized internally, so epsilon is invariant
+        to the units and scale of the input, and is safe to optimize as a
+        trainable parameter across meshes of different sizes.
+
+        Regularization sets a softening length (epsilon * diag) below which
+        the unregularized kernel is replaced by a smooth falloff that is
+        finite at zero distance. This prevents NaN/Inf when a query lands
+        near a source primitive (a point for point clouds, a triangle edge
+        or vertex for triangle soups), and stabilizes both the forward
+        winding-number field and its gradient with respect to the geometry.
+
+        Behavior as a function of `t = d / (epsilon * diag)`, where `d` is
+        the distance from the query to the nearest source primitive:
+          - large t : unregularized field
+          - small t : smooth falloff, finite at t = 0
+
+        Negative values disable regularization (treated as 0). The default
+        is 1/250 = 0.004.
+
+     `stream` : int, optional
+         The raw 64-bit identifier (handle) of a CUDA stream.
+         Allows enqueuing operations asynchronously within deep learning frameworks.
+         For example, in PyTorch pass: `torch.cuda.current_stream().cuda_stream`.
+         Default is 0 (the default/null stream).
+
+    `use_kahan` : bool, optional
+        Use compensated (Kahan) summation for numerical stability.
+        Reduces floating-point roundoff noise at a modest performance
+        cost. The default is chosen per pass to be the best tradeoff.
+    """
+
+def brute_force_payload_field_grad_wrt_geometry_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, Literal[2], Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
     """
     Computes the partial derivatives of the payload field loss
      with respect to the source geometry (point positions and
@@ -1122,7 +1525,7 @@ def brute_force_payload_field_grad_wrt_geometry_point_normal(grad_output: winder
         cost. The default is chosen per pass to be the best tradeoff.
     """
 
-def brute_force_payload_field_grad_wrt_geometry_mesh(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None:
+def brute_force_payload_field_grad_wrt_geometry_mesh(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
     """
     Computes the partial derivatives of the payload field loss
      with respect to the shared mesh vertices.
@@ -1202,7 +1605,7 @@ def brute_force_payload_field_grad_wrt_geometry_mesh(grad_output: winder.types.A
         cost. The default is chosen per pass to be the best tradeoff.
     """
 
-def brute_force_payload_field_grad_wrt_geometry_triangle_soup(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None:
+def brute_force_payload_field_grad_wrt_geometry_triangle_soup(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
     """
     Computes the partial derivatives of the payload field loss
      with respect to the vertices of an explicit triangle soup.
@@ -1279,7 +1682,7 @@ def brute_force_payload_field_grad_wrt_geometry_triangle_soup(grad_output: winde
         cost. The default is chosen per pass to be the best tradeoff.
     """
 
-def brute_force_payload_field_grad_wrt_queries_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = True) -> None:
+def brute_force_payload_field_grad_wrt_queries_point_normal(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = True) -> None:
     """
     Computes the gradient of the payload field loss with respect
      to the query positions for a point cloud.
@@ -1353,7 +1756,7 @@ def brute_force_payload_field_grad_wrt_queries_point_normal(grad_output: winder.
         cost. The default is chosen per pass to be the best tradeoff.
     """
 
-def brute_force_payload_field_grad_wrt_queries_mesh(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = True) -> None:
+def brute_force_payload_field_grad_wrt_queries_mesh(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = True) -> None:
     """
     Computes the gradient of the payload field loss with respect
      to the query positions for a shared-vertex mesh.
@@ -1427,7 +1830,7 @@ def brute_force_payload_field_grad_wrt_queries_mesh(grad_output: winder.types.Ar
         cost. The default is chosen per pass to be the best tradeoff.
     """
 
-def brute_force_payload_field_grad_wrt_queries_triangle_soup(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], epsilon: float = 0.004, stream: int = 0, use_kahan: bool = True) -> None:
+def brute_force_payload_field_grad_wrt_queries_triangle_soup(grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], epsilon: float = 0.0, stream: int = 0, use_kahan: bool = True) -> None:
     """
     Computes the gradient of the payload field loss with respect
      to the query positions for an explicit triangle soup.
@@ -1556,7 +1959,7 @@ class WindingField:
             Default is 0 (the default/null stream).
         """
 
-    def compute(self, queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_winding_numbers: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0) -> None:
+    def compute(self, queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_winding_numbers: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.0, stream: int = 0) -> None:
         """
         Computes the winding number at the given query locations.
 
@@ -1602,7 +2005,7 @@ class WindingField:
              Default is 0 (the default/null stream).
         """
 
-    def compute_query_gradients(self, grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0) -> None:
+    def query_gradients(self, grad_output: winder.types.Array[winder.types.Shape[winder.types.M], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.0, stream: int = 0) -> None:
         """
         Computes the gradient of a scalar loss with respect to the query
          positions, using the same acceleration structure that this engine
@@ -1616,14 +2019,14 @@ class WindingField:
 
              engine = WindingField(triangles, stream)
              wn = torch.empty(M, device="cuda")
-             engine.compute(queries, wn, beta=2.3, epsilon=0.004, stream=stream)
+             engine.evaluate(queries, wn, beta=2.3, epsilon=0.004, stream=stream)
 
              loss = some_loss(wn)
              loss.backward()
              dL_dw = wn.grad                       # or any (M,) tensor
 
              grad_q = torch.empty(M, 3, device="cuda")
-             engine.compute_query_gradients(dL_dw, queries, grad_q,
+             engine.query_gradients(dL_dw, queries, grad_q,
                                             beta=2.3, epsilon=0.004,
                                             stream=stream)
 
@@ -1704,7 +2107,7 @@ class WindingFieldAdjoint:
             The gradient is computed for a loss computed for the winding numbers
             at those query locations.
         `grad_output` : Array
-            (M,) float32 CUDA array representing the gradient of the loss 
+            (M,) float32 CUDA array representing the gradient of the loss
             with respect to the winding numbers at the queries.
         `stream`  : int, optional
             The raw 64-bit identifier (handle) of a CUDA stream. 
@@ -1713,12 +2116,185 @@ class WindingFieldAdjoint:
             Default is 0 (the default/null stream).
         """
 
-    def mesh_gradients(self, vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0) -> None:
+    def mesh_epsilon_gradient(self, vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.0, stream: int = 0) -> None:
+        """
+        Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
+         respect to the regularization scale `epsilon`, for a
+         shared-vertex triangle mesh, using the BVH-accelerated
+         Barnes-Hut traversal.
+
+         Skips per-primitive output accumulation + output scatter; the
+         full per-primitive outputs of `mesh_gradients` are NOT computed
+         (in particular, per-triangle contributions are not scattered
+         into shared vertices). Same `grad_output`, `beta`, `epsilon`,
+         `stream`, and epsilon-gradient semantics as `mesh_gradients`;
+         numerically identical to its `epsilon_gradient`, output shape
+         `(1,)`. Since `epsilon` is a single scalar shared by the entire
+         field, contributions from all `N` triangles and `M` queries are
+         accumulated into this one entry.
+
+         Parameters
+         ----------
+         `vertices` : Array
+             (K, 3) float32 CUDA array holding the shared vertices.
+         `triangle_indices` : Array
+             (N, 3) uint32 CUDA array, each row indexes 3 vertices of a
+             triangle. Order vertices counter-clockwise when seen from
+             the front.
+         `epsilon_gradient` : Array
+             (1,) float32 CUDA array pre-allocated by the caller. Will
+             be filled with dL/depsilon.
+         `beta` : float
+             Barnes-Hut opening criterion. Same semantics as in
+             `mesh_gradients`. Use any negative number to fall back to
+             the default.
+
+        `epsilon` : float, optional
+            Dimensionless regularization scale for the singular winding-number
+            kernel, expressed as a fraction of the scene's bounding box max dimension.
+            The input geometry is normalized internally, so epsilon is invariant
+            to the units and scale of the input, and is safe to optimize as a
+            trainable parameter across meshes of different sizes.
+
+            Regularization sets a softening length (epsilon * diag) below which
+            the unregularized kernel is replaced by a smooth falloff that is
+            finite at zero distance. This prevents NaN/Inf when a query lands
+            near a source primitive (a point for point clouds, a triangle edge
+            or vertex for triangle soups), and stabilizes both the forward
+            winding-number field and its gradient with respect to the geometry.
+
+            Behavior as a function of `t = d / (epsilon * diag)`, where `d` is
+            the distance from the query to the nearest source primitive:
+              - large t : unregularized field
+              - small t : smooth falloff, finite at t = 0
+
+            Negative values disable regularization (treated as 0). The default
+            is 1/250 = 0.004.
+
+         `stream` : int, optional
+             Raw 64-bit CUDA stream handle for the compute kernel.
+             Default is 0 (default/null stream).
+        """
+
+    def triangle_epsilon_gradient(self, triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.0, stream: int = 0) -> None:
+        """
+        Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
+         respect to the regularization scale `epsilon`, for an explicit
+         triangle soup, using the BVH-accelerated Barnes-Hut traversal.
+
+         Skips per-primitive output accumulation + output scatter; the
+         full per-primitive outputs of `triangle_gradients` are NOT
+         computed. Same `grad_output`, `beta`, `epsilon`, `stream`, and
+         epsilon-gradient semantics as `triangle_gradients`; numerically
+         identical to its `epsilon_gradient`, output shape `(1,)`. Since
+         `epsilon` is a single scalar shared by the entire field,
+         contributions from all `N` triangles and `M` queries are
+         accumulated into this one entry.
+
+         Parameters
+         ----------
+         `triangles` : Array
+             (N, 3, 3) float32 CUDA array holding N triangles. Order
+             vertices counter-clockwise when seen from the front.
+         `epsilon_gradient` : Array
+             (1,) float32 CUDA array pre-allocated by the caller. Will
+             be filled with dL/depsilon.
+         `beta` : float
+             Barnes-Hut opening criterion. Same semantics as in
+             `triangle_gradients`. Use any negative number to fall back
+             to the default.
+
+        `epsilon` : float, optional
+            Dimensionless regularization scale for the singular winding-number
+            kernel, expressed as a fraction of the scene's bounding box max dimension.
+            The input geometry is normalized internally, so epsilon is invariant
+            to the units and scale of the input, and is safe to optimize as a
+            trainable parameter across meshes of different sizes.
+
+            Regularization sets a softening length (epsilon * diag) below which
+            the unregularized kernel is replaced by a smooth falloff that is
+            finite at zero distance. This prevents NaN/Inf when a query lands
+            near a source primitive (a point for point clouds, a triangle edge
+            or vertex for triangle soups), and stabilizes both the forward
+            winding-number field and its gradient with respect to the geometry.
+
+            Behavior as a function of `t = d / (epsilon * diag)`, where `d` is
+            the distance from the query to the nearest source primitive:
+              - large t : unregularized field
+              - small t : smooth falloff, finite at t = 0
+
+            Negative values disable regularization (treated as 0). The default
+            is 1/250 = 0.004.
+
+         `stream` : int, optional
+             Raw 64-bit CUDA stream handle for the compute kernel.
+             Default is 0 (default/null stream).
+        """
+
+    def point_normal_epsilon_gradient(self, points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.0, stream: int = 0) -> None:
+        """
+        Computes ONLY `dL/d(epsilon)`, the gradient of the loss with
+         respect to the regularization scale `epsilon`, for an oriented
+         point cloud, using the BVH-accelerated Barnes-Hut traversal.
+
+         Skips per-primitive output accumulation + output scatter; the
+         full per-primitive outputs of `point_normal_gradients` are NOT
+         computed. Same `grad_output`, `beta`, `epsilon`, `stream`, and
+         epsilon-gradient semantics as `point_normal_gradients`;
+         numerically identical to its `epsilon_gradient`, output shape
+         `(1,)`. Since `epsilon` is a single scalar shared by the entire
+         field, contributions from all `N` primitives and `M` queries
+         are accumulated into this one entry.
+
+         Parameters
+         ----------
+         `points` : Array
+             (N, 3) float32 CUDA array of point positions.
+         `scaled_normals` : Array
+             (N, 3) float32 CUDA array of area-scaled normals. The
+             scaled normal direction is the orientation; the scale is
+             the associated Voronoi area.
+         `epsilon_gradient` : Array
+             (1,) float32 CUDA array pre-allocated by the caller. Will
+             be filled with dL/depsilon.
+         `beta` : float
+             Barnes-Hut opening criterion. Same semantics as in
+             `point_normal_gradients`. Use any negative number to fall
+             back to the default.
+
+        `epsilon` : float, optional
+            Dimensionless regularization scale for the singular winding-number
+            kernel, expressed as a fraction of the scene's bounding box max dimension.
+            The input geometry is normalized internally, so epsilon is invariant
+            to the units and scale of the input, and is safe to optimize as a
+            trainable parameter across meshes of different sizes.
+
+            Regularization sets a softening length (epsilon * diag) below which
+            the unregularized kernel is replaced by a smooth falloff that is
+            finite at zero distance. This prevents NaN/Inf when a query lands
+            near a source primitive (a point for point clouds, a triangle edge
+            or vertex for triangle soups), and stabilizes both the forward
+            winding-number field and its gradient with respect to the geometry.
+
+            Behavior as a function of `t = d / (epsilon * diag)`, where `d` is
+            the distance from the query to the nearest source primitive:
+              - large t : unregularized field
+              - small t : smooth falloff, finite at t = 0
+
+            Negative values disable regularization (treated as 0). The default
+            is 1/250 = 0.004.
+
+         `stream` : int, optional
+             Raw 64-bit CUDA stream handle for the compute kernel.
+             Default is 0 (default/null stream).
+        """
+
+    def mesh_gradients(self, vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.0, stream: int = 0) -> None:
         """
         Compute the partial derivatives w.r.t. the given triangle mesh vertex
          positions (shared vertices, indexed triangles).
 
-         This method propagates the gradient of a scalar loss function with 
+         This method propagates the gradient of a scalar loss function with
          respect to the computed winding numbers back to the geometry.
 
          Parameters
@@ -1778,12 +2354,12 @@ class WindingFieldAdjoint:
              Default is 0 (the default/null stream).
         """
 
-    def triangle_gradients(self, triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0) -> None:
+    def triangle_gradients(self, triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.0, stream: int = 0) -> None:
         """
         Compute the partial derivatives w.r.t. the vertices of an explicit
          triangle soup.
 
-         This method propagates the gradient of a scalar loss function with 
+         This method propagates the gradient of a scalar loss function with
          respect to the computed winding numbers back to the geometry.
 
          Parameters
@@ -1840,12 +2416,12 @@ class WindingFieldAdjoint:
              Default is 0 (the default/null stream).
         """
 
-    def point_normal_gradients(self, points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, Literal[2], Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0) -> None:
+    def point_normal_gradients(self, points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, Literal[2], Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.0, stream: int = 0) -> None:
         """
         Compute the partial derivatives w.r.t. the given point positions
          and scaled normals.
 
-         This method propagates the gradient of a scalar loss function with 
+         This method propagates the gradient of a scalar loss function with
          respect to the computed winding numbers back to the geometry.
 
 
@@ -1916,15 +2492,6 @@ class WindingFieldAdjoint:
 
 class PayloadField:
     @overload
-    def __init__(self, triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], stream: int = 0) -> None: ...
-
-    @overload
-    def __init__(self, vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], stream: int = 0) -> None: ...
-
-    @overload
-    def __init__(self, points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], stream: int = 0) -> None: ...
-
-    @overload
     def __init__(self, triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], stream: int = 0) -> None:
         """
         Initialize the payload field engine from an explicit triangle soup.
@@ -1981,11 +2548,7 @@ class PayloadField:
             Raw 64-bit CUDA stream handle. Default is 0.
         """
 
-    @overload
-    def compute(self, queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_payload: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None: ...
-
-    @overload
-    def compute(self, queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_payload: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None:
+    def compute(self, queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_payload: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
         """
         Computes the payload field at the given query locations.
 
@@ -2018,11 +2581,7 @@ class PayloadField:
              cost. The default is chosen per pass to be the best tradeoff.
         """
 
-    @overload
-    def compute_query_gradients(self, grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None: ...
-
-    @overload
-    def compute_query_gradients(self, grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None:
+    def query_gradients(self, grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], out_query_gradients: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
         """
         Computes the gradient of the loss with respect to the query
         positions.
@@ -2037,7 +2596,7 @@ class PayloadField:
             loss.backward()
             dL_dW = out.grad
             grad_q = torch.empty(M, 3, device="cuda")
-            engine.compute_query_gradients(dL_dW, queries, grad_q,
+            engine.query_gradients(dL_dW, queries, grad_q,
                                            beta=2.3, epsilon=0.004,
                                            stream=stream)
 
@@ -2062,10 +2621,6 @@ class PayloadField:
              cost. The default is chosen per pass to be the best tradeoff.
         """
 
-    @overload
-    def dump(self) -> str: ...
-
-    @overload
     def dump(self) -> str:
         """
         Returns a Graphviz .dot representation of the internal BVH8
@@ -2081,7 +2636,7 @@ class PayloadField:
     def dimension(self) -> int:
         """The payload dimensionality D this engine was constructed with."""
 
-class PayloadFieldGeometryGradient:
+class PayloadFieldAdjoint:
     def __init__(self, queries: winder.types.Array[winder.types.Shape[winder.types.M, Literal[3]], winder.types.float32, winder.types.cuda], grad_output: winder.types.Array[winder.types.Shape[winder.types.M, winder.types.D], winder.types.float32, winder.types.cuda], stream: int = 0) -> None:
         """
         Initialize the fast geometry-gradient engine for the payload
@@ -2109,7 +2664,7 @@ class PayloadFieldGeometryGradient:
             BVH. Default is 0 (default/null stream).
         """
 
-    def point_normal_gradients(self, points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, Literal[2], Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None:
+    def point_normal_gradients(self, points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, Literal[2], Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
         """
         Computes the partial derivatives of the payload field loss
          with respect to the source point positions and scaled normals,
@@ -2185,7 +2740,7 @@ class PayloadFieldGeometryGradient:
             cost. The default is chosen per pass to be the best tradeoff.
         """
 
-    def triangle_gradients(self, triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None:
+    def triangle_gradients(self, triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
         """
         Computes the partial derivatives of the payload field loss
          with respect to the vertices of an explicit triangle soup,
@@ -2248,7 +2803,7 @@ class PayloadFieldGeometryGradient:
             cost. The default is chosen per pass to be the best tradeoff.
         """
 
-    def mesh_gradients(self, vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None:
+    def mesh_gradients(self, vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
         """
         Computes the partial derivatives of the payload field loss
          with respect to the shared mesh vertices, using the
@@ -2311,7 +2866,219 @@ class PayloadFieldGeometryGradient:
             cost. The default is chosen per pass to be the best tradeoff.
         """
 
-    def payload_gradients_point_normal(self, points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None:
+    def point_normal_epsilon_gradient(self, points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
+        """
+        Computes ONLY `dL/d(epsilon)`, the gradient of the payload
+         field loss with respect to the regularization scale `epsilon`,
+         for an oriented point cloud, using the BVH-accelerated
+         Barnes-Hut traversal.
+
+         Skips per-primitive output accumulation + output scatter; the
+         full per-primitive outputs of `point_normal_gradients` are NOT
+         computed. Same `grad_output`, per-primitive `payload`, `beta`,
+         `epsilon`, `stream`, `use_kahan`, and epsilon-gradient
+         semantics as `point_normal_gradients`; numerically identical to
+         its `epsilon_gradient`, output shape `(1,)`.
+
+         Since `epsilon` is a single scalar shared by the entire field,
+         contributions from all `N` primitives and `M` queries are
+         accumulated into this one entry; per-primitive `dL/dn_i`,
+         `dL/dp_i`, and payload gradients are not produced.
+
+         Parameters
+         ----------
+         `points` : Array
+             (N, 3) float32 CUDA array of point positions.
+         `scaled_normals` : Array
+             (N, 3) float32 CUDA array of area-scaled normals.
+             The scaled normal direction is the orientation; the scale
+             is the associated Voronoi area.
+         `payload` : Array
+             (N, D) float32 CUDA array of per-primitive payloads.
+             Row `i` is the D-vector blended by primitive `i`'s winding
+             contribution. Required because `epsilon` only scales the
+             per-primitive contributions; the field is linear in the
+             payload, not in `epsilon`.
+         `epsilon_gradient` : Array
+             (1,) float32 CUDA array pre-allocated by the caller. Will
+             be filled with dL/depsilon.
+         `beta` : float
+             Barnes-Hut opening criterion. Same semantics as in the
+             scalar `WindingFieldAdjoint`. Use any negative number to
+             fall back to the default (2.3 for point clouds).
+
+        `epsilon` : float, optional
+            Dimensionless regularization scale for the singular winding-number
+            kernel, expressed as a fraction of the scene's bounding box max dimension.
+            The input geometry is normalized internally, so epsilon is invariant
+            to the units and scale of the input, and is safe to optimize as a
+            trainable parameter across meshes of different sizes.
+
+            Regularization sets a softening length (epsilon * diag) below which
+            the unregularized kernel is replaced by a smooth falloff that is
+            finite at zero distance. This prevents NaN/Inf when a query lands
+            near a source primitive (a point for point clouds, a triangle edge
+            or vertex for triangle soups), and stabilizes both the forward
+            winding-number field and its gradient with respect to the geometry.
+
+            Behavior as a function of `t = d / (epsilon * diag)`, where `d` is
+            the distance from the query to the nearest source primitive:
+              - large t : unregularized field
+              - small t : smooth falloff, finite at t = 0
+
+            Negative values disable regularization (treated as 0). The default
+            is 1/250 = 0.004.
+
+         `stream` : int, optional
+             Raw 64-bit CUDA stream handle for the compute kernel.
+             Default is 0 (default/null stream).
+
+        `use_kahan` : bool, optional
+            Use compensated (Kahan) summation for numerical stability.
+            Reduces floating-point roundoff noise at a modest performance
+            cost. The default is chosen per pass to be the best tradeoff.
+        """
+
+    def triangle_epsilon_gradient(self, triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
+        """
+        Computes ONLY `dL/d(epsilon)`, the gradient of the payload
+         field loss with respect to the regularization scale `epsilon`,
+         for an explicit triangle soup, using the BVH-accelerated
+         Barnes-Hut traversal.
+
+         Skips per-primitive output accumulation + output scatter; the
+         full per-primitive outputs of `triangle_gradients` are NOT
+         computed. Same `grad_output`, per-primitive `payload`, `beta`,
+         `epsilon`, `stream`, `use_kahan`, and epsilon-gradient
+         semantics as `triangle_gradients`; numerically identical to
+         its `epsilon_gradient`, output shape `(1,)`.
+
+         Since `epsilon` is a single scalar shared by the entire field,
+         contributions from all `N` triangles and `M` queries are
+         accumulated into this one entry; per-primitive `dL/dv`, and
+         payload gradients are not produced.
+
+         Parameters
+         ----------
+         `triangles` : Array
+             (N, 3, 3) float32 CUDA array holding N triangles.
+             Order the vertices counter-clockwise when seen from the
+             front.
+         `payload` : Array
+             (N, D) float32 CUDA array of per-triangle payloads.
+             Row `i` is the D-vector blended by triangle `i`'s winding
+             contribution.
+         `epsilon_gradient` : Array
+             (1,) float32 CUDA array pre-allocated by the caller. Will
+             be filled with dL/depsilon.
+         `beta` : float
+             Barnes-Hut opening criterion. Same semantics as in the
+             scalar `WindingFieldAdjoint`. Use any negative number to
+             fall back to the default (2.3 for triangle soups).
+
+        `epsilon` : float, optional
+            Dimensionless regularization scale for the singular winding-number
+            kernel, expressed as a fraction of the scene's bounding box max dimension.
+            The input geometry is normalized internally, so epsilon is invariant
+            to the units and scale of the input, and is safe to optimize as a
+            trainable parameter across meshes of different sizes.
+
+            Regularization sets a softening length (epsilon * diag) below which
+            the unregularized kernel is replaced by a smooth falloff that is
+            finite at zero distance. This prevents NaN/Inf when a query lands
+            near a source primitive (a point for point clouds, a triangle edge
+            or vertex for triangle soups), and stabilizes both the forward
+            winding-number field and its gradient with respect to the geometry.
+
+            Behavior as a function of `t = d / (epsilon * diag)`, where `d` is
+            the distance from the query to the nearest source primitive:
+              - large t : unregularized field
+              - small t : smooth falloff, finite at t = 0
+
+            Negative values disable regularization (treated as 0). The default
+            is 1/250 = 0.004.
+
+         `stream` : int, optional
+             Raw 64-bit CUDA stream handle for the compute kernel.
+             Default is 0 (default/null stream).
+
+        `use_kahan` : bool, optional
+            Use compensated (Kahan) summation for numerical stability.
+            Reduces floating-point roundoff noise at a modest performance
+            cost. The default is chosen per pass to be the best tradeoff.
+        """
+
+    def mesh_epsilon_gradient(self, vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], payload: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], epsilon_gradient: winder.types.Array[winder.types.Shape[Literal[1]], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
+        """
+        Computes ONLY `dL/d(epsilon)`, the gradient of the payload
+         field loss with respect to the regularization scale `epsilon`,
+         for a shared-vertex triangle mesh, using the BVH-accelerated
+         Barnes-Hut traversal.
+
+         Skips per-primitive output accumulation + output scatter; the
+         full per-primitive outputs of `mesh_gradients` are NOT computed
+         (in particular, per-triangle contributions are not scattered
+         into shared vertices). Same `grad_output`, per-triangle
+         `payload`, `beta`, `epsilon`, `stream`, `use_kahan`, and
+         epsilon-gradient semantics as `mesh_gradients`; numerically
+         identical to its `epsilon_gradient`, output shape `(1,)`.
+
+         Since `epsilon` is a single scalar shared by the entire field,
+         contributions from all `N` triangles and `M` queries are
+         accumulated into this one entry; per-primitive `dL/dv`, and
+         payload gradients are not produced.
+
+         Parameters
+         ----------
+         `vertices` : Array
+             (K, 3) float32 CUDA array holding the shared vertices.
+         `triangle_indices` : Array
+             (N, 3) uint32 CUDA array, each row indexes 3 vertices of a
+             triangle. Order vertices counter-clockwise when seen from
+             the front.
+         `payload` : Array
+             (N, D) float32 CUDA array of per-triangle payloads.
+         `epsilon_gradient` : Array
+             (1,) float32 CUDA array pre-allocated by the caller. Will
+             be filled with dL/depsilon.
+         `beta` : float
+             Barnes-Hut opening criterion. Same semantics as in the
+             scalar `WindingFieldAdjoint`. Use any negative number to
+             fall back to the default.
+
+        `epsilon` : float, optional
+            Dimensionless regularization scale for the singular winding-number
+            kernel, expressed as a fraction of the scene's bounding box max dimension.
+            The input geometry is normalized internally, so epsilon is invariant
+            to the units and scale of the input, and is safe to optimize as a
+            trainable parameter across meshes of different sizes.
+
+            Regularization sets a softening length (epsilon * diag) below which
+            the unregularized kernel is replaced by a smooth falloff that is
+            finite at zero distance. This prevents NaN/Inf when a query lands
+            near a source primitive (a point for point clouds, a triangle edge
+            or vertex for triangle soups), and stabilizes both the forward
+            winding-number field and its gradient with respect to the geometry.
+
+            Behavior as a function of `t = d / (epsilon * diag)`, where `d` is
+            the distance from the query to the nearest source primitive:
+              - large t : unregularized field
+              - small t : smooth falloff, finite at t = 0
+
+            Negative values disable regularization (treated as 0). The default
+            is 1/250 = 0.004.
+
+         `stream` : int, optional
+             Raw 64-bit CUDA stream handle for the compute kernel.
+             Default is 0 (default/null stream).
+
+        `use_kahan` : bool, optional
+            Use compensated (Kahan) summation for numerical stability.
+            Reduces floating-point roundoff noise at a modest performance
+            cost. The default is chosen per pass to be the best tradeoff.
+        """
+
+    def payload_gradients_point_normal(self, points: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], scaled_normals: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
         """
         Computes the gradient of the loss with respect to the
          per-primitive payloads of a point cloud, using the
@@ -2368,7 +3135,7 @@ class PayloadFieldGeometryGradient:
             cost. The default is chosen per pass to be the best tradeoff.
         """
 
-    def payload_gradients_triangle(self, triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None:
+    def payload_gradients_triangle(self, triangles: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3], Literal[3]], winder.types.float32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
         """
         Computes the gradient of the loss with respect to the
          per-triangle payloads of an explicit triangle soup, using the
@@ -2421,7 +3188,7 @@ class PayloadFieldGeometryGradient:
             cost. The default is chosen per pass to be the best tradeoff.
         """
 
-    def payload_gradients_mesh(self, vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.004, stream: int = 0, use_kahan: bool = False) -> None:
+    def payload_gradients_mesh(self, vertices: winder.types.Array[winder.types.Shape[winder.types.K, Literal[3]], winder.types.float32, winder.types.cuda], triangle_indices: winder.types.Array[winder.types.Shape[winder.types.N, Literal[3]], winder.types.uint32, winder.types.cuda], out_gradients: winder.types.Array[winder.types.Shape[winder.types.N, winder.types.D], winder.types.float32, winder.types.cuda], beta: float = -1, epsilon: float = 0.0, stream: int = 0, use_kahan: bool = False) -> None:
         """
         Computes the gradient of the loss with respect to the
          per-triangle payloads of a shared-vertex mesh, using the
