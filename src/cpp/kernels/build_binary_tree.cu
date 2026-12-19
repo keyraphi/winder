@@ -546,7 +546,7 @@ __global__ void populate_binary_tree_aabb_and_leaf_coefficients_backward_kernel(
     weight = 1.F;
   } else {
     query_aabb.min = Vec3_f16{65504.F, 65504.F, 65504.F};
-    query_aabb.max = Vec3_f16{65504.F, 65504.F, 65504.F};
+    query_aabb.max = Vec3_f16{-65504.F, -65504.F, -65504.F};
     center_of_mass = Vec3{0.F, 0.F, 0.F};
     weight = 0.F;
   }
@@ -995,7 +995,7 @@ populate_binary_tree_aabb_and_leaf_coefficients_backward_payload_kernel(
     weight = 1.F;
   } else {
     query_aabb.min = Vec3_f16{65504.F, 65504.F, 65504.F};
-    query_aabb.max = Vec3_f16{65504.F, 65504.F, 65504.F};
+    query_aabb.max = Vec3_f16{-65504.F, -65504.F, -65504.F};
     center_of_mass = Vec3{.x = 0.F, .y = 0.F, .z = 0.F};
     weight = 0.F;
   }

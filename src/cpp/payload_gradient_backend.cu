@@ -884,7 +884,7 @@ auto PayloadFieldAdjointImpl<Geometry, D>::dump() const -> std::string {
                              .stride = m_query_count};
 
     std::vector<BackwardPayloadTaylorCoefficients<D>> leaf_coefficients(1);
-    CUDA_CHECK(cudaMemcpy(leaf_coefficients.data(), m_taylor_coefficients,
+    CUDA_CHECK(cudaMemcpy(leaf_coefficients.data(), m_leaf_coefficients,
                           sizeof(BackwardPayloadTaylorCoefficients<D>),
                           cudaMemcpyDeviceToHost));
 
