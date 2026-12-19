@@ -175,27 +175,69 @@ def build_bvh_wireframe_mesh(
     all_faces = []
     face_level_indices = []
 
-    vert_offset = 0
-    overall_min = np.array([float('inf')] * 3)
-    overall_max = np.array([float('-inf')] * 3)
+    # Precompute world-space bounds of all nodes so we know scene_extent up front
+    world_boxes = []
+    overall_min = np.array([float('inf')] * 3, dtype=np.float32)
+    overall_max = np.array([float('-inf')] * 3, dtype=np.float32)
 
     for node_id, data in nodes.items():
         min_b = raw_min + np.array(data['min'], dtype=np.float32) * max_dim
         max_b = raw_min + np.array(data['max'], dtype=np.float32) * max_dim
-        extent = max_b - min_b
-
         overall_min = np.minimum(overall_min, min_b)
         overall_max = np.maximum(overall_max, max_b)
+        world_boxes.append((node_id, min_b, max_b))
 
-        box_verts = min_b + cube_verts * extent
-        box_faces = cube_faces + vert_offset
+    scene_extent = float(np.linalg.norm(overall_max - overall_min))
+    if not np.isfinite(scene_extent) or scene_extent < 1e-6:
+        scene_extent = 1.0
 
-        all_verts.append(box_verts)
-        all_faces.append(box_faces)
+    # Degenerate zero-thickness cubes (e.g., 2D slice planes or flat leaves)
+    # cause Blender's Wireframe modifier miter offset to explode. Emit a clean
+    # single 4-vertex quad for 2D boxes and a tiny padded box for 0D/1D boxes.
+    flat_tol = max(scene_extent * 1e-4, 1e-5)
+    min_box_pad = max(scene_extent * 0.002, 1e-4)
 
+    quad_uvs = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], dtype=np.float32)
+    quad_face = np.array([[0, 1, 2, 3]], dtype=np.int32)
+
+    vert_offset = 0
+    for node_id, min_b, max_b in world_boxes:
+        extent = max_b - min_b
+        flat_axes = extent < flat_tol
+        n_flat = int(np.sum(flat_axes))
         lvl = levels.get(node_id, 0)
-        face_level_indices.extend([lvl] * 6)
-        vert_offset += 8
+
+        if n_flat == 0:
+            # Standard 3D box (8 verts, 6 faces)
+            box_verts = min_b + cube_verts * extent
+            box_faces = cube_faces + vert_offset
+            all_verts.append(box_verts)
+            all_faces.append(box_faces)
+            face_level_indices.extend([lvl] * 6)
+            vert_offset += 8
+        elif n_flat == 1:
+            # Clean 2D planar rectangle (4 verts, 1 quad face — zero degenerate side faces)
+            flat_ax = int(np.argmax(flat_axes))
+            other_axes = [a for a in range(3) if a != flat_ax]
+            q_verts = np.empty((4, 3), dtype=np.float32)
+            q_verts[:, flat_ax] = 0.5 * (min_b[flat_ax] + max_b[flat_ax])
+            q_verts[:, other_axes[0]] = min_b[other_axes[0]] + quad_uvs[:, 0] * extent[other_axes[0]]
+            q_verts[:, other_axes[1]] = min_b[other_axes[1]] + quad_uvs[:, 1] * extent[other_axes[1]]
+            all_verts.append(q_verts)
+            all_faces.append(quad_face + vert_offset)
+            face_level_indices.append(lvl)
+            vert_offset += 4
+        else:
+            # 0D point or 1D line leaf: pad collapsed axes slightly so wireframe is clean
+            center = 0.5 * (min_b + max_b)
+            safe_ext = np.where(flat_axes, min_box_pad, extent)
+            safe_min = center - 0.5 * safe_ext
+            box_verts = safe_min + cube_verts * safe_ext
+            box_faces = cube_faces + vert_offset
+            all_verts.append(box_verts)
+            all_faces.append(box_faces)
+            face_level_indices.extend([lvl] * 6)
+            vert_offset += 8
 
     verts_concat = np.vstack(all_verts).tolist()
     faces_concat = np.vstack(all_faces).tolist()
@@ -220,12 +262,12 @@ def build_bvh_wireframe_mesh(
         mesh.polygons[poly_idx].material_index = lvl_idx
 
     # Apply Wireframe Modifier
-    scene_extent = np.linalg.norm(overall_max - overall_min)
     wire_thickness = max(scene_extent * 0.0015, 0.001)
 
     wire_mod = obj.modifiers.new(name="BVH_Wireframe", type='WIREFRAME')
     wire_mod.thickness = wire_thickness
     wire_mod.use_replace = True
+    wire_mod.use_boundary = True
     wire_mod.use_even_offset = True
     wire_mod.material_offset = 0
 
